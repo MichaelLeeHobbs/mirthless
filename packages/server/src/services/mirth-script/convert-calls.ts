@@ -59,11 +59,12 @@ function mapCall(node: Node, shortcut: string, args: readonly Node[], c: Convers
 /** `channelMap.get(...)` and the like. */
 function mapMethod(node: Node, shortcut: string, method: string, args: readonly Node[], c: Conversion): Value {
   if (method === 'get' && args.length === 1 || method === 'put' && args.length === 2) return mapCall(node, shortcut, args, c);
+  const name = args[0] === undefined ? undefined : c.of(args[0]).literal;
+  const notHere = name === undefined ? null : whyNotInMap(shortcut, name);
+  if (notHere !== null) return c.mark(node, `${name ?? ''}: ${notHere}`);
   if (method !== 'containsKey' || args.length !== 1) return c.mark(node, `${method} of a map: a map is an object here, read and written with ${shortcut}(key) and ${shortcut}(key, value)`);
-  const key = c.use(args[0]!, 'text');
   if (shortcut === '$cfg') return c.mark(node, 'the names in this map are others here');
-  const notHere = key.literal === undefined ? null : whyNotInMap(shortcut, key.literal);
-  if (notHere !== null) return c.mark(node, `${key.literal ?? ''}: ${notHere}`);
+  const key = c.use(args[0]!, 'text');
   return { kind: 'boolean', text: `(${shortcut}(${key.text}) !== undefined)`, notes: [...key.notes, ...lookedUp(shortcut, key, c)] };
 }
 
