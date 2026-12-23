@@ -70,6 +70,7 @@ vi.mock('@galvanigraph/engine', () => ({
   compileTransformerStepsToScript: vi.fn().mockReturnValue({ ok: true, value: null, error: null }),
   prependTemplates: vi.fn().mockImplementation((src: string) => src),
   AlertManager: MockAlertManagerCtor,
+  AlertDeliveries: vi.fn(),
   RecoveryManager: vi.fn().mockImplementation(function () {
     return {
       recover: vi.fn().mockResolvedValue({ ok: true, value: { recovered: 0, errors: 0, skipped: 0 }, error: null }),

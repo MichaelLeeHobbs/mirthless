@@ -1,6 +1,7 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { login } from './fixtures/auth.js';
-import { adminApi, createMllpChannel, deleteOk, getAllPages, getData, postData, removeChannel, removeChannelsNamed } from './fixtures/api.js';
+import { adminApi, createMllpChannel, deleteOk, deployAndStart, getAllPages, getData, postData, removeChannel, removeChannelsNamed } from './fixtures/api.js';
+import { sendMllpMessage } from './fixtures/mllp.js';
 import { TEST_ALERT } from './fixtures/test-data.js';
 
 const UPDATED_NAME = `${TEST_ALERT.name} Updated`;
@@ -204,6 +205,42 @@ test.describe('Alerts', () => {
       type: 'NO_MESSAGES', windowMinutes: 60,
       activeHours: { days: ['MON', 'TUE', 'WED', 'THU'], start: '22:00', end: '06:30', timeZone: 'Europe/Berlin' },
     });
+  });
+
+  test('an alert that cannot be delivered is marked until its action is changed (#336)', async ({ page }) => {
+    for (const alert of await ownAlerts()) await deleteOk(api, `/alerts/${alert.id}`);
+    await removeChannelsNamed(api, KEPT_CHANNEL);
+    const channel = await createMllpChannel(api, {
+      name: KEPT_CHANNEL, port: 26_614,
+      destinations: [{ name: 'Lab', enabled: true, connectorType: 'JAVASCRIPT', properties: { script: 'throw new Error("lab is away");' }, queueMode: 'NEVER' }],
+    });
+    // Into the channel it is about, which is refused at once: any other failure is tried again for minutes.
+    await postData(api, '/alerts', {
+      name: TEST_ALERT.name, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['ANY'] }, channelIds: [channel], actions: [{ type: 'CHANNEL', channelId: channel }],
+    });
+    await deployAndStart(api, channel);
+    await sendMllpMessage(26_614, 'MSH|^~\\&|E2E|FACILITY|LAB|FACILITY|20260228140000||ADT^A01|E2E336|P|2.5\rPID|1||336');
+    await expect.poll(async () => (await getAllPages<AlertRow & { failures: readonly unknown[] }>(api, '/alerts')).find((a) => a.name === TEST_ALERT.name)?.failures).toHaveLength(1);
+
+    await openAlertsAt(page, TEST_ALERT.name);
+    const row = page.getByRole('row', { name: new RegExp(TEST_ALERT.name) });
+    await expect(row.getByText('Not delivered')).toBeVisible();
+    await expect(row).toContainText('An alert cannot be sent into the channel it is about');
+    await row.getByRole('link', { name: TEST_ALERT.name, exact: true }).click();
+    const mark = page.getByText('The last alert did not arrive');
+    await expect(mark).toContainText('after 1 attempt)');
+
+    await page.getByRole('combobox', { name: 'Type' }).click();
+    await page.getByRole('option', { name: 'Email', exact: true }).click();
+    const recipients = page.getByLabel(/^Recipients/);
+    await recipients.pressSequentially('oncall@example.test, lead@example.test');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Alert saved successfully.')).toBeVisible();
+
+    await expect(mark).toHaveCount(0);
+    await expect(recipients).toHaveValue('oncall@example.test, lead@example.test');
+    await openAlertsAt(page, TEST_ALERT.name);
+    await expect(row.getByText('Not delivered')).toHaveCount(0);
   });
 
   test('empty state when no alerts', async ({ page }) => {
