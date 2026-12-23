@@ -68,7 +68,7 @@ export class PlacedRun implements PooledRun {
   constructor(readonly id: number, readonly channel: string) {}
 }
 
-function environment(fromSource: Readonly<Record<string, string>>): Record<string, string> {
+export function processEnvironment(fromSource: Readonly<Record<string, string>>): Record<string, string> {
   const passed = Object.entries(process.env).filter(([name, value]) => value !== undefined && (PASSED_ON.test(name) || (process.platform === 'win32' && name.toLowerCase() === WINDOWS_NEEDS.toLowerCase())));
   return { ...Object.fromEntries(passed) as Record<string, string>, ...fromSource };
 }
@@ -79,7 +79,7 @@ function startProcess(memoryLimitMb: number): ChildProcess {
     // Text goes over as it is, half a character too, and undefined stays undefined.
     serialization: 'advanced',
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-    env: environment(entry.env),
+    env: processEnvironment(entry.env),
     execArgv: [`--max-old-space-size=${String(Math.ceil(memoryLimitMb * HEAP_OVER_LIMIT))}`, '--max-semi-space-size=16', ...entry.execArgv],
   });
 }

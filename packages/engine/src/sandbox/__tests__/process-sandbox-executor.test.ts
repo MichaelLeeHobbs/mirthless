@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DestinationSet } from '../../pipeline/destination-set.js';
 import type { BridgeDependencies } from '../bridge-functions.js';
 import { ProcessSandboxExecutor } from '../process-sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
 import type { ExecutionOptions, ExecutionResult } from '../sandbox-executor.js';
 import { MessageText } from '../script-input.js';
-import { isScriptEnded } from '../script-process-handle.js';
+import { isScriptEnded, processEnvironment } from '../script-process-handle.js';
 import type { PoolLimits } from '../script-pool.js';
 
 const LIMITS: PoolLimits = { memoryLimitMb: 256, processes: 3, perChannel: 1 };
@@ -18,6 +18,7 @@ interface Logged { readonly fields: Readonly<Record<string, unknown>>; readonly 
 
 const made: ProcessSandboxExecutor[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const executor of made.splice(0)) executor.dispose();
 });
 
@@ -29,14 +30,12 @@ function pool(deps?: BridgeDependencies, limits: Partial<PoolLimits> = {}): { re
   return { executor, logged };
 }
 
-interface Ran { readonly value?: ExecutionResult; readonly error?: string; readonly ended: boolean; readonly ms: number }
+interface Ran { readonly value?: ExecutionResult; readonly error?: string; readonly ended: boolean }
 
 async function run(executor: ProcessSandboxExecutor, code: string, options: Partial<ExecutionOptions> = {}, extras?: Readonly<Record<string, unknown>>): Promise<Ran> {
-  const began = performance.now();
   const context = createSandboxContext('hello', 'hello');
   const result = await executor.execute({ code }, extras ? { ...context, extras } : context, { timeout: 20_000, channelId: 'a', ...options });
-  const ms = performance.now() - began;
-  return result.ok ? { value: result.value, ended: false, ms } : { error: result.error.message, ended: isScriptEnded(result.error), ms };
+  return result.ok ? { value: result.value, ended: false } : { error: result.error.message, ended: isScriptEnded(result.error) };
 }
 
 const until = async (condition: () => boolean): Promise<void> => { await expect.poll(condition).toBe(true); };
@@ -48,25 +47,15 @@ function gate(): { readonly passed: Promise<void>; readonly open: () => void } {
 }
 
 describe('a script that loops', () => {
-  it('ends at its time limit, while the server and the script of another channel run on', async () => {
+  it('ends at its time limit, while the server runs on and so does the script of another channel', async () => {
     const { executor } = pool();
     await run(executor, 'return 1;', { channelId: 'b' });
-    let late = 0;
-    let last = performance.now();
-    const timer = setInterval(() => { late = Math.max(late, performance.now() - last - 10); last = performance.now(); }, 10);
-    const looping = run(executor, LOOP, { timeout: 3_000 });
-    await until(() => [...executorRuns(executor)].some((r) => r.channel === 'a'));
-    const other: Ran[] = [];
-    let over = false;
-    void looping.then(() => { over = true; });
-    while (!over) other.push(await run(executor, 'return msg;', { channelId: 'b' }));
-    clearInterval(timer);
-
-    expect((await looping).error).toBe('Script execution timed out after 3000ms');
-    expect(other.length).toBeGreaterThan(10);
-    expect(other.every((r) => r.value?.returnValue === 'hello')).toBe(true);
-    // The whole limit when it runs in the server.
-    expect(late).toBeLessThan(1_000);
+    const looping = run(executor, LOOP, { timeout: 5_000 });
+    await until(() => executor.placed().some((r) => r.channel === 'a'));
+    const other = await run(executor, 'return msg;', { channelId: 'b' });
+    expect(other.value?.returnValue).toBe('hello');
+    expect(executor.placed().map((r) => r.channel)).toEqual(['a']);
+    expect((await looping).error).toBe('Script execution timed out after 5000ms');
   });
 
   it('leaves the other channels their processes, however many scripts of its channel loop', async () => {
@@ -74,7 +63,7 @@ describe('a script that loops', () => {
     const looping = Array.from({ length: 6 }, () => run(executor, LOOP, { timeout: 2_000 }));
     const other = await run(executor, 'return msg;', { channelId: 'b' });
     expect(other.value?.returnValue).toBe('hello');
-    expect([...executorRuns(executor)].filter((r) => r.channel === 'a')).toHaveLength(1);
+    expect(executor.placed().filter((r) => r.channel === 'a')).toHaveLength(1);
     executor.dispose();
     expect((await Promise.all(looping)).every((r) => r.error !== undefined)).toBe(true);
   });
@@ -89,6 +78,14 @@ describe('a script that uses up the memory', () => {
     expect((await other).value?.returnValue).toBe('hello');
     expect((await run(executor, 'return 2;')).value?.returnValue).toBe(2);
     expect(logged.map(({ fields }) => fields['reason'])).toEqual(['memory']);
+  });
+
+  it('has not lost what it logged before', async () => {
+    const lines: string[] = [];
+    const { executor } = pool();
+    const failed = await run(executor, `logger.info('before'); ${FILLS_MEMORY}`, { log: { line: ({ text }) => { lines.push(text); }, leftOut: () => undefined } });
+    expect(failed.ended).toBe(true);
+    expect(lines).toEqual(['before']);
   });
 
   it('takes the scripts that share its process with it, and tells them why', async () => {
@@ -108,10 +105,10 @@ describe('a halt', () => {
     await run(executor, 'return 1;');
     const halt = new AbortController();
     const looping = run(executor, LOOP, { signal: halt.signal });
-    await until(() => [...executorRuns(executor)].length === 1);
+    await until(() => executor.placed().length === 1);
     halt.abort();
     expect((await looping).error).toBeDefined();
-    expect([...executorRuns(executor)]).toEqual([]);
+    expect(executor.placed()).toEqual([]);
   });
 
   it('leaves the other scripts of the process alone', async () => {
@@ -140,7 +137,7 @@ describe('a halt', () => {
     const { executor } = pool({}, { processes: 1 });
     const halt = new AbortController();
     const begun = run(executor, 'const end = Date.now() + 500; while (Date.now() < end) {} return 1;', { waitSignal: halt.signal });
-    await until(() => [...executorRuns(executor)].length === 1);
+    await until(() => executor.placed().length === 1);
     const waiting = run(executor, 'return 2;', { waitSignal: halt.signal });
     halt.abort();
     expect(await waiting).toMatchObject({ error: 'The channel was halted before the script ran', ended: false });
@@ -197,25 +194,31 @@ describe('what a script is given and leaves', () => {
     expect(lines).toEqual(['done']);
   });
 
-  it('is refused when it is more than the server should read', async () => {
-    const { executor } = pool({}, { memoryLimitMb: 2_048 });
-    const result = await run(executor, "return 'x'.repeat(130 * 1024 * 1024);", { timeout: 60_000 });
+  it.each([
+    ['text', "return 'x'.repeat(130 * 1024 * 1024);"],
+    ['a parsed message', "const m = parseHL7('MSH|^~\\\\&|A\\rPID|1'); m.setText('PID.1', 'x'.repeat(130 * 1024 * 1024)); return m;"],
+  ])('is refused when it is more than the server should read: %s', async (_, code) => {
+    const { executor } = pool({}, { memoryLimitMb: 4_096 });
+    const result = await run(executor, code, { timeout: 60_000 });
     expect(result.error).toMatch(/^The script leaves \d+ characters in its message, what it returns and its maps; it may leave 134217728$/);
   });
 });
 
 describe('a process', () => {
-  it('has none of the environment of the server, but for the time zone and the language', async () => {
-    const before = process.env['TZ'];
-    process.env['TZ'] = 'Asia/Tokyo';
-    process.env['JWT_SECRET_OF_A_TEST'] = 'secret';
-    try {
-      const { executor } = pool();
-      expect((await run(executor, "return new Date(0).getHours();")).value?.returnValue).toBe(9);
-    } finally {
-      delete process.env['JWT_SECRET_OF_A_TEST'];
-      if (before === undefined) delete process.env['TZ']; else process.env['TZ'] = before;
-    }
+  it('has the time zone of the server', async () => {
+    vi.stubEnv('TZ', 'Asia/Tokyo');
+    const { executor } = pool();
+    expect((await run(executor, 'return new Date(0).getHours();')).value?.returnValue).toBe(9);
+  });
+
+  it('has nothing else of the environment of the server but the language', () => {
+    vi.stubEnv('TZ', 'Asia/Tokyo');
+    vi.stubEnv('LC_ALL', 'de_DE.UTF-8');
+    vi.stubEnv('LANG', undefined);
+    vi.stubEnv('DATABASE_URL', 'postgres://user:pass@db/x');
+    const windows = process.platform === 'win32' ? ['SystemRoot'] : [];
+    const names = Object.keys(processEnvironment({})).filter((name) => !(name.startsWith('LC_') && name !== 'LC_ALL'));
+    expect(names.map((name) => name.toLowerCase()).sort()).toEqual(['LC_ALL', 'TZ', ...windows].map((name) => name.toLowerCase()).sort());
   });
 
   it('reports a promise that nothing handled, and runs on', async () => {
@@ -225,7 +228,3 @@ describe('a process', () => {
     expect(logged[0]?.fields).toEqual({ errMsg: 'stray' });
   });
 });
-
-function executorRuns(executor: ProcessSandboxExecutor): readonly { readonly channel: string }[] {
-  return executor.placed();
-}

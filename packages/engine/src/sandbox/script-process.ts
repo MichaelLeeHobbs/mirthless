@@ -84,7 +84,7 @@ class Run {
   private async outcome(run: () => Promise<ScriptOutput>): Promise<RunOutcome> {
     try {
       const output = await run();
-      const chars = charsOf([output.json, ...Object.values(output.messages)]);
+      const chars = charsOf([output.json, ...output.messages.values()]);
       if (chars > MAX_CROSSING_CHARS) throw new Error(`The script leaves ${String(chars)} characters in its message, what it returns and its maps; it may leave ${String(MAX_CROSSING_CHARS)}`);
       return { ok: true, output };
     } catch (error) {

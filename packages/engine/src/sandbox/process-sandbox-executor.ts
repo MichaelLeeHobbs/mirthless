@@ -86,6 +86,11 @@ export class ProcessSandboxExecutor implements SandboxExecutor {
     });
   }
 
+  /** How many processes there are, those that start included. */
+  get size(): number {
+    return this.processes.size;
+  }
+
   /** The scripts that have a process. */
   placed(): readonly PlacedRun[] {
     return [...this.processes].flatMap((process) => [...process.runs]);
