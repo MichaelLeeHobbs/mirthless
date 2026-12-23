@@ -2,7 +2,7 @@
 // their saves, and the editor route is gated the same way.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
@@ -14,8 +14,13 @@ let total = 2;
 const toggleMutate = vi.fn();
 const deleteMutate = vi.fn();
 
+const FAILURES = [
+  { actionId: 'x1', at: '2026-12-22T08:00:00.000Z', attempts: 4, error: 'an earlier one' },
+  { actionId: 'x2', at: '2026-12-22T09:00:00.000Z', attempts: 1, error: 'The mail server refused lead@example.test' },
+];
+
 function alert(id: string, name: string, enabled: boolean): Record<string, unknown> {
-  return { id, name, description: null, triggerType: 'CHANNEL_ERROR', channelCount: 1, actionCount: 2, enabled };
+  return { id, name, description: null, triggerType: 'CHANNEL_ERROR', channelCount: 1, actionCount: 2, enabled, failures: id === 'a1' ? FAILURES : [] };
 }
 
 vi.mock('../../hooks/use-permissions.js', () => ({
@@ -51,6 +56,14 @@ describe('AlertsPage', () => {
     renderPage();
     expect(screen.getAllByText('Channel error')).toHaveLength(2);
     expect(screen.queryByText('CHANNEL_ERROR')).toBeNull();
+  });
+
+  it('MON-DLV-07: marks an alert that did not arrive, with the last cause, and no other (#336)', () => {
+    renderPage();
+    const failed = screen.getByRole('row', { name: /Lab feed errors/ });
+    expect(within(failed).getByText('Not delivered')).toBeTruthy();
+    expect(within(failed).getByText(/The mail server refused lead@example.test$/)).toBeTruthy();
+    expect(screen.getAllByText('Not delivered')).toHaveLength(1);
   });
 
   it('toggles an alert with one click on its switch', () => {

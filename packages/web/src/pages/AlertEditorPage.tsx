@@ -20,12 +20,13 @@ import DialogContentText from '@mui/material/DialogContentText';
 import DialogActions from '@mui/material/DialogActions';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SaveIcon from '@mui/icons-material/Save';
+import type { AlertActionInput } from '@galvanigraph/core-models';
 import { useAddressId } from '../hooks/use-address-id.js';
 import { useAlert, useCreateAlert, useUpdateAlert } from '../hooks/use-alerts.js';
 import { TriggerSection } from '../components/alerts/TriggerSection.js';
 import { buildTrigger, DEFAULT_TRIGGER, triggerFormValues, type TriggerFormValues } from '../components/alerts/trigger-form.js';
 import { ChannelsSection } from '../components/alerts/ChannelsSection.js';
-import { ActionsSection, type ActionFormValues } from '../components/alerts/ActionsSection.js';
+import { ActionsSection, actionFormValues, type ActionFormValues } from '../components/alerts/ActionsSection.js';
 import { TemplatesSection, type TemplateFormValues } from '../components/alerts/TemplatesSection.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { ErrorState } from '../components/common/states/ErrorState.js';
@@ -101,13 +102,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
       setRevision(alert.revision);
       setChannelIds(alert.channelIds.length > 0 ? alert.channelIds : null);
 
-      setActions(alert.actions.map((a) => ({
-        type: a.actionType as 'EMAIL' | 'CHANNEL',
-        recipients: [...a.recipients],
-        channelId: a.properties && typeof a.properties === 'object' && 'channelId' in a.properties
-          ? String(a.properties['channelId'])
-          : '',
-      })));
+      setActions(alert.actions.map(actionFormValues));
 
       setTemplates({
         subjectTemplate: alert.subjectTemplate ?? '',
@@ -150,21 +145,10 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
     setExtraDirty(true);
   }, []);
 
-  const buildActionsPayload = (): Array<
-    | { type: 'EMAIL'; recipients: string[] }
-    | { type: 'CHANNEL'; channelId: string; recipients: string[] }
-  > => {
-    return actions.map((a) => {
-      if (a.type === 'EMAIL') {
-        return { type: 'EMAIL' as const, recipients: [...a.recipients] };
-      }
-      return {
-        type: 'CHANNEL' as const,
-        channelId: a.channelId,
-        recipients: [...a.recipients],
-      };
-    });
-  };
+  const buildActionsPayload = (): AlertActionInput[] => actions.map(({ id: actionId, type, recipients, channelId }) => {
+    const common = { ...(actionId === undefined ? {} : { id: actionId }), recipients: [...recipients] };
+    return type === 'EMAIL' ? { ...common, type } : { ...common, type, channelId };
+  });
 
   const onSubmit = async (data: AlertFormData): Promise<void> => {
     setSaveError(null);
@@ -331,7 +315,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
         <ChannelsSection channelIds={channelIds} onChange={handleChannelIdsChange} />
 
         <Divider sx={{ my: 3 }} />
-        <ActionsSection actions={actions} onChange={handleActionsChange} />
+        <ActionsSection actions={actions} failures={alert?.failures ?? []} onChange={handleActionsChange} />
 
         <Divider sx={{ my: 3 }} />
         <TemplatesSection values={templates} onChange={handleTemplatesChange} />

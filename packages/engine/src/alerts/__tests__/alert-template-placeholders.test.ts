@@ -59,13 +59,13 @@ describe('dispatchActions with an invalid event time', () => {
   it.each([
     ['a body template', 'At ${timestamp}: ${errorMessage}', 'At ${timestamp}: bad ${alertName}'],
     ['the default body', null, 'Time: invalid timestamp'],
-  ])('still sends the alert with %s', async (_label, bodyTemplate, expected) => {
-    const channelSender = vi.fn().mockResolvedValue(undefined);
+  ])('still sends the alert with %s', (_label, bodyTemplate, expected) => {
+    const deliver = vi.fn();
     const withChannel: LoadedAlert = {
       ...alert, bodyTemplate,
       actions: [{ id: 'a1', actionType: 'CHANNEL', recipients: [], properties: { channelId: 'target' } }],
     };
-    await dispatchActions(withChannel, { ...event, timestamp: Number.NaN }, { logger: { warn: vi.fn() }, channelSender });
-    expect(channelSender).toHaveBeenCalledWith('target', expect.stringContaining(expected));
+    dispatchActions(withChannel, { ...event, timestamp: Number.NaN }, { logger: { warn: vi.fn() }, deliver });
+    expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining(expected) as string }));
   });
 });
