@@ -75,7 +75,7 @@ describe('AlertManager.loadAlerts', () => {
 
 describe('AlertManager.loadAlerts on a channel that is running', () => {
   const limited = makeAlert({ maxAlerts: 1, reAlertIntervalMs: 0 });
-  const silent = makeAlert({ trigger: { type: 'NO_MESSAGES', errorTypes: [], regex: null, windowMinutes: 1 } });
+  const silent = makeAlert({ trigger: { type: 'NO_MESSAGES', windowMinutes: 1, activeHours: null } });
   const to = (recipient: string): Pick<LoadedAlert, 'actions'> => ({ actions: [{ id: recipient, actionType: 'EMAIL', recipients: [recipient], properties: null }] });
 
   /** Reloads while the first email is being sent, as a mail server that hangs allows. */
@@ -361,7 +361,7 @@ describe('AlertManager.checkSilence', () => {
   const MIN = 60_000;
   const silenceAlert = (overrides?: Partial<LoadedAlert>): LoadedAlert => makeAlert({
     id: 'silence-1',
-    trigger: { type: 'NO_MESSAGES', errorTypes: [], regex: null, windowMinutes: 10 },
+    trigger: { type: 'NO_MESSAGES', windowMinutes: 10, activeHours: null },
     ...overrides,
   });
   const fired = (): number => (deps.logger.warn as ReturnType<typeof vi.fn>).mock.calls.length;

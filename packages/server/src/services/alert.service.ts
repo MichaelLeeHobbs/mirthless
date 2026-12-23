@@ -28,7 +28,7 @@ export interface AlertSummary {
 }
 
 export interface AlertDetail extends AlertSummary {
-  readonly trigger: AlertTriggerDetail;
+  readonly trigger: AlertTriggerInput;
   readonly channelIds: ReadonlyArray<string>;
   readonly actions: ReadonlyArray<AlertActionDetail>;
   readonly subjectTemplate: string | null;
@@ -47,37 +47,21 @@ export interface AlertListResult {
   };
 }
 
-/** CHANNEL_ERROR uses errorTypes/regex; NO_MESSAGES uses windowMinutes. */
-export interface AlertTriggerDetail {
-  readonly type: string;
-  readonly errorTypes: ReadonlyArray<string>;
-  readonly regex: string | null;
-  readonly windowMinutes: number | null;
+/** Not checked again: one saved before a rule was added is still read, and says itself that it never fires. */
+function parseTrigger(triggerType: string, triggerScript: string | null): AlertTriggerInput {
+  const settings = JSON.parse(triggerScript ?? '{}') as Record<string, unknown>;
+  const unset = triggerType === 'CHANNEL_ERROR' ? { errorTypes: [], regex: null } : triggerType === 'NO_MESSAGES' ? { activeHours: null } : {};
+  return { type: triggerType, ...unset, ...settings } as AlertTriggerInput;
 }
 
-function parseTrigger(triggerType: string, triggerScript: string | null): AlertTriggerDetail {
-  const parsed = (triggerScript ? JSON.parse(triggerScript) : {}) as {
-    errorTypes?: string[]; regex?: string | null; windowMinutes?: number;
-  };
-  return {
-    type: triggerType,
-    errorTypes: parsed.errorTypes ?? [],
-    regex: parsed.regex ?? null,
-    windowMinutes: parsed.windowMinutes ?? null,
-  };
+function serializeTrigger({ type: _type, ...settings }: AlertTriggerInput): string {
+  return JSON.stringify(settings);
 }
 
-function serializeTrigger(trigger: AlertTriggerInput): string {
-  switch (trigger.type) {
-    case 'CHANNEL_ERROR':
-      return JSON.stringify({ errorTypes: trigger.errorTypes, regex: trigger.regex });
-    case 'NO_MESSAGES':
-      return JSON.stringify({ windowMinutes: trigger.windowMinutes });
-    default: {
-      const unreachable: never = trigger;
-      throw new Error(`Unknown trigger type: ${String(unreachable)}`);
-    }
-  }
+/** A destination's number means another destination in another channel. */
+function requireOneChannel(trigger: AlertTriggerInput, channelCount: number): void {
+  if (trigger.type !== 'QUEUE_DEPTH' || trigger.destination === null || channelCount === 1) return;
+  throw new ServiceError('INVALID_INPUT', 'An alert on the queue of one destination is for exactly one channel');
 }
 
 async function fetchAlertDetail(alertId: string): Promise<AlertDetail> {
@@ -304,6 +288,7 @@ export class AlertService {
 
   static async create(input: CreateAlertInput, context?: AuditContext): Promise<Result<AlertDetail>> {
     return tryCatch(async () => {
+      requireOneChannel(input.trigger, input.channelIds.length);
       const [existing] = await db
         .select({ id: alerts.id })
         .from(alerts)
@@ -433,6 +418,10 @@ export class AlertService {
               input.channelIds.map((channelId) => ({ alertId: id, channelId })),
             );
           }
+        }
+        if (input.trigger !== undefined || input.channelIds !== undefined) {
+          const of = await tx.select({ id: alertChannels.channelId }).from(alertChannels).where(eq(alertChannels.alertId, id));
+          requireOneChannel(input.trigger ?? parseTrigger(existing.triggerType, existing.triggerScript), of.length);
         }
 
         if (input.actions !== undefined) {

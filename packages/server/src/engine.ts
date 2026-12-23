@@ -94,6 +94,8 @@ import { ResourceService } from './services/resource.service.js';
 import { DataSourceService } from './services/data-source.service.js';
 import { AlertService, type AlertDetail } from './services/alert.service.js';
 import { EmailService } from './services/email.service.js';
+import { QueueManagerService, QUEUE_READ_MS } from './services/queue-manager.service.js';
+import { SettingsService } from './services/settings.service.js';
 import { DESTINATION_TLS_RESOLVERS, SOURCE_TLS_RESOLVERS } from './services/connector-tls-resolver.js';
 import { ServiceError, isServiceError } from './lib/service-error.js';
 import { SEND_BACKSTOP_MS, sendSignal } from './lib/send-backstop.js';
@@ -122,6 +124,7 @@ interface ChannelRecovery {
   readonly variablesUsed: VariablesUsed;
   readonly transformResponse: TransformResponse;
   readonly raiseAlert: AlertEventHandler;
+  readonly countLaterFailure: () => void;
   readonly runSignal: AbortSignal;
   readonly haltSignal: AbortSignal;
   readonly answers?: RedispatchConfig['answers'];
@@ -773,7 +776,12 @@ function whyQueueHeld(dest: ChannelDetail['destinations'][number] | undefined): 
   return dest.queueMode === 'NEVER' ? 'whose queue is off' : null;
 }
 
-const SILENCE_CHECK_INTERVAL_MS = 30_000;
+/** Of silence and of error rates. The queues have an interval of their own, a setting. */
+const ALERT_CHECK_INTERVAL_MS = 30_000;
+const QUEUE_CHECK_SETTING = 'alerts.queue_check_seconds';
+const QUEUE_CHECK_SECONDS = { min: 10, default: 30, max: 3_600 } as const;
+/** Besides what a start and a stop go through. */
+const SENDS_FROM_QUEUES: ReadonlySet<string> = new Set(['STARTED', 'PAUSED']);
 /** A read on a dead connection would keep every later change from the running channels. */
 const ALERTS_READ_MS = 30_000;
 /** How long a server that stops waits for them: its undeploy scripts have just run. */
@@ -809,7 +817,8 @@ export class EngineManager {
   private readonly alertsUnderWay = new Set<Promise<void>>();
   private readonly sandbox: SandboxExecutor;
   private readonly serverId: string;
-  private silenceTimer: ReturnType<typeof setInterval> | undefined;
+  private alertTimer: ReturnType<typeof setInterval> | undefined;
+  private queueTimer: ReturnType<typeof setTimeout> | undefined;
   /** Shared by every channel. */
   private globalMap: Promise<GlobalMapProxy> | undefined;
   private readonly deploying = new Set<string>();
@@ -1117,6 +1126,8 @@ export class EngineManager {
     // A Channel Writer's send runs the scripts of its target.
     const mayStopServer = ({ metaDataId, connectorType }: (typeof channel.destinations)[number]): boolean =>
       connectorType === 'JAVASCRIPT' || connectorType === 'CHANNEL' || transformsResponse.has(metaDataId);
+    // Of a message that was counted when it ran.
+    const countLaterFailure = (): void => { alertManager.countOutcome({ messages: 0, failed: 1 }, Date.now()); };
     const queueConsumers: QueueConsumer[] = [];
     for (const dest of channel.destinations) {
       if (whyQueueHeld(dest) !== null) continue;
@@ -1130,6 +1141,7 @@ export class EngineManager {
         batchSize: 10,
         pollIntervalMs: 1_000,
         onError: raiseAlert,
+        onGaveUp: countLaterFailure,
         onStoreFailure: logStoreFailure,
         onReadFailure: logReadFailure,
         transformResponse,
@@ -1165,6 +1177,7 @@ export class EngineManager {
         hooks?.haltSignal ?? runtime.haltSignal,
       ));
       if (run) await this.runs.end(run, true);
+      alertManager.countOutcome({ messages: 1, failed: result.ok && result.value.status !== 'ERROR' ? 0 : 1 }, Date.now());
       if (!result.ok) return result;
       messagesProcessedTotal.inc();
       // Surface the pipeline's final status so the source connector can build the
@@ -1175,10 +1188,14 @@ export class EngineManager {
     };
 
     const recovery = (runSignal: AbortSignal): ChannelRecovery => ({
-      channel, store, sendFn, destinations: destConfigs, variablesUsed, transformResponse, raiseAlert, runSignal, haltSignal: runtime.haltSignal,
+      channel, store, sendFn, destinations: destConfigs, variablesUsed, transformResponse, raiseAlert, countLaterFailure, runSignal, haltSignal: runtime.haltSignal,
       runAgain: (message, raw, sourceMap) => withHopsOf(sourceMap, () => processOne(raw, sourceMap, message)),
     });
     const receiptQueue = answersOnReceipt ? this.receiptQueueFor({ channel, raiseAlert, recovery, earlierWork: () => earlierWork }) : null;
+    const notTaken = (error: Error): Result<SourceDispatchOutcome> => {
+      alertManager.countOutcome({ messages: 1, failed: 1 }, Date.now());
+      return fail(error);
+    };
     /** All of them or none: they are stored to wait, and the sender is told so. */
     const receive = async (parts: readonly string[], sourceMap: Record<string, unknown>, hooks?: MessageHooks): Promise<Result<SourceDispatchOutcome>> => {
       activity.lastAt = Date.now();
@@ -1188,13 +1205,13 @@ export class EngineManager {
         const errorMessage = `A message was not taken: it holds ${halfCharacter(half)}`;
         // Not every source offers it again. A batch that is not taken has its own alert.
         if (!batched) await raiseAlert({ channelId: channel.id, errorTypes: ['SOURCE_CONNECTOR'], errorMessage, timestamp: Date.now() });
-        return fail(new Error(errorMessage));
+        return notTaken(new Error(errorMessage));
       }
       const correlationId = correlationIdIn(sourceMap);
       const stored = await store.receiveMessages(channel.id, this.serverId, parts.map((part) => ({
         contentRows: receivedContent(part, sourceMap, channel.inboundDataType), correlationId, origin: hooks?.origin,
       })));
-      if (!stored.ok) return fail(new Error(`Failed to initialize message: ${stored.error.message}`, { cause: stored.error }));
+      if (!stored.ok) return notTaken(new Error(`Failed to initialize message: ${stored.error.message}`, { cause: stored.error }));
       hooks?.onStored?.();
       receiptQueue?.wake();
       return { ok: true, value: { messageId: stored.value.at(-1)!.messageId, status: DISPATCH_STATUS.PROCESSED, queued: true }, error: null };
@@ -1282,7 +1299,8 @@ export class EngineManager {
 
     this.runtimes.set(channel.id, { channelId: channel.id, runtime, config: channel, globalChannelMap: gcm, globalMapProxy: globalMapProxyInstance, configMap: maps.configMap, alertManager, queueConsumers, receiptQueue, scripts, processMessage, variablesUsed, missingInput, recoverOnce, resetClaimsOnce, activity });
     if (alertChanges !== this.alertChanges) void this.refreshAlerts();
-    this.silenceTimer ??= setInterval(() => { void this.checkSilentChannels(); }, SILENCE_CHECK_INTERVAL_MS).unref();
+    this.alertTimer ??= setInterval(() => { void this.checkSilentChannels(); void this.checkErrorRates(); }, ALERT_CHECK_INTERVAL_MS).unref();
+    this.queueTimer ??= this.queueCheckIn(QUEUE_CHECK_SECONDS.default * 1_000);
   }
 
   /**
@@ -1451,6 +1469,53 @@ export class EngineManager {
         await deployed.alertManager.checkSilence(deployed.channelId, deployed.activity.lastAt, now);
       } catch (err) {
         logger.error({ ...errorInfo(err), channelId: deployed.channelId }, 'NO_MESSAGES alert check failed');
+      }
+    }
+  }
+
+  async checkErrorRates(now: number = Date.now()): Promise<void> {
+    for (const { channelId, alertManager } of this.runtimes.values()) {
+      try {
+        await alertManager.checkErrorRate(channelId, now);
+      } catch (err) {
+        logger.error({ ...errorInfo(err), channelId }, 'ERROR_RATE alert check failed');
+      }
+    }
+  }
+
+  /** One after the other, so that a slow read is never joined by the next. */
+  private queueCheckIn(ms: number): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(() => {
+      void this.checkQueueDepths().then(queueCheckMs).then((next) => {
+        if (this.queueTimer === timer) this.queueTimer = this.queueCheckIn(next);
+      });
+    }, ms).unref();
+    return timer;
+  }
+
+  async checkQueueDepths(now: number = Date.now()): Promise<void> {
+    const watched: DeployedChannel[] = [];
+    for (const deployed of this.runtimes.values()) {
+      if (!SENDS_FROM_QUEUES.has(deployed.runtime.getState())) deployed.alertManager.forgetQueues();
+      else if (deployed.alertManager.watchesQueues(deployed.channelId)) watched.push(deployed);
+    }
+    if (watched.length === 0) return;
+    const queues = watched.flatMap(({ channelId, config: { destinations }, receiptQueue }) =>
+      [...(receiptQueue === null ? [] : [0]), ...destinations.map((d) => d.metaDataId)].map((metaDataId) => ({ channelId, metaDataId })));
+    const reading = QueueManagerService.readQueues(queues);
+    const read = await settleWithin(reading, QUEUE_READ_MS) ? await reading : fail<never>(new Error(`No answer within ${String(QUEUE_READ_MS / 1_000)} s`));
+    if (!read.ok) {
+      logger.error(errorInfo(read.error), 'The message queues could not be read for the alerts on them: it is tried again at the next check');
+      return;
+    }
+    for (const { channelId, alertManager, config: { destinations } } of watched) {
+      const readings = read.value.filter((q) => q.channelId === channelId).map(({ metaDataId, waiting, oldestAgeMs }) => ({
+        metaDataId, waiting, oldestAgeMs, name: destinations.find((d) => d.metaDataId === metaDataId)?.name ?? 'Source',
+      }));
+      try {
+        await alertManager.checkQueues(channelId, readings, now);
+      } catch (err) {
+        logger.error({ ...errorInfo(err), channelId }, 'QUEUE_DEPTH alert check failed');
       }
     }
   }
@@ -1718,10 +1783,11 @@ export class EngineManager {
     return this.runs.serverStops(asked);
   }
 
-  private async giveUp({ channel, store }: ChannelRecovery, messageId: number, reason: string): Promise<Result<void>> {
+  private async giveUp({ channel, store, countLaterFailure }: ChannelRecovery, messageId: number, reason: string): Promise<Result<void>> {
     const channelId = channel.id;
     const failed = await MessageService.failUnrouted(channelId, messageId);
     if (!failed.ok) return failed;
+    countLaterFailure();
     messagesProcessedTotal.inc();
     logger.error({ channelId, messageId, reason }, 'Crash recovery did not run a message again and marked it ERROR');
     const saved = (what: string, write: Promise<Result<unknown>>): Promise<void> =>
@@ -1734,7 +1800,7 @@ export class EngineManager {
   }
 
   private redispatcherFor(recovery: ChannelRecovery): DestinationRedispatcher {
-    const { channel, store, sendFn, destinations, variablesUsed, transformResponse, raiseAlert, runSignal, haltSignal, answers } = recovery;
+    const { channel, store, sendFn, destinations, variablesUsed, transformResponse, raiseAlert, countLaterFailure, runSignal, haltSignal, answers } = recovery;
     return new DestinationRedispatcher({
       answers,
       channelId: channel.id,
@@ -1749,6 +1815,7 @@ export class EngineManager {
       haltSignal,
       onError: raiseAlert,
       onFailed: (messageId, metaDataId, reason) => {
+        countLaterFailure();
         logger.error({ channelId: channel.id, messageId, metaDataId, ...(reason === null ? {} : { reason }) }, 'Crash recovery could not deliver a message and marked the destination ERROR');
       },
       onStoreFailure: logStoreFailure,
@@ -2062,8 +2129,10 @@ export class EngineManager {
     if (!(await settleWithin(Promise.all(this.alertsUnderWay), ALERTS_SENT_MS))) {
       logger.error({ alerts: this.alertsUnderWay.size }, 'The server stops before these alerts were sent');
     }
-    if (this.silenceTimer) clearInterval(this.silenceTimer);
-    this.silenceTimer = undefined;
+    if (this.alertTimer) clearInterval(this.alertTimer);
+    this.alertTimer = undefined;
+    if (this.queueTimer) clearTimeout(this.queueTimer);
+    this.queueTimer = undefined;
     if (this.globalMap) {
       const proxy = await this.globalMap.catch(() => null);
       this.globalMap = undefined;
@@ -2084,6 +2153,14 @@ function alertOnOutages(source: SourceConnectorRuntime, { channelId, runtime, ra
     if (!run.health.report(failure, timestamp) || failure === null) return;
     void raiseAlert({ channelId, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `The source reports a failure, and goes on trying: ${failure.message}`, timestamp });
   });
+}
+
+/** Read at each check, so a change is in force from the next. Never rejects. */
+async function queueCheckMs(): Promise<number> {
+  const stored = await SettingsService.getStoredValues([QUEUE_CHECK_SETTING]);
+  const seconds = Number((stored.ok && stored.value.get(QUEUE_CHECK_SETTING)) || QUEUE_CHECK_SECONDS.default);
+  const { min, max } = QUEUE_CHECK_SECONDS;
+  return (Number.isFinite(seconds) ? Math.min(max, Math.max(min, seconds)) : QUEUE_CHECK_SECONDS.default) * 1_000;
 }
 
 /** An alert that names no channel is about every channel. */

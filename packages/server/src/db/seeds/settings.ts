@@ -94,6 +94,13 @@ export const defaultSettings: readonly NewSystemSetting[] = [
     category: 'logging',
     description: 'Write what channel scripts log to the server log (the text can hold PHI)',
   },
+  {
+    key: 'alerts.queue_check_seconds',
+    value: '30',
+    type: 'number',
+    category: 'alerts',
+    description: 'Seconds between two checks of the message queues for alerts on queue depth (10 to 3600)',
+  },
   // Audit log (D-312). drop_expired_audit_partitions() reads it and never keeps less than 6.
   {
     key: 'audit.retention_years',

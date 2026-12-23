@@ -109,6 +109,45 @@ describe('alertTriggerSchema', () => {
     expect(result.success).toBe(true);
   });
 
+  it('takes a silence without active hours as one that always counts', () => {
+    expect(alertTriggerSchema.parse({ type: 'NO_MESSAGES', windowMinutes: 30 })).toEqual({ type: 'NO_MESSAGES', windowMinutes: 30, activeHours: null });
+  });
+
+  const HOURS = { days: ['MON', 'SUN'], start: '22:00', end: '06:00', timeZone: 'America/Chicago' };
+
+  it('accepts active hours, also ones that run into the next day', () => {
+    expect(alertTriggerSchema.safeParse({ type: 'NO_MESSAGES', windowMinutes: 30, activeHours: HOURS }).success).toBe(true);
+  });
+
+  it.each([
+    ['no day', { days: [] }], ['a day that is none', { days: ['MONDAY'] }], ['an hour 24', { end: '24:00' }],
+    ['a time without its zero', { start: '7:00' }], ['an unknown time zone', { timeZone: 'Mars/Olympus' }],
+  ])('rejects active hours with %s', (_what, wrong) => {
+    expect(alertTriggerSchema.safeParse({ type: 'NO_MESSAGES', windowMinutes: 30, activeHours: { ...HOURS, ...wrong } }).success).toBe(false);
+  });
+
+  const QUEUE = { type: 'QUEUE_DEPTH', depth: { moreThan: 0, forMinutes: 10 }, oldestMinutes: null, destination: null };
+  const RATE = { type: 'ERROR_RATE', windowMinutes: 15, moreThan: 5, percent: null };
+
+  it.each([
+    QUEUE, { ...QUEUE, depth: null, oldestMinutes: 30 }, { ...QUEUE, oldestMinutes: 30, destination: 2 },
+    RATE, { ...RATE, moreThan: null, percent: { moreThan: 10, ofAtLeast: 20 } },
+  ])('accepts %j', (trigger) => {
+    expect(alertTriggerSchema.parse(trigger)).toEqual(trigger);
+  });
+
+  it.each([
+    ['a queue alert that asks for nothing', { ...QUEUE, depth: null }],
+    ['the source as a destination', { ...QUEUE, destination: 0 }],
+    ['a depth for no time', { ...QUEUE, depth: { moreThan: 5, forMinutes: 0 } }],
+    ['a rate alert that asks for nothing', { ...RATE, moreThan: null }],
+    ['more than all', { ...RATE, percent: { moreThan: 100, ofAtLeast: 1 } }],
+    ['a rate over more than a day', { ...RATE, windowMinutes: 1_441 }],
+  ])('rejects %s, and an update with it', (_what, trigger) => {
+    expect(alertTriggerSchema.safeParse(trigger).success).toBe(false);
+    expect(updateAlertSchema.safeParse({ revision: 1, trigger }).success).toBe(false);
+  });
+
   it('rejects a NO_MESSAGES trigger without a valid window', () => {
     expect(alertTriggerSchema.safeParse({ type: 'NO_MESSAGES' }).success).toBe(false);
     expect(alertTriggerSchema.safeParse({ type: 'NO_MESSAGES', windowMinutes: 0 }).success).toBe(false);
@@ -257,11 +296,16 @@ describe('updateAlertSchema', () => {
     expect(updateAlertSchema.parse({ revision: 1, ...body })).toEqual({ revision: 1, ...body });
   });
 
+  it('refuses a silence trigger without its active hours, which it would turn off unseen', () => {
+    const trigger = { type: 'NO_MESSAGES', windowMinutes: 5 };
+    expect(updateAlertSchema.safeParse({ revision: 1, trigger }).error?.issues.map((i) => i.path)).toEqual([['trigger', 'activeHours']]);
+    expect(updateAlertSchema.parse({ revision: 1, trigger: { ...trigger, activeHours: null } }).trigger).toEqual({ ...trigger, activeHours: null });
+  });
+
   it('refuses an error trigger without its regex, and takes one without a regex as null', () => {
     const trigger = { type: 'CHANNEL_ERROR', errorTypes: ['ANY'] };
     expect(updateAlertSchema.safeParse({ revision: 1, trigger }).error?.issues.map((i) => i.path)).toEqual([['trigger', 'regex']]);
     expect(updateAlertSchema.parse({ revision: 1, trigger: { ...trigger, regex: null } }).trigger).toEqual({ ...trigger, regex: null });
-    expect(updateAlertSchema.parse({ revision: 1, trigger: { type: 'NO_MESSAGES', windowMinutes: 5 } }).trigger).toEqual({ type: 'NO_MESSAGES', windowMinutes: 5 });
   });
 
   it('requires revision', () => {

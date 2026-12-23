@@ -3,7 +3,7 @@
 import { SETTING_TYPE, type SettingType } from '@galvanigraph/core-models';
 import { humanize } from './format.js';
 
-export type SettingCheck = 'port' | 'email' | 'cron' | 'retentionYears';
+export type SettingCheck = 'port' | 'email' | 'cron' | 'retentionYears' | 'queueCheckSeconds';
 
 /** The least audit retention, in years (D-312). The database function enforces it too. */
 export const MIN_AUDIT_RETENTION_YEARS = 6;
@@ -51,6 +51,19 @@ export const SETTING_SECTIONS: readonly SettingSection[] = [
       { key: 'smtp.from', label: 'From address', help: 'The sender address on every email.', check: 'email', placeholder: 'galvanigraph@hospital.example' },
       { key: 'smtp.auth_user', label: 'Username', help: 'Leave empty if the server does not need a sign-in.' },
       { key: 'smtp.auth_pass', label: 'Password', help: 'Write-only: once saved it is never shown again. Type a new one to replace it.' },
+    ],
+  },
+  {
+    id: 'alerts',
+    label: 'Alerts',
+    intro: 'How the server checks what alerts watch.',
+    fields: [
+      {
+        key: 'alerts.queue_check_seconds',
+        label: 'Check queues every (seconds)',
+        help: 'How often the queues are read for alerts on them, from 10 to 3,600. A change is used after the next check. Nothing is read while no alert watches a queue.',
+        check: 'queueCheckSeconds',
+      },
     ],
   },
   {
@@ -177,6 +190,7 @@ function checkNumber(value: string, check: SettingCheck | undefined): string | n
   if (check === 'retentionYears') {
     return Number.isInteger(n) && n >= MIN_AUDIT_RETENTION_YEARS && n <= 999 ? null : `Enter whole years, at least ${String(MIN_AUDIT_RETENTION_YEARS)}.`;
   }
+  if (check === 'queueCheckSeconds') return Number.isInteger(n) && n >= 10 && n <= 3_600 ? null : 'Enter whole seconds, from 10 to 3,600.';
   if (check !== 'port') return null;
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? null : 'Enter a port from 1 to 65535.';
 }
