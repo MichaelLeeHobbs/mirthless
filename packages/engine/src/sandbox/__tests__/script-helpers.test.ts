@@ -3,7 +3,6 @@ import { VmSandboxExecutor } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
 import { MessageText } from '../script-input.js';
 import { DEFAULT_MAX_BODY_BYTES } from '@galvanigraph/core-models';
-import { Hl7Message } from '@galvanigraph/core-util';
 import { REAL_CLOCK } from '../run-clock.js';
 import { MAX_HELPER_CHARS, helperOp } from '../script-helpers.js';
 
