@@ -1,14 +1,13 @@
 // Assignments, declarations, loops and what a script returns.
 
-import { whyNotInMap } from '../mirth-expression.js';
 import { boundValue } from './binding.js';
 import type { Conversion } from './conversion.js';
 import { mirths, plain } from './convert-member.js';
 import type { Node } from './e4x-parser.js';
 import { whyNotHere } from './mirth-names.js';
 import { countNotes, isAnySegment, listAt, objectAt, placeNotes, positionOf, type Place } from './place.js';
-import { nameOf, nodeAt, nodesAt, quotedTexts } from './tree.js';
-import { MAY_BE_JAVA, MAY_BE_READ, type Kind, type Note, type Value } from './values.js';
+import { nameOf, nodeAt, nodesAt, nodesIn } from './tree.js';
+import { MAY_BE_JAVA, MAY_BE_READ, noteLines, type Kind, type Note, type Value } from './values.js';
 import type { Variable } from './variables.js';
 
 const WRITTEN_OUT = 'written out where it is used';
@@ -127,12 +126,11 @@ function variableWrite(node: Node, left: Node, right: Node, c: Conversion): Valu
   return { kind, text: start + added.text, notes: added.notes };
 }
 
-/** The whole assignment is marked, so what it has to say of a name of Mirth's in the value would be lost. */
-function hintsOf(value: Node): readonly string[] {
-  return [...quotedTexts(value)].flatMap((name) => {
-    const why = whyNotInMap('$', name);
-    return why === null ? [] : [`${name}: ${why}`];
-  });
+/** The whole assignment is marked, so what the parts of its value say would be lost. */
+function hintsOf(right: Node, c: Conversion): ReadonlySet<string> {
+  const reads = nodesIn(right).filter((node) => ['CallExpression', 'MemberExpression'].includes(node.type) && c.parent(node)?.['callee'] !== node).map((node) => c.of(node));
+  const lookedUp = reads.flatMap(({ notes }) => notes.filter(({ id }) => id === 'lookedUp'));
+  return new Set([...reads.flatMap(({ why }) => why ?? []), ...noteLines(lookedUp)]);
 }
 
 export function assignmentValue(node: Node, c: Conversion): Value {
@@ -140,7 +138,7 @@ export function assignmentValue(node: Node, c: Conversion): Value {
   if (left.type === 'Identifier') return variableWrite(node, left, right, c);
   const target = c.of(left);
   if (target.kind === 'xml') return fieldWrite(node, left, right, c);
-  if (target.kind === 'mirth') return mirths([target.why ?? '', ...hintsOf(right)].join('; '));
+  if (target.kind === 'mirth') return mirths([target.why ?? '', ...hintsOf(right, c)].join('; '));
   return { ...c.rebuild(node, (child) => (child === left ? 'value' : 'keep')), kind: c.of(right).kind === 'xml' ? 'read' : c.of(right).kind };
 }
 
