@@ -21,6 +21,7 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { ChannelFormData } from '../../pages/ChannelEditorPage.js';
 import type { AdvancedFormValues } from './AdvancedTab.js';
+import { MetadataColumnsSection } from './MetadataColumnsSection.js';
 import { useSetChannelGroups } from '../../hooks/use-channel-groups.js';
 import { channelGroupIds, useKnownGroups } from '../../hooks/use-known-groups.js';
 import { ErrorState } from '../common/states/ErrorState.js';
@@ -315,6 +316,12 @@ export function SummaryTab({ control, errors, isEditMode, channelId, revision, a
             </Grid>
           </AccordionDetails>
         </Accordion>
+
+        <MetadataColumnsSection
+          columns={advancedValues.metadataColumns}
+          encryptData={advancedValues.encryptData}
+          onChange={(metadataColumns) => { onAdvancedChange({ metadataColumns }); }}
+        />
 
         <Accordion defaultExpanded={false}>
           <AccordionSummary expandIcon={<ExpandMoreIcon />}>

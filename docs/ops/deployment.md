@@ -121,7 +121,7 @@ Source connectors (TCP/MLLP, DICOM, HTTP sources) open their own ports inside th
 - **PostgreSQL only**, by design, for GalvaniGraph's own storage. The Database connector can
   still talk to other databases.
 - **DICOM is beta.** It has no TLS support yet.
-- **Not built yet:** extracting attachments from inbound messages, custom metadata columns, multi-threaded
+- **Not built yet:** extracting attachments from inbound messages, multi-threaded
   destination queues, and FTP/SMB/S3/WebDAV file transports. The UI no longer offers them.
 - **Email source:** after processing an email, GalvaniGraph sets the IMAP keyword
   `$GalvaniGraphDispatched` on it before the post-action (mark read, delete or move). An

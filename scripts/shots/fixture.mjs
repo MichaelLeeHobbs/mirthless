@@ -55,7 +55,12 @@ const channelDetail = {
     { id: 'd1', metaDataId: 1, name: 'To EHR', enabled: true, connectorType: 'TCP_MLLP', properties: { host: 'ehr.example.test', port: 7001 },
       queueMode: 'ON_FAILURE', retryCount: 3, retryIntervalMs: 10000, rotateQueue: false, queueThreadCount: 1, waitForPrevious: false },
   ],
-  metadataColumns: [], tags: [tags[0]],
+  metadataColumns: [
+    { name: 'ACCESSION', dataType: 'STRING', mappingExpression: 'accession' },
+    { name: 'MRN', dataType: 'STRING', mappingExpression: 'mrn' },
+    { name: 'STAT', dataType: 'BOOLEAN', mappingExpression: null },
+  ],
+  tags: [tags[0]],
   filters: [{ connectorId: null, rules: [
     { enabled: true, name: 'Only inpatient ADT', operator: 'AND', type: 'JAVASCRIPT', script: "const hl7 = parseHL7(rawData);\nreturn hl7.get('PV1.2') === 'I';\n", language: 'TYPESCRIPT' },
   ] }],
@@ -200,7 +205,8 @@ const billingDetail = {
 
 const messages = Array.from({ length: 14 }, (_, i) => ({
   messageId: 48211 - i, correlationId: `corr-${String(48211 - i)}`, receivedAt: ago(i * 3 + 1), processed: true,
-  processedAt: ago(i * 3), connectors: [
+  processedAt: ago(i * 3), metaData: i % 6 === 4 ? {} : { MRN: String(4821193 + i * 137), ACCESSION: `ACC-2026-${String(5510 - i)}`, STAT: i % 4 === 0 },
+  connectors: [
     { metaDataId: 0, connectorName: 'Source', status: i % 5 === 3 ? 'FILTERED' : 'TRANSFORMED', sendAttempts: 0 },
     { metaDataId: 1, connectorName: 'To EHR', status: i % 7 === 2 ? 'ERROR' : 'SENT', sendAttempts: i % 7 === 2 ? 3 : 1 },
   ],

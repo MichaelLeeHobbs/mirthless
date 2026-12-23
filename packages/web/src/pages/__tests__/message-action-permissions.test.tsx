@@ -10,7 +10,7 @@ import { lightTheme } from '../../styles/theme.js';
 
 let granted: readonly string[] = [];
 let channelDeleted = false;
-const CHANNEL = { name: 'ADT', inboundDataType: 'HL7V2', destinations: [], transformers: [] as readonly unknown[], encryptData: false };
+const CHANNEL = { name: 'ADT', inboundDataType: 'HL7V2', destinations: [], metadataColumns: [], transformers: [] as readonly unknown[], encryptData: false };
 let channel = CHANNEL;
 const idle = (): Record<string, unknown> => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
 const ERRORED = { channelId: 'c1', channelName: 'ADT', messageId: 7, status: 'ERROR', receivedAt: '2026-11-15T10:00:00Z' };

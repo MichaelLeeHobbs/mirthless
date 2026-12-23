@@ -1,4 +1,4 @@
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, or, sql, type SQL } from 'drizzle-orm';
 import { CONTENT_TYPE, type MessageFilter } from '@galvanigraph/core-models';
 import { connectorMessages, messageContent, messageCustomMetadata, messages } from '../db/schema/index.js';
 import { containsPattern } from './like.js';
@@ -24,10 +24,17 @@ export function messageConditions(channelId: string, filter: MessageFilter): SQL
   if (filter.metaDataColumn !== undefined) {
     const match = filter.metaDataValue === undefined
       ? sql`mcm.metadata ? ${filter.metaDataColumn}`
-      : sql`mcm.metadata ->> ${filter.metaDataColumn} = ${filter.metaDataValue}`;
+      : or(...typedValues(filter.metaDataValue).map((value) => sql`mcm.metadata @> ${JSON.stringify({ [filter.metaDataColumn!]: value })}::jsonb`));
     conditions.push(sql`${messages.id} IN (SELECT mcm.message_id FROM ${messageCustomMetadata} mcm WHERE mcm.channel_id = ${channelId} AND mcm.meta_data_id = 0 AND ${match})`);
   }
   return and(...conditions);
+}
+
+/** What a column can hold for a typed value, by its type, and without the spaces that a pasted one can bring. Containment (`@>`) finds each by the index, which `->>` does not use. */
+function typedValues(text: string): ReadonlyArray<string | number | boolean> {
+  const number = text.trim() === '' ? NaN : Number(text);
+  const lower = text.trim().toLowerCase();
+  return [...new Set([text, text.trim()]), ...(Number.isFinite(number) ? [number] : []), ...(lower === 'true' || lower === 'false' ? [lower === 'true'] : [])];
 }
 
 /** The status and the connector are of one and the same connector message. */

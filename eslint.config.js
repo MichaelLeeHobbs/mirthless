@@ -18,6 +18,7 @@ const SHARED_HELPERS = [
   { names: 'isBlockedIp|isBlockedHost|isBlockedHostname|isBlockedAddress|isReservedHostname|isReservedAddress', home: 'packages/engine/src/sandbox/ssrf.ts' },
   { names: 'isPlainObject|isRecord', home: '@galvanigraph/core-util (validation.ts)' },
   { names: 'errorInfo', home: '@galvanigraph/core-util (error-info.ts)' },
+  { names: 'useSettled', home: 'packages/web/src/hooks/use-settled.ts' },
   { names: 'formatBytes', home: 'packages/web/src/lib/system-health.ts' },
   { names: 'expiryDays|expiryColor|expiryLabel', home: 'packages/web/src/lib/certificate-expiry.ts' },
   { names: 'getStr|getNum|getBool|getTls|getTlsStr|getTlsBool|propertyUpdaters', home: 'packages/web/src/components/channels/common/connector-properties.ts' },
