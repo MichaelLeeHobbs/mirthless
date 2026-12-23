@@ -17,7 +17,8 @@ import {
 import { isTempFileName } from '../temp-file.js';
 import { PollBackoff } from '../retry-wait.js';
 import { moveWithoutReplacing } from './file-move.js';
-import { isMissing, resolveWithinRoots, type FileRoots } from './file-roots.js';
+import { resolveWithinRoots, type FileRoots } from './file-roots.js';
+import { versionOf } from './file-version.js';
 
 const FILE_SORT_BY = {
   NAME: 'NAME',
@@ -114,16 +115,6 @@ interface FileEntry extends FileVersion {
   readonly fullPath: string;
 }
 
-async function versionOf(fullPath: string): Promise<FileVersion | null> {
-  try {
-    const stat = await fs.stat(fullPath);
-    return { modifyTime: stat.mtimeMs, size: stat.size };
-  } catch (err) {
-    if (isMissing(err)) return null;
-    throw err;
-  }
-}
-
 export class FileReceiver implements SourceConnectorRuntime {
   private readonly config: FileReceiverConfig;
   private readonly logger: ConnectorLogger;
@@ -134,6 +125,7 @@ export class FileReceiver implements SourceConnectorRuntime {
   private polling = false;
   /** False once stop or halt is requested: the cycle in flight takes no more files. */
   private running = false;
+  private halting = new AbortController();
   /** When the listing under way last went on. */
   private listingSince: number | null = null;
   private lateListingLogged = false;
@@ -194,6 +186,7 @@ export class FileReceiver implements SourceConnectorRuntime {
       }
 
       this.running = true;
+      this.halting = new AbortController();
       this.ledgerRead = false;
       this.backoff.worked();
       void this.checkDirectory();
@@ -218,6 +211,7 @@ export class FileReceiver implements SourceConnectorRuntime {
   async onHalt(): Promise<Result<void>> {
     return tryCatch(async () => {
       this.running = false;
+      this.halting.abort();
       this.clearPollTimer();
     });
   }
@@ -368,6 +362,7 @@ export class FileReceiver implements SourceConnectorRuntime {
       read: (version) => this.readMessage(entry, version),
       dispatcher: this.dispatcher,
       live: () => this.running,
+      halted: this.halting.signal,
       postProcess: this.config.postAction === FILE_POST_ACTION.NONE ? null : () => this.postProcess(entry),
     });
   }

@@ -8,6 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { stderr, type Result } from '@galvanigraph/core-util';
 import type { MessageDispatcher, RawMessage, DispatchResult } from '../../base.js';
+import { exists } from '../../__fixtures__/exists.js';
 import {
   DicomReceiver,
   type DicomReceiverConfig,
@@ -304,10 +305,6 @@ describe('DicomReceiver post-action', () => {
     const filePath = path.join(dir, name);
     await fs.writeFile(filePath, 'DICM');
     return filePath;
-  }
-
-  async function exists(filePath: string): Promise<boolean> {
-    return fs.access(filePath).then(() => true, () => false);
   }
 
   async function receiveFile(filePath: string, response: Result<DispatchResult>, overrides?: Partial<DicomReceiverConfig>): Promise<DicomReceiver> {

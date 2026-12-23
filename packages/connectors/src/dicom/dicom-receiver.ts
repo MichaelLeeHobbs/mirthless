@@ -14,6 +14,8 @@ import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, Ra
 import { dispatchFailure } from '../base.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
+import { retryUnlessWritten } from '../file/file-version.js';
+import { retryWhileInUse } from '../file-in-use.js';
 import { createDimseReceiver, DIMSE_SOURCE } from './dcmjs-dimse-adapter.js';
 import { fileHash, resolveImage, withoutPath } from './image-path.js';
 import { PendingAssociations, pendingDirectory, type PendingAssociation } from './pending-associations.js';
@@ -110,6 +112,12 @@ function filesIn(content: string): string[] {
     return [];
   }
 }
+
+/**
+ * The post-actions under way, by message and files. Process-wide because a redeployed channel's
+ * listener starts while the old one may still be deleting.
+ */
+const acting = new Map<string, { readonly channelId: string; readonly work: Promise<string[]> }>();
 
 /** How often a listener looks for associations whose message still has to be made. */
 const SWEEP_MS = 30_000;
@@ -236,6 +244,8 @@ export class DicomReceiver implements SourceConnectorRuntime {
       if (this.receiver) {
         await this.receiver.stop();
       }
+      // The process may end after the stop, and nothing would say that a file was left.
+      await Promise.all([...acting.values()].filter(({ channelId }) => channelId === this.config.channelId).map(({ work }) => work));
     });
   }
 
@@ -294,7 +304,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
       if (this.stopping) throw new Error('The DICOM Listener is stopping');
       return await step();
     } catch (err) {
-      await fs.rm(filePath, { force: true });
+      await retryWhileInUse(() => fs.rm(filePath, { force: true }));
       throw err;
     }
   }
@@ -415,7 +425,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
       this.logger.error({ ...this.failed(failure), ...context }, 'DICOM message failed; its files are kept for reprocessing or manual recovery');
       return;
     }
-    if (!this.keepsInput(result, context)) await this.applyPostActions(files, context);
+    if (result.ok && !this.keepsInput(result, context)) await this.applyPostActions(files, result.value.messageId, context);
   }
 
   /**
@@ -425,7 +435,7 @@ export class DicomReceiver implements SourceConnectorRuntime {
    * shape, not the current mode, since the mode may have changed since.
    */
   async onMessageDelivered(content: string, messageId: number): Promise<void> {
-    const failures = await this.applyPostActions(filesIn(content), { messageId });
+    const failures = await this.applyPostActions(filesIn(content), messageId, { messageId });
     // Thrown so the queue consumer raises an alert, not only a log line.
     if (failures.length > 0) {
       throw new Error(`DICOM post-action failed for ${String(failures.length)} file(s), left in place: ${failures.join('; ')}`);
@@ -450,29 +460,37 @@ export class DicomReceiver implements SourceConnectorRuntime {
     return result.value.queued === true;
   }
 
-  /** Apply the post-action to each file; the failures, each already logged. */
-  private async applyPostActions(files: readonly string[], context: Readonly<Record<string, unknown>>): Promise<string[]> {
-    const results = await Promise.all(files.filter((f) => f !== '').map((f) => this.applyPostAction(f, context)));
-    return results.filter((failure) => failure !== null);
+  /**
+   * Apply the post-action to each file; the failures, each already logged. The pipeline and the
+   * queue consumer can both finish a message (D-325). The second gets the result of the first,
+   * since Windows gives no sound answer about a file that is being deleted (#742). A new copy of an
+   * image can have the name of one that is gone, so the file alone does not tell that it is the second.
+   */
+  private async applyPostActions(files: readonly string[], messageId: number, context: Readonly<Record<string, unknown>>): Promise<string[]> {
+    const { channelId } = this.config;
+    const key = JSON.stringify([channelId, messageId, files]);
+    const underWay = acting.get(key);
+    if (underWay !== undefined) return underWay.work;
+    const work = Promise.all(files.filter((f) => f !== '').map((f) => this.applyPostAction(f, context)))
+      .then((results) => results.filter((failure) => failure !== null));
+    acting.set(key, { channelId, work });
+    try {
+      return await work;
+    } finally {
+      acting.delete(key);
+    }
   }
 
   /**
-   * Delete or move one stored file. A file already gone is fine: the pipeline
-   * and the queue consumer can both finish a message (D-325). Anything else
-   * leaves the file where it is, is logged, and is returned.
+   * Delete or move one stored file. A file already gone is fine: an earlier
+   * finish of the message did it. Anything else leaves the file where it is,
+   * is logged, and is returned.
    */
   private async applyPostAction(filePath: string, context: Readonly<Record<string, unknown>>): Promise<string | null> {
     const { postAction, moveToDirectory } = this.config;
     if (postAction === DICOM_POST_ACTION.NONE) return null;
     try {
-      const file = await this.storedFile(filePath);
-      if (postAction === DICOM_POST_ACTION.DELETE) {
-        await fs.unlink(file);
-        return null;
-      }
-      const target = await resolveWithinRoots(moveToDirectory, this.config.roots);
-      await fs.mkdir(target, { recursive: true });
-      await fs.rename(file, path.join(target, path.basename(file)));
+      await this.deleteOrMove(await this.storedFile(filePath));
       return null;
     } catch (err) {
       if (isMissing(err)) return null;
@@ -483,6 +501,17 @@ export class DicomReceiver implements SourceConnectorRuntime {
       );
       return `${file} (${this.withoutImage(err).message})`;
     }
+  }
+
+  /** Once an image is gone, a new copy of it gets its name, and has a message of its own. */
+  private async deleteOrMove(file: string): Promise<void> {
+    if (this.config.postAction === DICOM_POST_ACTION.DELETE) {
+      await retryUnlessWritten(file, () => fs.unlink(file));
+      return;
+    }
+    const target = await resolveWithinRoots(this.config.moveToDirectory, this.config.roots);
+    await fs.mkdir(target, { recursive: true });
+    await retryUnlessWritten(file, () => fs.rename(file, path.join(target, path.basename(file))));
   }
 
   /**
