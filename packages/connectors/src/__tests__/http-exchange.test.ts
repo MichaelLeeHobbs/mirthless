@@ -1,7 +1,8 @@
 import * as http from 'node:http';
+import * as https from 'node:https';
 import * as net from 'node:net';
 import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exchange, type OutboundRequest, type SendContext } from '../http-exchange.js';
 import type { ConnectorMessage, ConnectorResponse } from '../base.js';
 import { freePort } from '../__fixtures__/free-port.js';
@@ -100,6 +101,14 @@ describe('CONN-DST-15: an answer that is not stored', () => {
   ])('is one whose gzip data %s', async (_what, body) => {
     expect(await answered({ status: 202, headers: { 'Content-Encoding': 'gzip' }, body })).toEqual(refusal(202, damaged('gzip')));
   });
+
+  it.each([
+    ['goes on past its length', 'Content-Length: 2\r\n\r\nokMORE', /^HTTP 200: the partner received the message, but its answer is not valid HTTP \(Parse Error: .+\)\. None/],
+    ['has a chunk without a size', 'Transfer-Encoding: chunked\r\n\r\nno size', /^HTTP 200: the partner received the message, but its answer is not valid HTTP \(Parse Error: .+\)\. None/],
+  ])('is one that %s', async (_what, rest, text) => {
+    const { response } = await answered((res) => { res.socket?.write(`HTTP/1.1 200 OK\r\n${rest}`); });
+    expect(response).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringMatching(text) as string });
+  });
 });
 
 describe('an answer that is stored', () => {
@@ -133,6 +142,11 @@ describe('an answer that is stored', () => {
     expect(response.content).toBe('307 /moved moved');
     expect(partner?.requests).toHaveLength(1);
   });
+
+  it('is none when the partner switches to another protocol, which ends the send', async () => {
+    const { response } = await answered((res) => { res.socket?.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n'); });
+    expect(response.content).toBe('101 null ');
+  });
 });
 
 describe('what a partner receives', () => {
@@ -141,7 +155,7 @@ describe('what a partner receives', () => {
     ['HTTPS', true, 'br, gzip, deflate'],
   ])('is the length and the headers that fetch sent, over %s', async (_how, secure, encodings) => {
     partner = await startPartner({}, { secure });
-    await send({ headers: { 'Content-Type': 'text/plain', 'X-Token': ' abc\n' }, body: 'Mül' });
+    await send({ headers: { 'Content-Type': 'text/plain', 'X-Token': ' abc\n', 'X-Name': 'Mül' }, body: 'Mül' });
 
     expect(partner.requests).toEqual([{
       method: 'POST',
@@ -152,6 +166,8 @@ describe('what a partner receives', () => {
         'connection': 'keep-alive',
         'content-type': 'text/plain',
         'x-token': 'abc',
+        // The server reads each byte as Latin-1, so it is one.
+        'x-name': 'Mül',
         'accept': '*/*',
         'accept-language': '*',
         'sec-fetch-mode': 'cors',
@@ -164,9 +180,9 @@ describe('what a partner receives', () => {
 
   it('is a configured header in place of the default one, whatever its case, but never a configured length', async () => {
     partner = await startPartner();
-    await send({ headers: { 'user-agent': 'lab', 'ACCEPT': 'text/xml', 'Content-Type': 'text/plain', 'content-type': 'text/xml', 'content-length': '2', 'Transfer-Encoding': 'chunked' }, body: 'whole' });
+    await send({ headers: { 'host': 'lab.example.test', 'user-agent': 'lab', 'ACCEPT': 'text/xml', 'Content-Type': 'text/plain', 'content-type': 'text/xml', 'content-length': '2', 'Transfer-Encoding': 'chunked' }, body: 'whole' });
 
-    expect(partner.requests[0]).toMatchObject({ body: 'whole', headers: { 'user-agent': 'lab', 'accept': 'text/xml', 'content-type': 'text/xml', 'content-length': '5' } });
+    expect(partner.requests[0]).toMatchObject({ body: 'whole', headers: { 'host': 'lab.example.test', 'user-agent': 'lab', 'accept': 'text/xml', 'content-type': 'text/xml', 'content-length': '5' } });
     expect(partner.requests[0]?.headers).not.toHaveProperty('transfer-encoding');
   });
 
@@ -200,9 +216,9 @@ describe('a send that fails', () => {
     await expect(send({}, { signal: AbortSignal.timeout(50) })).rejects.toThrow(/timeout/);
   });
 
-  it('names each address it could not reach', async () => {
+  it('names the address it could not reach', async () => {
     const port = await freePort();
-    await expect(send({ url: new URL(`http://localhost:${String(port)}/`) })).rejects.toThrow(/ECONNREFUSED/);
+    await expect(send({ url: new URL(`http://localhost:${String(port)}/`) })).rejects.toThrow(new RegExp(`ECONNREFUSED.*127\\.0\\.0\\.1:${String(port)}`));
   });
 
   it.each(['HTTP', 'HTTPS'])('is one whose answer the connection cut short, compressed or not, over %s', async (scheme) => {
@@ -241,3 +257,34 @@ it('closes an idle connection before a server that keeps one for 5 seconds does'
   expect(idleFor).toBeGreaterThan(3_000);
   expect(idleFor).toBeLessThan(4_900);
 }, 10_000);
+
+it('waits for a proxy that takes longer to open a tunnel than an idle connection may last', async () => {
+  partner = await startPartner({ body: 'by tunnel' }, { secure: true });
+  const proxy = http.createServer();
+  proxy.on('connect', (req: http.IncomingMessage, socket: net.Socket) => {
+    setTimeout(() => {
+      const [host, port] = (req.url ?? '').split(':');
+      const onward = net.connect(Number(port), host, () => {
+        socket.write('HTTP/1.1 200 OK\r\n\r\n');
+        onward.pipe(socket).pipe(onward);
+      });
+      onward.on('error', () => undefined);
+      socket.on('error', () => undefined);
+    }, 4_500);
+  });
+  await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', resolve); });
+  const { options } = https.globalAgent;
+  https.globalAgent.options = { ...options, proxyEnv: { HTTPS_PROXY: `http://127.0.0.1:${String((proxy.address() as net.AddressInfo).port)}` } };
+  vi.resetModules();
+  const proxied = await import('../http-exchange.js').finally(() => { https.globalAgent.options = options; });
+
+  const response = await proxied.exchange(
+    { url: new URL('/in', partner.url), method: 'POST', headers: {}, body: 'MSH|1', tls: { rejectUnauthorized: false } },
+    { message, logger: makeMockLogger().logger, signal: AbortSignal.timeout(10_000), maxResponseBytes: LIMIT },
+    ({ content }) => ({ status: 'SENT', content }),
+  );
+  proxy.close();
+  proxy.closeAllConnections();
+
+  expect(response).toEqual({ status: 'SENT', content: 'by tunnel' });
+}, 15_000);

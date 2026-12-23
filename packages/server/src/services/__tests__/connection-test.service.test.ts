@@ -270,6 +270,17 @@ describe('ConnectionTestService', () => {
       );
     });
 
+    it('signs in with the user name and password of the URL, as the destination does', async () => {
+      mockFetch.mockResolvedValueOnce({ status: 200, statusText: 'OK' });
+
+      await ConnectionTestService.testConnection('HTTP', 'DESTINATION', { url: 'https://lab:p%40ss@example.com/api' });
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        'https://example.com/api',
+        expect.objectContaining({ headers: { Authorization: `Basic ${Buffer.from('lab:p@ss').toString('base64')}` } }),
+      );
+    });
+
     it('returns failure when HTTP request fails', async () => {
       mockFetch.mockRejectedValueOnce(new Error('fetch failed'));
 

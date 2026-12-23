@@ -103,7 +103,7 @@ Applies to the **TCP/MLLP destination**, and to the HTTP, Kafka and AMQP connect
 
 ### HTTP destination
 
-For an `https://` URL the HTTP destination applies its resolved `tls` options: a private CA to trust, a client certificate for mutual TLS, and `rejectUnauthorized`. With none, the Node runtime's trust store decides. With `scheme: 'HTTPS'` it refuses to send to a URL that is not `https://`.
+With `scheme: 'HTTPS'` the HTTP destination applies its resolved `tls` options: a private CA to trust, a client certificate for mutual TLS, and `rejectUnauthorized`. It then refuses to send to a URL that is not `https://`. Without that scheme, an `https://` URL is trusted by the Node runtime's trust store, and of the `tls` options only `rejectUnauthorized` counts.
 
 ### Connectors with a TLS switch but no certificate options
 

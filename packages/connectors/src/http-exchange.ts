@@ -18,8 +18,15 @@ const IDLE_CONNECTION_MS = 4_000;
 
 /** The options of Node's own agents hold the proxy that NODE_USE_ENV_PROXY sets. The types leave them out for http. */
 const { options: httpDefaults } = http.globalAgent as http.Agent & { readonly options: http.AgentOptions };
+/** An agent's timeout also ends a proxy tunnel that is still being opened, which only the send's own timeout should. */
+class HttpsAgent extends https.Agent {
+  override createConnection(...[options, callback]: Parameters<https.Agent['createConnection']>): ReturnType<https.Agent['createConnection']> {
+    return super.createConnection({ ...options, timeout: undefined }, callback);
+  }
+}
+
 const httpAgent = new http.Agent({ ...httpDefaults, timeout: IDLE_CONNECTION_MS });
-const httpsAgent = new https.Agent({ ...https.globalAgent.options, timeout: IDLE_CONNECTION_MS });
+const httpsAgent = new HttpsAgent({ ...https.globalAgent.options, timeout: IDLE_CONNECTION_MS });
 
 /** What `fetch` sent, which destinations used until D-474. A partner's server or firewall may turn away a request without them. */
 const DEFAULT_HEADERS = { 'Accept': '*/*', 'Accept-Language': '*', 'Sec-Fetch-Mode': 'cors', 'User-Agent': 'node' };
@@ -64,8 +71,17 @@ function headersOf({ url, method, headers, body }: OutboundRequest): Record<stri
 
 interface RawAnswer {
   readonly res: http.IncomingMessage;
-  /** Null when there are more than the limit. */
-  readonly bytes: Buffer | null;
+  /** Or why they are not all there. */
+  readonly bytes: Buffer | string;
+}
+
+function tooLarge(limit: number): string {
+  return `is larger than the limit of ${String(limit)} bytes (maxResponseBytes)`;
+}
+
+/** Of Node's parser, whose texts do not quote what it read. */
+function isParseError(err: Error): boolean {
+  return 'code' in err && typeof err.code === 'string' && err.code.startsWith('HPE_');
 }
 
 /** Node's own error for an abort does not say that the send took too long. */
@@ -79,7 +95,11 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
   const { url, method, tls } = request;
   const secure = url.protocol === 'https:';
   return new Promise((resolve, reject) => {
-    const fail = (err: Error): void => { reject(failureOf(err, signal)); };
+    let answer: http.IncomingMessage | undefined;
+    const fail = (err: Error): void => {
+      if (answer !== undefined && isParseError(err)) resolve({ res: answer, bytes: `is not valid HTTP (${err.message})` });
+      else reject(failureOf(err, signal));
+    };
     const req = (secure ? https : http).request(url, {
       method,
       headers: headersOf(request),
@@ -87,6 +107,7 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
       agent: secure ? httpsAgent : httpAgent,
       ...(tls && { ca: tls.ca, cert: tls.cert, key: tls.key, rejectUnauthorized: tls.rejectUnauthorized !== false }),
     }, (res) => {
+      answer = res;
       const chunks: Buffer[] = [];
       let size = 0;
       res.on('data', (chunk: Buffer) => {
@@ -95,14 +116,20 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
           chunks.push(chunk);
           return;
         }
-        resolve({ res, bytes: null });
+        resolve({ res, bytes: tooLarge(maxResponseBytes) });
         req.destroy();
       });
       res.on('end', () => { resolve({ res, bytes: Buffer.concat(chunks) }); });
       res.on('error', fail);
     });
     req.on('error', fail);
-    req.end(request.body);
+    // Without a listener, Node drops an answer that switches protocols and nothing ends the send.
+    req.on('upgrade', (res, socket) => {
+      socket.destroy();
+      resolve({ res, bytes: Buffer.alloc(0) });
+    });
+    // Not as text: Node would write the headers in the body's encoding, and an é in one is Latin-1.
+    req.end(request.body === undefined ? undefined : Buffer.from(request.body));
   });
 }
 
@@ -132,13 +159,12 @@ export async function exchange(request: OutboundRequest, context: SendContext, o
   const { maxResponseBytes, message, logger } = context;
   const { res, bytes } = await roundTrip(request, context);
   const answer = { status: res.statusCode ?? 0, location: res.headers.location ?? null };
-  const tooLarge = `is larger than the limit of ${String(maxResponseBytes)} bytes (maxResponseBytes)`;
-  if (bytes === null) return notStored(answer, tooLarge, outcome);
+  if (typeof bytes === 'string') return notStored(answer, bytes, outcome);
 
   const contentType = res.headers['content-type'] ?? null;
   const contentEncoding = res.headers['content-encoding'];
   const { text, problem, lost } = await readAnswer(bytes, { contentType, contentEncoding }, maxResponseBytes);
-  if (lost === 'tooLarge') return notStored(answer, tooLarge, outcome);
+  if (lost === 'tooLarge') return notStored(answer, tooLarge(maxResponseBytes), outcome);
   if (lost === 'damaged') return notStored(answer, `is compressed (${contentEncoding ?? ''}) and is damaged or ends too early`, outcome);
   if (problem !== null) {
     const { channelId, messageId, metaDataId } = message;
