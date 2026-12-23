@@ -719,7 +719,7 @@ async function onStoredHops<T>(
 }
 
 /** A DICOM Listener would delete the image under a message that was handed on without the id (D-551). */
-function notHandedOn(why: Error): Promise<Result<DestinationResponse>> {
+async function notHandedOn(why: Error): Promise<Result<DestinationResponse>> {
   return tryCatch(() => { throw new Error(`Not sent: the correlation id of the message could not be read: ${why.message}`, { cause: why }); });
 }
 

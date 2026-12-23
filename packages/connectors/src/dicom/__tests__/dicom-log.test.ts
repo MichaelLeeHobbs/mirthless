@@ -71,6 +71,9 @@ const SOP = `${ROOT}.1`;
 const NAME = `${SOP}_c0ffee00_${ID}_00000000.dcm`;
 /** printf %s 1.2.840.99999.7.1_c0ffee00_0a0b0c0d-0000-4000-8000-000000000001_00000000.dcm | sha256sum | cut -c1-12 */
 const HASH = '2981c8aab2fd';
+/** The same, of a channel that keeps its images. */
+const KEPT = `${SOP}_c0ffee00_${ID}_00000000_keep.dcm`;
+const KEPT_HASH = '3be25b928c55';
 const CT = StorageClass.CtImageStorage;
 const SAMPLE_DCM = fileURLToPath(new URL('../../__tests__/e2e/fixtures/sample.dcm', import.meta.url));
 const SWEEP_MS = 100;
@@ -190,9 +193,9 @@ async function storedFile(): Promise<string> {
 describe('the Listener, while it takes an image', () => {
   it.each<[string, Failing, Pipeline, object]>([
     ['the file cannot be made', 'open', async () => PROCESSED, {}],
-    ['the file of a message that was not stored cannot be removed', 'rm', async () => STORE_DOWN, { file: HASH }],
+    ['the file of a message that was not stored cannot be removed', 'rm', async () => STORE_DOWN, { file: KEPT_HASH }],
   ])('%s', async (_case, operation, pipeline, named) => {
-    failing.on.set(operation, NAME);
+    failing.on.set(operation, KEPT);
     await listen(pipeline);
 
     expect(await store()).toBe(Status.ProcessingFailure);
@@ -215,13 +218,13 @@ describe('the Listener, while it takes an image', () => {
   });
 
   it('its file cannot be written, which is not kept', async () => {
-    failing.on.set('open', NAME);
+    failing.on.set('open', KEPT);
     failing.flag = 'w';
     await listen(async () => PROCESSED);
 
     expect(await store()).toBe(Status.ProcessingFailure);
 
-    expect(await line(/^DICOM receiver error$/)).toMatchObject({ errMsg: 'open failed: EBUSY', file: HASH });
+    expect(await line(/^DICOM receiver error$/)).toMatchObject({ errMsg: 'open failed: EBUSY', file: KEPT_HASH });
     expect(await fs.readdir(dir)).toEqual([]);
   });
 
@@ -280,7 +283,7 @@ describe('the Listener, while it takes an image', () => {
 
     expect(await store()).toBe(Status.Success);
 
-    expect(await line(/^DICOM message failed/)).toMatchObject({ directory: dir, associationId: expect.stringMatching(/^assoc-/) as string, file: HASH, messageId: 41 });
+    expect(await line(/^DICOM message failed/)).toMatchObject({ directory: dir, associationId: expect.stringMatching(/^assoc-/) as string, file: KEPT_HASH, messageId: 41 });
   });
 
   it('a destination fails', async () => {
@@ -288,7 +291,7 @@ describe('the Listener, while it takes an image', () => {
 
     await store();
 
-    expect(await line(/had a destination fail/)).toMatchObject({ directory: dir, messageId: 41, file: HASH });
+    expect(await line(/had a destination fail/)).toMatchObject({ directory: dir, messageId: 41, file: KEPT_HASH });
   });
 
   it.each<[string, Failing, () => string]>([
@@ -300,7 +303,7 @@ describe('the Listener, while it takes an image', () => {
 
     expect(await store()).toBe(Status.ProcessingFailure);
 
-    expect(await line(/^DICOM receiver error$/)).toMatchObject({ errMsg: errMsg(), directory: dir, file: HASH });
+    expect(await line(/^DICOM receiver error$/)).toMatchObject({ errMsg: errMsg(), directory: dir, file: KEPT_HASH });
   });
 
   it('the message of an association cannot be stored', async () => {
@@ -322,7 +325,7 @@ describe('the Listener, while it takes an image', () => {
   it('its file is gone when its association is recovered', async () => {
     let gone = false;
     await listen(async (raw) => {
-      if (!gone) await fs.rm(path.join(dir, NAME));
+      if (!gone) await fs.rm(path.join(dir, KEPT));
       gone = true;
       expect(raw.content).toContain(SOP);
       return STORE_DOWN;
@@ -343,7 +346,7 @@ describe('the Listener, while it takes an image', () => {
 
   it.each<[string, Failing, string]>([
     ['the list cannot be read', 'readFile', '.jsonl'],
-    ['the file on the list cannot be looked up', 'access', NAME],
+    ['the file on the list cannot be looked up', 'access', KEPT],
   ])('%s', async (_case, operation, text) => {
     failing.on.set(operation, text);
     await listen(async () => STORE_DOWN, { dispatchMode: 'PER_ASSOCIATION' });

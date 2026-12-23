@@ -778,12 +778,12 @@ export class MessageService {
     connectorName: string,
     contentRows: ReadonlyArray<{ metaDataId: number; contentType: number; content: string; dataType: string }>,
     correlationId?: string,
-    { encrypted = false, handOff, originalMessageId = null }: MessageOrigin & { readonly encrypted?: boolean } = {},
+    { encrypted = false, handOff, originalMessageId }: MessageOrigin & { readonly encrypted?: boolean } = {},
   ): Promise<Result<{ messageId: number; correlationId: string }>> {
     return tryCatch(async () => {
       const correlationInsert = correlationId
-        ? sql`INSERT INTO messages (channel_id, server_id, original_message_id, correlation_id) VALUES (${channelId}, ${serverId}, ${originalMessageId}, ${correlationId})`
-        : sql`INSERT INTO messages (channel_id, server_id, original_message_id) VALUES (${channelId}, ${serverId}, ${originalMessageId})`;
+        ? sql`INSERT INTO messages (channel_id, server_id, original_message_id, correlation_id) VALUES (${channelId}, ${serverId}, ${originalMessageId ?? null}, ${correlationId})`
+        : sql`INSERT INTO messages (channel_id, server_id, original_message_id) VALUES (${channelId}, ${serverId}, ${originalMessageId ?? null})`;
 
       // Content is inserted via a CTE that binds message_id to THIS message's id
       // (new_msg.id) rather than currval() — currval on a pooled connection can

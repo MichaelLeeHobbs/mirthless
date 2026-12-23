@@ -300,7 +300,7 @@ describe('PER_ASSOCIATION', () => {
       client.send('127.0.0.1', port, 'SCANNER', 'LISTENER', { connectTimeout: 10_000, associationTimeout: 10_000, pduTimeout: 10_000, associationLingerTimeout: 500 });
     });
 
-    expect(answered.map((line) => JSON.parse(line) as unknown)).toEqual([{ file: expect.stringMatching(/^1\.2\.3_c0ffee00_[0-9a-f-]{36}_[0-9a-f]{8}\.dcm$/) as string, callingAE: 'SCANNER', calledAE: 'LISTENER' }]);
+    expect(answered.map((line) => JSON.parse(line) as unknown)).toEqual([{ file: expect.stringMatching(/^1\.2\.3_c0ffee00_[0-9a-f-]{36}_[0-9a-f]{8}_keep\.dcm$/) as string, callingAE: 'SCANNER', calledAE: 'LISTENER' }]);
   });
 
   it('makes the message later when the store was down, once', async () => {

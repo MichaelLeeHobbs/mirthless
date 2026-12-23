@@ -202,16 +202,18 @@ describe('at the end of a run', () => {
     }
     expect(stopped).toBe(true);
     expect(await exists(file)).toBe(true);
+    // A second stop would wait for the lookup again, in real time.
+    started.length = 0;
   });
 
   it('deletes nothing when the lookup answers after a halt', async () => {
     let answer = (): void => undefined;
     const answered = new Promise<void>((resolve) => { answer = resolve; });
-    const { file } = await image({ keep: false });
-    const lookup = vi.fn<InputLookup>(async (ids) => { if (lookup.mock.calls.length > 1) await answered; return everyInput(lookup.mock.calls.length > 1 ? INPUT_STATE.DONE : INPUT_STATE.NEEDED)(ids); });
+    const { file } = await image();
+    // Of the pass at the start, and of the run.
+    const lookup = vi.fn<InputLookup>(async (ids) => { await answered; return everyInput()(ids); }).mockImplementationOnce(everyInput(INPUT_STATE.NEEDED));
     const { receiver, take } = await listen({ lookup });
     await waitFor(() => { expect(lookup).toHaveBeenCalledTimes(1); });
-    await passes();
     await take(file);
     await waitFor(() => { expect(lookup).toHaveBeenCalledTimes(2); });
     expect((await receiver.onHalt()).ok).toBe(true);
