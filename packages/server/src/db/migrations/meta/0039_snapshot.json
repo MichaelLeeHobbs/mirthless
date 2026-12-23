@@ -1,5 +1,5 @@
 {
-  "id": "89b63729-c91a-4953-81c4-5a26452c728f",
+  "id": "345ccc30-61e0-4597-b81c-513e5138f5b8",
   "prevId": "61f0e3cd-e08f-4992-b927-0b8ab1c21f43",
   "version": "7",
   "dialect": "postgresql",
@@ -1000,6 +1000,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "source_pending_credentials": {
+          "name": "source_pending_credentials",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "response_mode": {
           "name": "response_mode",
           "type": "varchar(30)",
@@ -1114,6 +1120,12 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "pending_credentials": {
+          "name": "pending_credentials",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "response_transformer": {
           "name": "response_transformer",
@@ -4336,6 +4348,12 @@
         "undeployed_at": {
           "name": "undeployed_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "held_reason": {
+          "name": "held_reason",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }
