@@ -16,6 +16,8 @@ export interface SmtpDispatcherConfig {
   readonly secure: boolean;
   /** STARTTLS before authenticating, so credentials never cross a plaintext connection. */
   readonly requireTLS: boolean;
+  /** PEM of the CA to trust in place of those that come with Node. */
+  readonly ca?: string | undefined;
   /** Omitted for an anonymous relay. */
   readonly auth?: SmtpAuth | undefined;
   readonly from: string;
@@ -35,7 +37,7 @@ export interface SmtpAuth {
   readonly pass: string;
 }
 
-export type SmtpTransportConfig = Pick<SmtpDispatcherConfig, 'host' | 'port' | 'secure' | 'requireTLS' | 'auth'>;
+export type SmtpTransportConfig = Pick<SmtpDispatcherConfig, 'host' | 'port' | 'secure' | 'requireTLS' | 'ca' | 'auth'>;
 
 export interface SmtpTransport {
   sendMail(options: SmtpMailOptions): Promise<SmtpSendResult>;
@@ -267,6 +269,7 @@ export function buildNodemailerOptions(config: SmtpTransportConfig): Record<stri
     port: config.port,
     secure: config.secure,
     requireTLS: config.requireTLS,
+    ...(config.ca ? { tls: { ca: config.ca } } : {}),
     ...(hasCreds ? { auth: { user: config.auth!.user, pass: config.auth!.pass } } : {}),
   };
 }

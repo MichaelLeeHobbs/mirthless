@@ -59,6 +59,7 @@ describeMail('SMTP + IMAP connector cascade (real GreenMail)', () => {
         host: cfg.host,
         port: cfg.imapPort,
         secure: false,
+        requireTLS: false,
         username: cfg.username,
         password: cfg.password,
         protocol: 'IMAP',
@@ -120,7 +121,7 @@ describeMail('SMTP + IMAP connector cascade (real GreenMail)', () => {
         channelId: `00000000-0000-0000-0000-connmailrst${n}`,
         dataType: 'RAW',
         source: new EmailReceiver({
-          host: cfg.host, port: cfg.imapPort, secure: false,
+          host: cfg.host, port: cfg.imapPort, secure: false, requireTLS: false,
           username: cfg.username, password: cfg.password, protocol: 'IMAP',
           folder: 'INBOX', pollingIntervalMs: 1000, postAction: 'MOVE',
           moveToFolder: 'Does-Not-Exist', subjectFilter: subject,
@@ -162,7 +163,7 @@ describeMail('SMTP + IMAP connector cascade (real GreenMail)', () => {
       channelId: `00000000-0000-0000-0000-connmail41${String(next).padStart(2, '0')}`,
       dataType: 'RAW',
       source: new EmailReceiver({
-        host: cfg.host, port: cfg.imapPort, secure: false,
+        host: cfg.host, port: cfg.imapPort, secure: false, requireTLS: false,
         username: cfg.username, password: cfg.password, protocol: 'IMAP',
         folder: 'INBOX', pollingIntervalMs: 1000, postAction, moveToFolder: '', subjectFilter: subject,
       }),

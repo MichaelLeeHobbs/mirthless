@@ -377,7 +377,7 @@ async function testDatabase(settings: z.output<typeof SOURCE_SCHEMAS.DATABASE> |
     : failureResult(`Database connection failed: ${created.error.message}`, latency);
 }
 
-async function testSmtp(settings: z.output<typeof DEST_SCHEMAS.SMTP>): Promise<ConnectionTestResult> {
+async function testSmtp(settings: z.output<typeof DEST_SCHEMAS.SMTP>, resolved: Properties): Promise<ConnectionTestResult> {
   const { host, port } = settings;
   await assertHostAllowed(host);
 
@@ -385,7 +385,7 @@ async function testSmtp(settings: z.output<typeof DEST_SCHEMAS.SMTP>): Promise<C
 
   // close() leaves the connection that verify() holds open.
   const limits = { connectionTimeout: TEST_TIMEOUT_MS, greetingTimeout: TEST_TIMEOUT_MS, socketTimeout: TEST_TIMEOUT_MS };
-  const transport = smtpTransportFactory({ ...buildNodemailerOptions(smtpDispatcherConfig(settings)), ...limits });
+  const transport = smtpTransportFactory({ ...buildNodemailerOptions(smtpDispatcherConfig({ ...settings, tls: resolved['tls'] })), ...limits });
 
   try {
     await withTimeout(transport.verify(), TEST_TIMEOUT_MS, 'SMTP connection test');

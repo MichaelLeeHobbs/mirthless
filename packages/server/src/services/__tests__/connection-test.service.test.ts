@@ -549,6 +549,18 @@ describe('ConnectionTestService', () => {
       expect(seen[0]).toMatchObject({ requireTLS: true, auth: { user: 'lab', pass: 's3cret' } });
     });
 
+    it('trusts the CA of the certificate store, as the connector does (#823)', async () => {
+      const seen: unknown[] = [];
+      setSmtpTransportFactory((options) => {
+        seen.push(options);
+        return { verify: mockTransportVerify, close: mockTransportClose };
+      });
+      mockTransportVerify.mockResolvedValueOnce(true);
+      mockGetMaterialById.mockResolvedValueOnce({ ok: true, value: { certificatePem: 'CA-PEM', privateKeyPem: null }, error: null });
+      await ConnectionTestService.testConnection('SMTP', 'DESTINATION', { ...SMTP, tls: { caCertId: '00000000-0000-4000-8000-0000000000ca' } });
+      expect(seen[0]).toMatchObject({ tls: { ca: 'CA-PEM' } });
+    });
+
     it('tests an anonymous relay when no authUser is set', async () => {
       const seen: unknown[] = [];
       setSmtpTransportFactory((options) => {
