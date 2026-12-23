@@ -17,6 +17,7 @@ export function SourceTab({
   onSourceFilterChange,
   sourceTransformer,
   onSourceTransformerChange,
+  destinations,
 }: SourceTabProps): ReactNode {
   return (
     <Box>
@@ -36,7 +37,7 @@ export function SourceTab({
 
       <Divider sx={{ my: 2 }} />
 
-      <ResponseSettingsSection control={control} errors={errors} />
+      <ResponseSettingsSection control={control} errors={errors} destinations={destinations} />
     </Box>
   );
 }
