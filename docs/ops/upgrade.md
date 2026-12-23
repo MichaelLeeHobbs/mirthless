@@ -757,7 +757,7 @@ A FHIR destination posted whatever the message held to `<baseUrl>/<resourceType>
 
 ## A server stop no longer delivers a send to another channel twice (#401)
 
-A CHANNEL destination waits for its target's pipeline, so a stop in between left a message open in each channel: the next start ran the target's and sent again, and the target delivered both. A send now finds the message the target recorded for it and reads as that message did (D-403). This works for sends made after the upgrade: a message left open by a stop before it is sent again once, as before. Give each channel that sends to another a dependency on it, so the target starts first. A target channel whose storage mode keeps raw content (Development, Production or Raw) now keeps the source map of a message it receives from a Channel Writer as well: one small row (channel and message ids, no message content) for each message.
+A CHANNEL destination waits for its target's pipeline, so a stop in between left a message open in each channel: the next start ran the target's and sent again, and the target delivered both. A send now finds the message the target recorded for it and reads what the target's response mode answers for that message (D-403, D-480). This works for sends made after the upgrade: a message left open by a stop before it is sent again once, as before. Give each channel that sends to another a dependency on it, so the target starts first. A target channel whose storage mode keeps raw content (Development, Production or Raw) now keeps the source map of a message it receives from a Channel Writer as well: one small row (channel and message ids, no message content) for each message.
 
 ## A DATABASE source warns when its lock may hold nothing (#445)
 
@@ -921,7 +921,7 @@ The answer to `httpFetch`, and to an HTTP destination with `scheme` HTTPS or a T
 
 ## A DICOM Sender refuses an image whose UID is too long (D-423, #482)
 
-An image whose SOP Instance UID or SOP Class UID has more than the 64 characters DICOM allows was sent under the first 64 of them, and could read SENT. It is now an ERROR that says which UID is too long, and nothing is sent. The message is not retried and does not hold its queue. Only broken software makes such UIDs, and the DICOM Listener already refuses an image with such a SOP Instance UID, so this is mostly about files from elsewhere: have the system that made one give it a valid UID.
+An image whose SOP Instance UID or SOP Class UID has more than the 64 characters DICOM allows was sent under the first 64 of them, and could read SENT. It is now an ERROR that says which UID is too long, and nothing is sent. The message is not retried and does not hold its queue. Only broken software makes such UIDs, and the DICOM Listener already refuses an image with such a SOP Instance UID, so this is mostly about files from elsewhere: have the system that made one give it a valid UID. The same goes for a UID with other characters than digits and dots, which the Sender and the Listener now refuse as well (D-475, #565).
 
 ## A MySQL connection over TLS checks the host name in the certificate (D-424)
 

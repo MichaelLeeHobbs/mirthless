@@ -20,11 +20,13 @@ const RESPONSE_MODE_HELP =
   + 'After source transformer or On receipt: the sender gets a success once the message is accepted; '
   + 'a failed destination is recorded and alerted but not reported back. '
   + 'Postprocessor or Destination: the response is taken from there, and errors are reported as with After destinations. '
-  + 'An MLLP source passes it on only when its own response mode is Passthrough.';
+  + 'An MLLP source passes it on only when its own response mode is Passthrough. '
+  + 'On receipt: for now the answer still comes when the message has been through every destination.';
 
 const NO_RESPONSE_WARNING =
   'A sender that waits for an acknowledgement gets none, over MLLP nothing at all, and may send the message again. '
-  + 'An HTTP source answers with its status code and no body.';
+  + 'An HTTP source answers with its status code and no body. '
+  + 'A channel or script that hands a message to this one is told of no failure at all, so alert on this channel.';
 
 interface ResponseSettingsSectionProps {
   readonly control: Control<ChannelFormData>;
