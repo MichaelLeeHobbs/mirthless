@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { stderr, type Result } from '@galvanigraph/core-util';
+import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DispatchResult, RawMessage } from '../base.js';
 import { QuarantineLedger, dispatchQuarantined, type FileVersion, type LedgerStorage, type QuarantinedFile } from '../quarantine-ledger.js';
+import { isTempFileName } from '../temp-file.js';
 import { makeMockLogger, type MockLogger } from '../__fixtures__/mock-logger.js';
 
 const LEDGER = '/in/.galvanigraph-quarantine.json';
@@ -10,7 +11,11 @@ const LEGACY = '/in/.mirthless-quarantine.json';
 /** A path mapped to an Error fails its read. */
 class MemoryStorage implements LedgerStorage {
   readonly files = new Map<string, string | Error>();
+  readonly writes: string[] = [];
   writeError: Error | null = null;
+  createsFiles = true;
+  replaces: boolean | Error = true;
+  removeError: Error | null = null;
 
   async read(path: string): Promise<string | null> {
     const value = this.files.get(path);
@@ -19,8 +24,28 @@ class MemoryStorage implements LedgerStorage {
   }
 
   async write(path: string, text: string): Promise<void> {
+    this.writes.push(path);
     if (this.writeError) throw this.writeError;
     this.files.set(path, text);
+  }
+
+  async writeNew(path: string, text: string): Promise<boolean> {
+    if (!this.createsFiles) return false;
+    await this.write(path, text);
+    return true;
+  }
+
+  async replace(from: string, to: string): Promise<boolean> {
+    if (this.replaces instanceof Error) throw this.replaces;
+    if (!this.replaces) return false;
+    this.files.set(to, this.files.get(from)!);
+    this.files.delete(from);
+    return true;
+  }
+
+  async remove(path: string): Promise<void> {
+    if (this.removeError) throw this.removeError;
+    this.files.delete(path);
   }
 }
 
@@ -38,46 +63,54 @@ describe('QuarantineLedger.load', () => {
     expect(log.errors).toEqual([]);
   });
 
-  it('loads the string keys of a JSON array, trimming whitespace', async () => {
+  it('loads the keys of a JSON array, trimming whitespace', async () => {
     const { storage, log, ledger } = setup();
-    storage.files.set(LEDGER, '  ["a.hl7:1", 7, "b.hl7:2"]\n');
+    storage.files.set(LEDGER, '  ["a.hl7:1", "b.hl7:2"]\n');
     await ledger.load([LEDGER]);
     expect(ledger.has('a.hl7:1')).toBe(true);
     expect(ledger.has('b.hl7:2')).toBe(true);
-    expect(ledger.has('7')).toBe(false);
     expect(log.errors).toEqual([]);
   });
 
-  it('ignores text that is not a JSON array without logging it', async () => {
-    const { storage, log, ledger } = setup();
-    storage.files.set(LEDGER, '{"a.hl7:1": true}');
-    storage.files.set(LEGACY, '');
-    await ledger.load([LEDGER, LEGACY]);
-    expect(ledger.has('a.hl7:1')).toBe(false);
-    expect(log.errors).toEqual([]);
+  it.each([
+    ['cut short', '["a.hl7:1","b.h'],
+    ['empty', ''],
+    ['another document', '{"a.hl7:1": true}'],
+    ['a list with something else in it', '["a.hl7:1", 7]'],
+  ])('rejects a ledger that is %s, and says which file it is and what to do', async (_what, text) => {
+    for (const ledgerPath of [LEDGER, LEGACY]) {
+      const { storage, ledger } = setup();
+      storage.files.set(ledgerPath, text);
+      const loaded = await tryCatch(() => ledger.load([LEDGER, LEGACY]));
+      expect(loaded.ok).toBe(false);
+      expect(loaded.error!.message).toContain(ledgerPath);
+      expect(loaded.error!.message).toContain('Restore it');
+      // It holds file names, which can name a patient.
+      expect(loaded.error!.message).not.toContain('a.hl7');
+    }
   });
 
-  it('logs a corrupt ledger with its path and keeps loading the next one', async () => {
-    const { storage, log, ledger } = setup();
-    storage.files.set(LEDGER, '[not valid json');
-    storage.files.set(LEGACY, '["a.hl7:1"]');
-    await ledger.load([LEDGER, LEGACY]);
-    expect(ledger.has('a.hl7:1')).toBe(true);
-    expect(log.errors).toHaveLength(1);
-    expect(log.errors[0]!.msg).toBe('Quarantine ledger is corrupt; ignoring it (files may be re-dispatched)');
-    expect(log.errors[0]!.obj['file']).toBe(LEDGER);
+  it('rejects a ledger that cannot be read, with its path and the reason', async () => {
+    const { storage, ledger } = setup();
+    storage.files.set(LEGACY, new Error('EACCES: permission denied'));
+    const loaded = await tryCatch(() => ledger.load([LEDGER, LEGACY]));
+    expect(loaded.ok).toBe(false);
+    expect(loaded.error!.message).toContain(LEGACY);
+    expect(loaded.error!.message).toContain('EACCES: permission denied');
   });
 
-  it('logs a ledger that exists but cannot be read, and keeps loading the next one', async () => {
-    const { storage, log, ledger } = setup();
-    storage.files.set(LEDGER, new Error('EACCES: permission denied'));
-    storage.files.set(LEGACY, '["a.hl7:1"]');
-    await ledger.load([LEDGER, LEGACY]);
-    expect(ledger.has('a.hl7:1')).toBe(true);
-    expect(log.errors).toHaveLength(1);
-    expect(log.errors[0]!.msg).toBe('Failed to read quarantine ledger; ignoring it (files may be re-dispatched)');
-    expect(log.errors[0]!.obj['file']).toBe(LEDGER);
-    expect(log.errors[0]!.obj['errMsg']).toContain('EACCES');
+  it('rejects a ledger that the folder lists and the storage does not find', async () => {
+    const { ledger } = setup();
+    const loaded = await tryCatch(() => ledger.load([LEDGER, LEGACY], new Set(['/in/a.hl7', LEGACY])));
+    expect(loaded.ok).toBe(false);
+    expect(loaded.error!.message).toContain(LEGACY);
+  });
+
+  it('says whether there was a ledger', async () => {
+    const { storage, ledger } = setup();
+    expect(await ledger.load([LEDGER, LEGACY])).toBe(false);
+    storage.files.set(LEGACY, '[]');
+    expect(await ledger.load([LEDGER, LEGACY])).toBe(true);
   });
 
   it('merges a legacy ledger so the next write carries both into the current ledger only', async () => {
@@ -108,6 +141,76 @@ describe('QuarantineLedger.add', () => {
     expect(log.errors).toHaveLength(1);
     expect(log.errors[0]!.msg).toBe('Failed to persist quarantine ledger; quarantine will not survive a restart');
     expect(log.errors[0]!.obj['file']).toBe(LEDGER);
+  });
+
+  it('keeps the ledger there was when a write fails part-way', async () => {
+    const { storage, ledger } = setup();
+    await ledger.add('a.hl7:1');
+    storage.writeError = new Error('disk full');
+    await ledger.add('b.hl7:2');
+    expect(storage.writes.filter((p) => p === LEDGER)).toEqual([]);
+    expect(storage.files.get(LEDGER)).toBe('["a.hl7:1"]');
+  });
+
+  it('writes under a name that no source reads, in the same folder, and leaves nothing under it', async () => {
+    const { storage, ledger } = setup();
+    await ledger.add('a.hl7:1');
+    expect(storage.writes).toHaveLength(1);
+    expect(storage.writes[0]!.startsWith('/in/')).toBe(true);
+    expect(isTempFileName(storage.writes[0]!.slice('/in/'.length))).toBe(true);
+    expect([...storage.files.keys()]).toEqual([LEDGER]);
+  });
+
+  it.each([
+    ['cannot replace a file in one step', false],
+    ['refuses the rename', new Error('Permission denied')],
+  ])('writes the ledger itself where the storage %s', async (_what, replaces) => {
+    const { storage, log, ledger } = setup();
+    storage.replaces = replaces;
+    await ledger.add('a.hl7:1');
+    await ledger.add('b.hl7:2');
+    expect([...storage.files.entries()]).toEqual([[LEDGER, '["a.hl7:1","b.hl7:2"]']]);
+    expect(log.errors).toEqual([]);
+  });
+
+  it('writes the ledger itself where the folder takes no new file', async () => {
+    const { storage, log, ledger } = setup();
+    storage.files.set(LEDGER, '[]');
+    storage.createsFiles = false;
+    storage.removeError = new Error('No such file');
+    await ledger.add('a.hl7:1');
+    expect([...storage.files.entries()]).toEqual([[LEDGER, '["a.hl7:1"]']]);
+    expect([...log.errors, ...log.warnings]).toEqual([]);
+  });
+
+  it('writes no temporary file again once the storage has said that it cannot replace one', async () => {
+    const { storage, ledger } = setup();
+    storage.replaces = false;
+    await ledger.add('a.hl7:1');
+    await ledger.add('b.hl7:2');
+    expect(storage.writes.filter((p) => p !== LEDGER)).toHaveLength(1);
+  });
+
+  it('goes back to the one step after a rename that failed once', async () => {
+    const { storage, ledger } = setup();
+    storage.replaces = new Error('in use');
+    await ledger.add('a.hl7:1');
+    storage.replaces = true;
+    await ledger.add('b.hl7:2');
+    expect(storage.writes.filter((p) => p === LEDGER)).toHaveLength(1);
+    expect(storage.files.get(LEDGER)).toBe('["a.hl7:1","b.hl7:2"]');
+  });
+
+  it('leaves no more than one temporary file where nothing can be renamed or deleted', async () => {
+    const { storage, log, ledger } = setup();
+    storage.replaces = new Error('Permission denied');
+    storage.removeError = new Error('Permission denied');
+    await ledger.add('a.hl7:1');
+    await ledger.add('b.hl7:2');
+    expect(storage.files.size).toBe(2);
+    expect(storage.files.get(LEDGER)).toBe('["a.hl7:1","b.hl7:2"]');
+    expect(log.warnings).toHaveLength(1);
+    expect(log.warnings[0]!.obj['file']).toBe(storage.writes[0]);
   });
 });
 

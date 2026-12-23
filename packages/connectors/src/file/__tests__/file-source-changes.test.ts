@@ -13,7 +13,7 @@ import { makeMockLogger, type MockLogger } from '../../__fixtures__/mock-logger.
 
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>();
-  return { ...real, link: vi.fn(real.link), unlink: vi.fn(real.unlink) };
+  return { ...real, link: vi.fn(real.link), unlink: vi.fn(real.unlink), rename: vi.fn(real.rename), writeFile: vi.fn(real.writeFile) };
 });
 
 const realFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -38,6 +38,8 @@ afterEach(async () => {
   receiver = null;
   vi.mocked(fs.link).mockReset().mockImplementation(realFs.link);
   vi.mocked(fs.unlink).mockReset().mockImplementation(realFs.unlink);
+  vi.mocked(fs.rename).mockReset().mockImplementation(realFs.rename);
+  vi.mocked(fs.writeFile).mockReset().mockImplementation(realFs.writeFile);
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -99,6 +101,47 @@ const pollsPass = (count: number): Promise<void> => new Promise((resolve) => { s
 
 /** A wait long enough for a loaded machine; it ends as soon as the condition holds. */
 const soon = (check: () => void | Promise<void>): Promise<void> => vi.waitFor(check, { timeout: 10_000 });
+
+describe('the ledger of files that were sent already', () => {
+  it('holds the source while it is cut short, until a person has put it right', async () => {
+    await drop('a.hl7', 'A');
+    await fs.writeFile(path.join(inbound, LEDGER), '["a.hl7:');
+    const { seen, log } = await start({});
+    await soon(() => { expect(log.errors.length).toBeGreaterThan(1); });
+    expect(seen).toEqual([]);
+
+    await fs.rm(path.join(inbound, LEDGER));
+    await soon(() => { expect(seen).toEqual(['A']); });
+  });
+
+  it('is still replaced in one step when another program has it open for a moment', async () => {
+    await drop('a.hl7', 'A');
+    const inUse = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    vi.mocked(fs.rename).mockRejectedValueOnce(inUse).mockRejectedValueOnce(inUse);
+    await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(async () => { expect((await fs.readdir(inbound)).sort()).toEqual([LEDGER, 'a.hl7']); });
+    expect(vi.mocked(fs.rename)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(fs.writeFile).mock.calls.map(([file]) => path.basename(String(file)))).not.toContain(LEDGER);
+  });
+
+  it('is written in place where the folder takes no new file', async () => {
+    await drop('a.hl7', 'A');
+    await fs.writeFile(path.join(inbound, LEDGER), '[]');
+    vi.mocked(fs.writeFile).mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES', syscall: 'open' }));
+    const { log } = await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(async () => { expect(JSON.parse(await fs.readFile(path.join(inbound, LEDGER), 'utf8'))).toHaveLength(1); });
+    expect(log.errors.some((e) => e.msg.includes('persist'))).toBe(false);
+  });
+
+  it('is replaced in one step, and nothing else is left in the folder', async () => {
+    await drop('a.hl7', 'A');
+    await drop('b.hl7', 'B');
+    const { seen } = await start({}, async () => ({ messageId: 1, status: 'ERROR' }));
+    await soon(async () => { expect(JSON.parse(await fs.readFile(path.join(inbound, LEDGER), 'utf8'))).toHaveLength(2); });
+    expect(seen).toEqual(['A', 'B']);
+    expect((await fs.readdir(inbound)).sort()).toEqual([LEDGER, 'a.hl7', 'b.hl7']);
+  });
+});
 
 describe('a file that changes under a File source (#412)', () => {
   it('reads a file rewritten while an earlier file was processed only once it is whole', async () => {
