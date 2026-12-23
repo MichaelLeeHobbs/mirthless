@@ -129,6 +129,15 @@ describe('DATA-DOC-02: an entity that a DOCTYPE declares is never expanded', () 
     expect(read('<!DOCTYPE o [<!ENTITY amp "ZEBRA">]><o><id>&amp;</id></o>')['id']).toBe('&');
   });
 
+  it('reads the message behind a DOCTYPE with a > in the default of an attribute', () => {
+    const readBehind = (inside: string): unknown => parseForSandbox(`<!DOCTYPE o [${inside}]><o><id>1</id></o>`, 'XML');
+
+    expect(readBehind('<!ATTLIST o a CDATA ">"><!ENTITY co "x">')).toEqual({ o: { id: '1' } });
+    expect(readBehind(`<!-- <!ATTLIST " --><!ATTLIST o a CDATA '">'><!ELEMENT o ANY>`)).toEqual({ o: { id: '1' } });
+    expect(readBehind('<!ATTLIST o a CDATA "<!-- -->">')).toEqual({ o: { id: '1' } });
+    expect(() => parseForSandbox('<!DOCTYPE o [<!ATTLIST o a CDATA ">"><!ENTITY co "x">]><o>&co;</o>', 'XML')).toThrow(XML_REFERENCE_FAULT.DOCTYPE_ENTITY);
+  });
+
   it('does not keep a message from being read that only has the DOCTYPE', () => {
     expect(read('<!DOCTYPE o SYSTEM "http://example.com/o.dtd"><o><id>&#233;</id></o>')['id']).toBe('é');
   });

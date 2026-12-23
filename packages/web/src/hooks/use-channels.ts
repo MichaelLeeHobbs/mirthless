@@ -73,6 +73,7 @@ export interface ChannelDetail extends ChannelSummary {
     readonly connectorId: string | null;
     readonly rules: ReadonlyArray<{
       readonly id: string;
+      readonly key: string;
       readonly sequenceNumber: number;
       readonly enabled: boolean;
       readonly name: string | null;
@@ -96,6 +97,7 @@ export interface ChannelDetail extends ChannelSummary {
     readonly outboundTemplate: string | null;
     readonly steps: ReadonlyArray<{
       readonly id: string;
+      readonly key: string;
       readonly sequenceNumber: number;
       readonly enabled: boolean;
       readonly name: string | null;
