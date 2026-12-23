@@ -103,6 +103,10 @@ export const runTestCasesSchema = z.strictObject({
   ids: z.array(idSchema).min(1).max(MAX_CASES_PER_CHANNEL).optional(),
 });
 
+/** `junit`: a report that a CI server reads, with an HTTP status that fails a job. Strict: a mistyped `format` would give a job that never fails. */
+export const runTestCasesQuerySchema = z.strictObject({ format: z.enum(['json', 'junit']).default('json') });
+
+export type RunTestCasesQuery = z.output<typeof runTestCasesQuerySchema>;
 export type TryTestCaseInput = z.output<typeof tryTestCaseSchema>;
 export type RunTestCasesInput = z.output<typeof runTestCasesSchema>;
 
@@ -141,6 +145,8 @@ export interface TestCaseRun {
 }
 
 export interface TestCasesRun {
+  /** Of the version that ran. */
+  readonly channelName: string;
   /** Every case passed, and there was one. */
   readonly passed: boolean;
   readonly cases: readonly TestCaseRun[];

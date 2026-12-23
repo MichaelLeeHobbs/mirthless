@@ -28,7 +28,7 @@ What is built, in this order:
 1. The transformer steps Mirth's own editor makes: Mapper, Message Builder and Iterator (#800, #801).
 2. Contain a bad script (#402, #348): done 2026-12-23.
 3. Script helpers (#343) and the draft conversion of Mirth scripts (#819): built (D-530 to D-534).
-4. Whole-channel tests and replay (#345). Cases saved with a channel, and run in the editor and over the API, are in (D-603, D-604, D-605); the JUnit report and replay are not.
+4. Whole-channel tests and replay (#345). Cases saved with a channel, and run in the editor and over the API with a JUnit report, are in (D-603 to D-606); replay is not.
 5. Alerts (#338, #336).
 6. SQL Server (#833): done 2026-12-23.
 7. HTTP (#861).
@@ -104,7 +104,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [ ] **[B2] HA / clustering / automatic failover** — 🟢 genuine production gap; multi-node today duplicates inbound on singleton sources.
 - [ ] **[B3] Keyed partitioning / per-key ordering + scale** — 🟢 per-patient order + horizontal scale; the real fix for doc 13 N7 (dead threadCount/groupBy).
 - [ ] **[B4] End-to-end lineage + OpenTelemetry tracing** — 🟢 cross-channel message journeys.
-- [ ] **[B5] Interface test framework** — 🟢 assertion-based per-channel regression in CI; on-brand with testing mandate.
+- [x] **[B5] Interface test framework** — 🟢 assertion-based per-channel regression in CI; on-brand with testing mandate.
 - [ ] **[B6] Environment promotion / config-as-code** — 🟢 formalize JSON export into dev→test→prod.
 - [ ] **[B7] FHIR-native transform + IG/US-Core validation (in-pipeline) + HL7v2→FHIR mapping templates** — 🟢 biggest strategic direction; engine work, not becoming a FHIR server.
 - [ ] **[B8] AI-assisted mapping + first-class LLM step** — 🟢 modern differentiator; PHI governance required for runtime use.

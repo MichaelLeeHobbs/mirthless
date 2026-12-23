@@ -125,7 +125,7 @@ export class ChannelTestService {
       }
       const counts = { passed: countOf(cases, 'PASSED'), failed: countOf(cases, 'FAILED'), incomplete: countOf(cases, 'INCOMPLETE'), notRun: countOf(cases, 'NOT_RUN') };
       await audit(channelId, context, counts.notRun > 0, { version, cases: cases.length, ...counts });
-      return { passed: cases.length > 0 && counts.passed === cases.length, cases };
+      return { channelName: channel.bundle.channel.name, passed: cases.length > 0 && counts.passed === cases.length, cases };
     });
   }
 }
