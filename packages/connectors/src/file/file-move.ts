@@ -2,10 +2,9 @@ import * as fs from 'node:fs/promises';
 import { retryWhileInUse } from '../file-in-use.js';
 import { isMissing } from './file-roots.js';
 
-export class NameTakenError extends Error {
-  constructor(from: string, to: string) {
-    super(`"${to}" already exists, so "${from}" was not moved there`);
-  }
+/** With the properties of Node's own errors, by which the DICOM source keeps the paths out of its log lines (D-386). */
+function nameTaken(from: string, to: string): Error {
+  return Object.assign(new Error(`"${to}" already exists, so "${from}" was not moved there`), { code: 'EEXIST', syscall: 'move', path: to });
 }
 
 function isTaken(err: unknown): boolean {
@@ -33,7 +32,7 @@ async function claimThenRename(from: string, to: string): Promise<void> {
   try {
     await (await fs.open(to, 'wx')).close();
   } catch (err) {
-    throw isTaken(err) ? new NameTakenError(from, to) : err;
+    throw isTaken(err) ? nameTaken(from, to) : err;
   }
   try {
     await fs.rename(from, to);
@@ -43,14 +42,16 @@ async function claimThenRename(from: string, to: string): Promise<void> {
   }
 }
 
-/** Rejects with a {@link NameTakenError}, leaving both files as they are, when `to` exists: a rename would replace it. */
+/** Rejects with EEXIST, leaving both files as they are, when `to` exists: a rename would replace it. */
 export async function moveWithoutReplacing(from: string, to: string): Promise<void> {
   try {
     await fs.link(from, to);
   } catch (err) {
     if (isTaken(err)) {
       // Unless an earlier move got as far as the link, the name is another file's.
-      if (from === to || !await areLinksOfOneFile(from, to)) throw new NameTakenError(from, to);
+      if (from === to || !await areLinksOfOneFile(from, to)) throw nameTaken(from, to);
+    } else if (isMissing(err)) {
+      throw err;
     } else {
       await claimThenRename(from, to);
       return;

@@ -10,6 +10,7 @@ import type { DispatchResult, MessageDispatcher } from '../../base.js';
 import type { Result } from '@galvanigraph/core-util';
 import { DicomReceiver } from '../dicom-receiver.js';
 import { freePort } from '../../__fixtures__/free-port.js';
+import { imageName } from '../../__fixtures__/stored-image.js';
 
 const { Client, Dataset, constants, requests } = pkg;
 const { CStoreRequest } = requests;
@@ -111,7 +112,7 @@ async function store(...images: readonly { readonly instance: string; readonly s
 }
 
 async function stored(): Promise<string[]> {
-  return (await fs.readdir(dir)).filter((name) => name.endsWith('.dcm')).sort();
+  return (await fs.readdir(dir)).filter((name) => name.endsWith('.dcm')).map(imageName).sort();
 }
 
 describe('an instance over maxInstanceBytes', () => {
@@ -335,5 +336,5 @@ it('stores an image whose fragments share PDUs in the order they came', async ()
   ]));
 
   await expect.poll(stored).toEqual(['1.2.9.dcm']);
-  await expect.poll(async () => (await fs.readFile(path.join(dir, '1.2.9.dcm'))).subarray(-bytes.length).equals(bytes)).toBe(true);
+  await expect.poll(async () => (await fs.readFile(path.join(dir, (await fs.readdir(dir)).find((name) => name.startsWith('1.2.9_'))!))).subarray(-bytes.length).equals(bytes)).toBe(true);
 });

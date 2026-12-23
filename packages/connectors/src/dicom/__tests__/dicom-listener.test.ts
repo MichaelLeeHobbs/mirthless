@@ -10,6 +10,7 @@ import type { DispatchResult, MessageDispatcher, RawMessage } from '../../base.j
 import type { Result } from '@galvanigraph/core-util';
 import { DicomReceiver } from '../dicom-receiver.js';
 import { freePort } from '../../__fixtures__/free-port.js';
+import { imageName } from '../../__fixtures__/stored-image.js';
 
 const { Client, Dataset, association: associations, constants, requests } = pkg;
 const { PresentationContext } = associations;
@@ -161,7 +162,7 @@ describe('the transfer syntaxes the listener takes', () => {
   ])('include %s', async (_name, transferSyntax) => {
     await start();
     expect(await store(CT, transferSyntax)).toEqual({ status: Status.Success });
-    expect((await fs.readdir(dir)).filter((name) => name.endsWith('.dcm'))).toEqual(['1.2.3.4.dcm']);
+    expect((await fs.readdir(dir)).filter((name) => name.endsWith('.dcm')).map(imageName)).toEqual(['1.2.3.4.dcm']);
   });
 
   // The image would be a URL at the sender's.

@@ -6,7 +6,7 @@ import { basename } from 'node:path';
 import { expect } from '@playwright/test';
 import { channelExport, dicomListener, dicomSender, tcpSender } from './support/mirth-xml.js';
 import { MllpSink } from './support/net.js';
-import { dropFolder, exists } from './support/files.js';
+import { dropFolder, list } from './support/files.js';
 import { cStore, SAMPLE_DCM } from './support/dicom.js';
 import { scenario, mirthId } from './support/scenario.js';
 
@@ -39,9 +39,10 @@ scenario('S29 DICOM router forwards a stored image to the PACS', async (api) => 
     const stored = sink.received[0]!.trim();
     // The PACS stored a real DICOM object: a 128-byte preamble, then "DICM".
     expect(readFileSync(stored).subarray(128, 132).toString('ascii')).toBe('DICM');
-    // Both listeners name a file by its SOP Instance UID, so the same name means the
-    // same image. The router kept its copy, as Mirth keeps what a DICOM Listener stores.
-    expect(exists(routerDir, basename(stored))).toBe(true);
+    // Both listeners start a file's name with its SOP Instance UID, so the same start means
+    // the same image. An imported listener keeps what it stores.
+    const uid = basename(stored).split('_')[0]!;
+    expect(list(routerDir).filter((name) => name.startsWith(`${uid}_`))).toHaveLength(1);
   } finally {
     await sink.close();
   }

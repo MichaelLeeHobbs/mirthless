@@ -73,7 +73,7 @@ export class PendingAssociations {
 
   /**
    * An image is on the list, and on disk there, once this resolves. When it rejects it may be on the
-   * list all the same, so its file must stay: the name would go to another image.
+   * list all the same, so its file must stay for the message made from the list.
    */
   async append(list: string, association: Omit<PendingAssociation, 'files'>, filePath: string): Promise<void> {
     const line: PendingLine = { file: path.basename(filePath), callingAE: association.callingAE, calledAE: association.calledAE };
