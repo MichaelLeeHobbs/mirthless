@@ -100,7 +100,7 @@ afterEach(() => {
   useAuthStore.setState({ user: null, accessToken: null, isAuthenticated: false });
 });
 
-describe('choosing the destination a channel answers from', () => {
+describe('CHAN-EDIT-08: choosing the destination a channel answers from', () => {
   it('is offered with the mode Destination only, lists the destinations of the channel, and is saved', async () => {
     await open({});
     tab('Source');
@@ -147,7 +147,7 @@ describe('choosing the destination a channel answers from', () => {
   });
 });
 
-describe('a rename of that destination', () => {
+describe('CHAN-EDIT-08: a rename of that destination', () => {
   it('keeps the choice, also while the typed name is that of another one', async () => {
     await open(FROM_LAB);
     tab('Destinations');
@@ -183,7 +183,7 @@ describe('a rename of that destination', () => {
   });
 });
 
-describe('a problem with that destination', () => {
+describe('CHAN-EDIT-09: a problem with that destination', () => {
   it('is shown at once when it is removed, on the tab where that is done and at the choice', async () => {
     await open(FROM_LAB);
     tab('Destinations');
