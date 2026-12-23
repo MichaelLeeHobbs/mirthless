@@ -261,7 +261,7 @@ test.describe('Alerts', () => {
     await page.getByLabel('Key', { exact: true }).fill('E2E-R0UT1NG');
     await page.getByLabel('URL', { exact: true }).fill('http://127.0.0.1:3000/E2E-PATH');
     await page.getByRole('button', { name: 'Create', exact: true }).click();
-    await expect(page.getByText('A webhook cannot be sent to 127.0.0.1: it is a loopback or reserved address')).toBeVisible();
+    await expect(page.getByRole('main').getByText('A webhook cannot be sent to 127.0.0.1: it is a loopback or reserved address')).toBeVisible();
 
     await page.getByLabel('URL', { exact: true }).fill('https://hooks.example.test/E2E-PATH');
     await page.getByRole('button', { name: 'Add header' }).click();
