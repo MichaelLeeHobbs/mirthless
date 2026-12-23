@@ -57,7 +57,7 @@ const SOURCE_MUST_DECIDE: Readonly<Record<SourceConnectorType, readonly string[]
   DICOM: [
     'port', 'storageDir', 'aeTitle', 'connectionTimeoutMs', 'maxInstanceBytes', 'dispatchMode', 'postAction', 'moveToDirectory', 'processBatch',
   ],
-  EMAIL: ['host', 'port', 'secure', 'username', 'protocol'],
+  EMAIL: ['host', 'port', 'secure', 'requireTLS', 'tls', 'username', 'protocol'],
   SFTP: ['host', 'port', 'username', 'strictHostKey', 'hostKey'],
   KAFKA: ['brokers', 'clientId', 'useTls', 'tls', 'saslMechanism', 'saslUsername'],
   AMQP: ['host', 'port', 'vhost', 'username', 'useTls', 'tls'],
@@ -69,7 +69,7 @@ const DESTINATION_MUST_DECIDE: Readonly<Record<DestinationConnectorType, readonl
   FILE: ['directory', 'outputPattern', 'charset', 'binary', 'tempFileEnabled', 'appendMode', 'template'],
   DATABASE: ['vendor', 'host', 'port', 'database', 'username', 'tls', 'serverPublicKey'],
   JAVASCRIPT: ['script', 'scriptLanguage', 'template'],
-  SMTP: ['host', 'port', 'secure', 'requireTLS', 'authUser'],
+  SMTP: ['host', 'port', 'secure', 'requireTLS', 'tls', 'authUser'],
   CHANNEL: ['targetChannelId', 'waitForResponse', 'template'],
   FHIR: ['baseUrl', 'resourceType', 'authType', 'authUsername', 'authHeaderName', 'headers'],
   DICOM: ['host', 'port', 'calledAETitle', 'callingAETitle', 'maxRetries', 'retryDelayMs', 'timeoutMs', 'template'],

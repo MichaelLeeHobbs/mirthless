@@ -2,8 +2,8 @@
 
 import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
-import type { CreateDataSourceInput, UpdateDataSourceInput } from '@galvanigraph/core-models';
-import { DataSourceService, type TestConnectionInput } from '../services/data-source.service.js';
+import type { CreateDataSourceInput, TestDataSourceInput, UpdateDataSourceInput } from '@galvanigraph/core-models';
+import { DataSourceService } from '../services/data-source.service.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 
@@ -67,7 +67,7 @@ export class DataSourceController {
   }
 
   static async testConnection(req: Request, res: Response): Promise<void> {
-    const input = req.body as TestConnectionInput;
+    const input = req.body as TestDataSourceInput;
     const result = await DataSourceService.testConnection(input);
     if (!result.ok) {
       res.status(200).json({ success: true, data: { connected: false, error: result.error.message } });

@@ -61,6 +61,8 @@ const PAGES = {
   'destination-queue': { url: '/channels/c1', click: 'Destinations', scrollTo: 'Queue Settings' },
   'source-kafka': { url: '/channels/c8', click: 'Source' },
   'destination-amqp': { url: '/channels/c8', click: 'Destinations' },
+  'source-email': { url: '/channels/c11', click: 'Source' },
+  'destination-smtp': { url: '/channels/c11', click: 'Destinations' },
   'source-javascript': { url: '/channels/c9', click: 'Source' },
   'source-database': { url: '/channels/c10', click: 'Source', scrollTo: 'Query' },
   'source-response': { url: '/channels/c4', click: 'Source', scrollTo: 'Response Settings' },

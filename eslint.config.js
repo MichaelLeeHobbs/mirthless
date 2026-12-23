@@ -46,6 +46,7 @@ const SHARED_HELPERS = [
   { names: 'createSlots|withSlot|withHashSlot', home: '@galvanigraph/core-util (slots.ts)' },
   { names: 'decodeWindows1252|windows1252Decoder|singleByteDecoder|decodeAscii', home: '@galvanigraph/core-util (single-byte.ts, D-351, D-484)' },
   { names: 'settleWithin', home: '@galvanigraph/core-util (settle-within.ts)' },
+  { names: 'xmlDecoder|escapeXml|escapeXmlText|escapeXmlAttribute|decodeXml', home: '@galvanigraph/core-util (xml-references.ts, D-570)' },
   { names: 'trimEndOf', home: '@galvanigraph/core-util (trim-end-of.ts)' },
   { names: 'routeTemplate|routeLabel', home: 'packages/server/src/lib/route-template.ts' },
   { names: 'closeServer|waitForBlocked', home: 'packages/server/test/integration/_setup.ts' },

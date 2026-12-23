@@ -1,4 +1,4 @@
-import { detectEncoding, splitSegments, type Hl7Encoding } from './hl7-encoding.js';
+import { detectEncoding, splitSegments, withMissingEscape, type Hl7Encoding } from './hl7-encoding.js';
 import { batchEnvelope, splitHl7Batch } from './hl7-batch.js';
 
 export interface Hl7OutlineSegment {
@@ -140,7 +140,7 @@ export function outlineRows(segment: Hl7OutlineSegment, encoding: Hl7Encoding): 
   const rows: Hl7Row[] = [];
   fields.forEach((text, i) => {
     const place: Place = { path: below(segment.path, `.${String(i + 1)}`), level: 'field', field: i + 1, component: null, subComponent: null };
-    if (isHeader && i < 2) rows.push({ ...place, value: text, whole: false });
+    if (isHeader && i < 2) rows.push({ ...place, value: i === 1 ? withMissingEscape(encoding.fieldSep, text) : text, whole: false });
     else for (const row of fieldRows(text, place, encoding)) rows.push(row);
   });
   return rows;

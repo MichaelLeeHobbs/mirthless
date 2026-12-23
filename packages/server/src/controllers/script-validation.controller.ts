@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import { holdsPermission, type ScriptTestRunInput } from '@galvanigraph/core-models';
 import { ScriptValidationService } from '../services/script-validation.service.js';
 import { ScriptTestRunService } from '../services/script-test-run.service.js';
-import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
+import { mapErrorToStatus, errorResponse, untilCallerLeaves } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 import { holdsOnChannel } from '../lib/channel-scope.js';
 import { deny, DENY_REASON } from '../middleware/permission.middleware.js';
@@ -41,7 +41,7 @@ export class ScriptValidationController {
     const result = await ScriptTestRunService.run(input, context, {
       resources: holdsPermission(held, 'resources:read'),
       collections: holdsPermission(held, 'collections:read'),
-    });
+    }, untilCallerLeaves(res));
 
     if (!result.ok) {
       // The error text can quote the script or sample (PHI), so only its code is logged.

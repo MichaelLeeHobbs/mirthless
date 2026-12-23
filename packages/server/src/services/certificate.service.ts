@@ -5,12 +5,19 @@ import type { CreateCertificateInput, UpdateCertificateInput, CertificateListQue
 import { ServiceError } from '../lib/service-error.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
-import { db } from '../lib/db.js';
+import { db, type DbTransaction } from '../lib/db.js';
 import { containsPattern } from '../lib/like.js';
 import { certificates } from '../db/schema/index.js';
+import { refuseForAlertEmail } from './settings.service.js';
 
 function nameTaken(name: string): ServiceError {
   return new ServiceError('ALREADY_EXISTS', `Certificate "${name}" already exists`);
+}
+
+/** Not by the fingerprint: it is of the first certificate of the text alone, and all of them are trusted. */
+async function refuseAnotherCaOfAlertEmail(tx: DbTransaction, id: string, pem: string): Promise<void> {
+  const [stored] = await tx.select({ pem: certificates.certificatePem }).from(certificates).where(eq(certificates.id, id)).for('update');
+  if (stored?.pem.replaceAll(/\s/g, '') !== pem.replaceAll(/\s/g, '')) await refuseForAlertEmail(tx, id);
 }
 
 export interface CertificateSummary {
@@ -248,10 +255,10 @@ export class CertificateService {
       }
 
       const [row] = await db
-        .update(certificates)
-        .set(updates)
-        .where(eq(certificates.id, id))
-        .returning()
+        .transaction(async (tx) => {
+          if (input.certificatePem !== undefined) await refuseAnotherCaOfAlertEmail(tx, id, input.certificatePem);
+          return tx.update(certificates).set(updates).where(eq(certificates.id, id)).returning();
+        })
         .catch((err: unknown) => { throw input.name && uniqueConstraint(err) === certificates.name.uniqueName ? nameTaken(input.name) : err; });
 
       emitEvent({

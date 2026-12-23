@@ -1,3 +1,5 @@
+import { XML_REFERENCE_FAULT } from '@galvanigraph/core-util';
+
 /** V8's texts that quote nothing. Its others, such as `Unexpected token`, hold a part of what it read. */
 const JSON_FAULTS = [
   "Expected property name or '}' in",
@@ -18,7 +20,8 @@ const JSON_FAULTS = [
 ] as const;
 const JSON_POSITION = /^ JSON at position \d+(?: \(line \d+ column \d+\))?$/;
 
-const XML_FAULTS = [
+const XML_FAULTS: readonly string[] = [
+  ...Object.values(XML_REFERENCE_FAULT),
   'Closing Tag is not closed.',
   'Comment is not closed.',
   'CDATA is not closed.',
@@ -31,12 +34,10 @@ const XML_FAULTS = [
   'External entities are not supported',
   'Parameter entities are not supported',
   'Maximum nested tags exceeded',
-] as const;
-const XML_LIMITS = [
-  /^Entity count \(\d+\) exceeds maximum allowed \(\d+\)$/,
-  /^\[EntityReplacer\] Entity expansion count limit exceeded: \d+ > \d+$/,
-  /^\[EntityReplacer\] Expanded content length limit exceeded: \d+ > \d+$/,
 ];
+/** The library refuses these names whatever its options say. In an object they would reach its prototype. */
+const XML_RESERVED_NAME = /^\[SECURITY\] Invalid name: "(?:constructor|prototype|__proto__)" /;
+const XML_ENTITY_COUNT = /^Entity count \(\d+\) exceeds maximum allowed \(\d+\)$/;
 const XML_OPEN_TAG = /^readTagExp returned undefined at position (\d+)\./;
 const XML_ENTITY_SIZE = /^Entity ".*" (size \(\d+\) exceeds maximum allowed size \(\d+\))$/s;
 
@@ -49,7 +50,8 @@ function jsonReason(text: string): string {
 }
 
 function xmlReason(text: string): string {
-  if (XML_FAULTS.some((known) => text === known) || XML_LIMITS.some((known) => known.test(text))) return text;
+  if (XML_FAULTS.includes(text) || XML_ENTITY_COUNT.test(text)) return text;
+  if (XML_RESERVED_NAME.test(text)) return 'an element is named constructor, prototype or __proto__, which is not supported';
   const position = XML_OPEN_TAG.exec(text)?.[1];
   if (position !== undefined) return `a tag is not closed at position ${position}`;
   const size = XML_ENTITY_SIZE.exec(text)?.[1];

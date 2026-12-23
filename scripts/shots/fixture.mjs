@@ -109,6 +109,23 @@ const queueChannelDetail = {
   }],
 };
 
+/** Mail in and out, each on a server with a certificate of a private CA (#823). */
+const mailDetail = {
+  ...channelDetail,
+  id: 'c11', name: 'Results by Email', sourceConnectorType: 'EMAIL',
+  sourceConnectorProperties: {
+    host: 'imap.hospital.example', port: 143, secure: false, requireTLS: true, tls: { caCertId: '' }, username: 'lab-inbox', password: 'example',
+    protocol: 'IMAP', folder: 'INBOX', pollingIntervalMs: 60000, postAction: 'MARK_READ', moveToFolder: '', subjectFilter: '',
+  },
+  destinations: [{
+    ...channelDetail.destinations[0], name: 'To the ward', connectorType: 'SMTP',
+    properties: {
+      host: 'smtp.hospital.example', port: 587, secure: false, requireTLS: true, tls: { caCertId: '' }, authUser: 'galvanigraph', authPass: 'example',
+      from: 'lab@hospital.example', to: 'ward@hospital.example', cc: '', bcc: '', subject: 'Result', bodyTemplate: '${msg}', contentType: 'text/plain', attachContent: false, attachments: [],
+    },
+  }],
+};
+
 /** A JavaScript source and destination, for their script editors (#200). */
 const scriptedDetail = {
   ...channelDetail,
@@ -343,6 +360,7 @@ const settings = [
   ['s4', 'smtp.port', '587', 'number', 'SMTP server port', 'smtp'],
   ['s5', 'smtp.secure', 'false', 'boolean', null, 'smtp'],
   ['s13', 'smtp.require_tls', 'true', 'boolean', null, 'smtp'],
+  ['s14', 'smtp.ca_cert_id', 'ca1', 'string', null, 'smtp'],
   ['s6', 'smtp.from', 'galvanigraph@hospital.example', 'string', null, 'smtp'],
   ['s7', 'smtp.auth_user', 'galvanigraph', 'string', null, 'smtp'],
   ['s8', 'smtp.auth_pass', '__REDACTED__', 'password', null, 'smtp'],
@@ -447,6 +465,7 @@ export function route(pathname, search) {
   if (p === '/channels/c6') return billingDetail;
   if (p === '/channels/c9') return scriptedDetail;
   if (p === '/channels/c10') return databaseSourceDetail;
+  if (p === '/channels/c11') return mailDetail;
   if (p === '/channels/c5') return dicomDetail;
   if (p === '/channels/c4') return httpDetail;
   if (p === '/channels/c7') return sftpDetail;
@@ -493,6 +512,7 @@ export function route(pathname, search) {
   if (p === '/collections/k1/records') return { items: collectionRecords, total: 214 };
   if (p === '/datasources') return [
     { id: 'ds1', name: 'ehr-replica', description: 'Read-only EHR reporting replica', driver: 'postgres', host: 'ehr-replica.example.test', port: 5432, database: 'ehr', user: 'galvanigraph_ro', readOnly: true, tls: true, maxConnections: 5, statementTimeoutMs: 10000, maxRows: 1000, createdAt: ago(90000), updatedAt: ago(9000) },
+    { id: 'ds2', name: 'lis-orders', description: 'Orders of the laboratory system', driver: 'sqlserver', host: 'lis-db.example.test\\LAB', port: 1433, database: 'lis', user: 'galvanigraph', readOnly: false, tls: true, maxConnections: 5, statementTimeoutMs: 30000, maxRows: 10000, createdAt: ago(80000), updatedAt: ago(8000) },
   ];
   if (p === '/global-map') return [
     { key: 'lastAdtSequence', value: '48211', updatedAt: ago(1) },
@@ -504,7 +524,8 @@ export function route(pathname, search) {
     { category: 'flags', name: 'sendAcks', value: 'true' },
   ];
   const certificate = { id: 'cert1', name: 'ehr-mllp-tls', description: 'TLS for the EHR MLLP link', type: 'SERVER', fingerprint: 'AB:CD:EF:01:23:45:67:89', issuer: 'CN=Example Test CA', subject: 'CN=ehr.example.test', notBefore: ago(400000), notAfter: new Date(NOW + 20 * 86400000).toISOString(), hasPrivateKey: true, createdAt: ago(400000), updatedAt: ago(400000) };
-  if (p === '/certificates') return [certificate];
+  const ca = { ...certificate, id: 'ca1', name: 'Hospital CA', description: 'Signs the servers of the hospital', type: 'CA', subject: 'CN=Example Test CA', notAfter: new Date(NOW + 900 * 86400000).toISOString(), hasPrivateKey: false };
+  if (p === '/certificates') return [certificate, ca];
   if (p === '/certificates/cert1') return { ...certificate, certificatePem: '-----BEGIN CERTIFICATE-----\nMIIDexample\n-----END CERTIFICATE-----' };
   if (p === '/extensions') return [
     { id: 'x1', name: 'HL7 v2 data type', version: '0.1.0', type: 'DATA_TYPE', description: 'Parse and serialize HL7 v2', enabled: true, capabilities: ['parse', 'serialize'] },

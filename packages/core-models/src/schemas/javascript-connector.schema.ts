@@ -1,6 +1,6 @@
 // Defaults live here only (D-274).
 //
-// The engine compiles `script` at deploy (packages/server/src/engine.ts), and
+// The engine compiles `script` at deploy (packages/server/src/lib/channel-program.ts), and
 // the deploy type check reads `scriptLanguage` (D-296).
 
 import { z } from 'zod/v4';

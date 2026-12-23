@@ -14,7 +14,7 @@ How the product keeps secrets, encrypts traffic, limits what it can reach and wh
 - SEC-CRD-01: source: docs/ops/hipaa-security-checklist.md "Encryption at rest" and "Known gaps" 2; docs/user/capabilities.md "Certificate store with issuer and expiry" (private keys in plaintext); docs/design/11-datasources.md "Open follow-ups"; D-178 for data source passwords and D-528 for an alert's web request, which already refuse to save without a key. A known gap, written as the rule that must hold.
 - SEC-CRD-02: source: D-145; docs/user/access-control.md "Where PHI and secrets can leave" (connector credentials, data sources). D-145 says credentials are only masked on read; access-control.md says channel writers read them in clear. The later page is kept.
 - SEC-CRD-03: source: D-145; docs/ops/api-automation.md "Credentials"; docs/ops/hipaa-security-checklist.md "Retention and disposal". A credential typed into a script, query, URL or header text is not recognised (api-automation.md), so it is outside this row.
-- SEC-CRD-04: source: D-335 (import and restore); D-332 (alert email password and its server); D-409 (data sources, where the update is refused, so nothing is saved with the old password); docs/ops/api-automation.md "Credentials".
+- SEC-CRD-04: source: D-335 (import and restore); D-332 and D-598 (alert email password, its server and the CA that server is trusted by); D-409 (data sources, where the update is refused, so nothing is saved with the old password); docs/ops/api-automation.md "Credentials".
 
 ## Encryption keys (KEY)
 
@@ -34,7 +34,7 @@ How the product keeps secrets, encrypts traffic, limits what it can reach and wh
 | SEC-CRT-02 | The system shall send an alert 30 days before a stored certificate expires, another 7 days before, and another at expiry, for each certificate used by a deployed channel, naming the certificate and those channels. | P1 | Test | Proposed |
 | SEC-CRT-03 | The system shall keep a stored certificate's private key through every change to the certificate that neither supplies another private key nor removes the stored one by an action of its own. | P1 | Test | Proposed |
 
-- SEC-CRT-01: source: docs/user/capabilities.md "Certificate store with issuer and expiry" (HTTP, Kafka and AMQP only); docs/ops/tls-and-phi.md "Connector-level TLS" (inline certificates for TCP/MLLP, and none for DATABASE, SMTP, EMAIL and FHIR); D-274 calls a store lookup for TCP/MLLP a feature to add. Which protocols have TLS at all is in Connectors.
+- SEC-CRT-01: source: docs/user/capabilities.md "Certificate store with issuer and expiry" (HTTP, Kafka and AMQP, the CA of SMTP and EMAIL since D-596, and that of alert email since D-598); docs/ops/tls-and-phi.md "Connector-level TLS" (inline certificates for TCP/MLLP, and none for DATABASE and FHIR); D-274 calls a store lookup for TCP/MLLP a feature to add. Which protocols have TLS at all is in Connectors.
 - SEC-CRT-02: source: docs/user/capabilities.md "Alert before a certificate expires" (No); #204. 30 days is where the Certificates page turns red today; 7 days and at expiry are the drafter's numbers. How an alert is delivered is in Monitoring and alerts.
 - SEC-CRT-03: source: discovered while fixing #645, D-443. The Certificates page deleted the key with every change, and it can be brought back only from a database backup or from whoever issued it.
 
@@ -49,6 +49,7 @@ How the product keeps secrets, encrypts traffic, limits what it can reach and wh
 | SEC-TLS-05 | In production the system shall refuse to start when its own database is on another machine and that connection is not over verified TLS, unless the operator has explicitly accepted it. | P1 | Test | Proposed |
 | SEC-TLS-06 | The system shall not send a stored mail password, for alert email or a mail destination, over a connection that is not encrypted. | P1 | Test | Proposed |
 | SEC-TLS-07 | The HTTP, Kafka, AMQP, Database, SMTP, Email and FHIR connectors shall be able to run over TLS, with a certificate on both sides for HTTP, Kafka and AMQP. | P1 | Test | Proposed |
+| SEC-TLS-08 | An Email source set to require STARTTLS shall not sign in to its mail server, and shall read no email from it, over a connection that is not encrypted, and shall report each poll that fails for this reason with the reason. | P1 | Test | Proposed |
 
 - SEC-TLS-01: source: docs/ops/tls-and-phi.md "Receivers (server side)" and "Dispatchers (client side)"; D-277.
 - SEC-TLS-02: source: docs/ops/tls-and-phi.md "Dispatchers (client side)", "Connectors with a TLS switch but no certificate options" and "PHI-in-Transit Checklist"; D-216 and D-424 for databases.
@@ -57,6 +58,7 @@ How the product keeps secrets, encrypts traffic, limits what it can reach and wh
 - SEC-TLS-05: source: docs/ops/hipaa-security-checklist.md "Known gaps" 1 ("refuse to start in production") and operator checklist (database TLS).
 - SEC-TLS-06: source: D-332 for alert email; docs/ops/hipaa-security-checklist.md operator checklist for mail destinations. Conflict: the checklist documents that a mail destination may send its password in plaintext; the rule of D-332 is kept for both.
 - SEC-TLS-07: source: docs/ops/tls-and-phi.md "Connector-level TLS"; docs/user/capabilities.md "Consume and publish Kafka records" (no automated test over TLS against a real broker); #151; ROADMAP V15. TCP/MLLP and DICOM are CONN-TCP-12 and CONN-DCM-06. Added by the fresh-context review.
+- SEC-TLS-08: source: #823, D-596. The setting is off by default, as it is for SMTP.
 
 ## Network exposure (NET)
 

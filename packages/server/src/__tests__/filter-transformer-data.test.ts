@@ -4,14 +4,14 @@
 // ===========================================
 
 import { describe, it, expect } from 'vitest';
-import { filterTransformerDataOf } from '../engine.js';
+import { filterTransformerDataOf } from '../lib/channel-program.js';
 import type { ChannelDetail, ChannelFilterRuleDetail, ChannelTransformerStepDetail } from '../services/channel.service.js';
 
 const DEST = '00000000-0000-4000-8000-0000000000d1';
 
 function rule(sequenceNumber: number, script: string, extra: Partial<ChannelFilterRuleDetail> = {}): ChannelFilterRuleDetail {
   return {
-    id: `r${String(sequenceNumber)}`, sequenceNumber, enabled: true, name: null, operator: 'AND', type: 'JAVASCRIPT',
+    id: `r${String(sequenceNumber)}`, key: 'k', sequenceNumber, enabled: true, name: null, operator: 'AND', type: 'JAVASCRIPT',
     script, language: 'JAVASCRIPT', field: null, condition: null, values: null, ...extra,
   };
 }
@@ -20,7 +20,7 @@ const NO_FIELDS = { sourceField: null, targetField: null, targetMap: null, defau
 
 function step(sequenceNumber: number, script: string, enabled = true): ChannelTransformerStepDetail {
   return {
-    id: `s${String(sequenceNumber)}`, sequenceNumber, enabled, name: null, type: 'JAVASCRIPT', script,
+    id: `s${String(sequenceNumber)}`, key: 'k', sequenceNumber, enabled, name: null, type: 'JAVASCRIPT', script,
     language: 'JAVASCRIPT', ...NO_FIELDS,
   };
 }
