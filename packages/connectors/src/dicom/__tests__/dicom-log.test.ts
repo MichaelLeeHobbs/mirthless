@@ -38,6 +38,9 @@ vi.mock('node:fs/promises', async (importActual) => {
   };
 });
 
+/** So that the name of a stored file, and its hash, are known. */
+vi.mock('node:crypto', async (importActual) => ({ ...await importActual<typeof import('node:crypto')>(), randomBytes: (size: number) => Buffer.alloc(size) }));
+
 /** What the DICOM libraries print. They take console's methods when they load. */
 const printed = vi.hoisted((): unknown[][] => {
   const calls: unknown[][] = [];
@@ -63,9 +66,9 @@ type CStoreResponseType = InstanceType<typeof pkg.responses.CStoreResponse>;
 /** Every UID of the instance starts with it. */
 const ROOT = '1.2.840.99999.7';
 const SOP = `${ROOT}.1`;
-const NAME = `${SOP}.dcm`;
-/** printf %s 1.2.840.99999.7.1.dcm | sha256sum | cut -c1-12 */
-const HASH = '2b7b59d38673';
+const NAME = `${SOP}_0000000000000000.dcm`;
+/** printf %s 1.2.840.99999.7.1_0000000000000000.dcm | sha256sum | cut -c1-12 */
+const HASH = '024fa1e9654e';
 const CT = StorageClass.CtImageStorage;
 const SAMPLE_DCM = fileURLToPath(new URL('../../__tests__/e2e/fixtures/sample.dcm', import.meta.url));
 const SWEEP_MS = 100;
@@ -259,16 +262,6 @@ describe('the Listener, while it takes an image', () => {
     await line(/^DICOM receiver error$/);
   });
 
-  it('a hundred copies of it wait', async () => {
-    const names = Array.from({ length: 100 }, (_, i) => (i === 0 ? NAME : `${SOP}_${String(i + 1)}.dcm`));
-    await Promise.all(names.map((name) => fs.writeFile(path.join(dir, name), 'DICM')));
-    await listen(async () => PROCESSED);
-
-    expect(await store()).toBe(Status.ProcessingFailure);
-
-    expect(await line(/^DICOM receiver error$/)).toMatchObject({ errMsg: expect.stringContaining('100 copies') as string });
-  });
-
   it('another of the roots cannot be resolved, which the line names', async () => {
     const other = path.join(dir, 'other-root');
     failing.on.set('realpath', 'other-root');
@@ -376,14 +369,17 @@ describe('the Listener, when it acts on a file after its message', () => {
     expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: errMsg.replace('<moved>', path.join(dir, 'moved')), directory: dir, file: HASH, messageId: 41, associationId: expect.stringMatching(/^assoc-/) as string, ...config() });
   });
 
-  it('it is moved under another name, because an earlier copy has its own: the line says which', async () => {
-    await listen(async () => PROCESSED, MOVE());
-    await store();
-    await vi.waitFor(async () => { expect(await fs.readdir(path.join(dir, 'moved'))).toEqual([NAME]); });
+  it('its name is taken in the directory it is moved to, whose file stays', async () => {
+    const filePath = await storedFile();
+    await fs.mkdir(path.join(dir, 'moved'));
+    await fs.writeFile(path.join(dir, 'moved', NAME), 'put there by hand');
+    const receiver = await listen(async () => PROCESSED, MOVE());
 
-    await store();
+    await expect(receiver.onMessageDelivered(filePath, 41)).rejects.toThrow(`${HASH} (move failed: EEXIST)`);
 
-    expect(await line(/^DICOM file moved under the next free name/)).toMatchObject({ copy: 2, directory: dir, moveToDirectory: path.join(dir, 'moved'), file: HASH, messageId: 41 });
+    expect(await line(/^DICOM post-action failed/)).toMatchObject({ errMsg: 'move failed: EEXIST', directory: dir, file: HASH, messageId: 41 });
+    expect(await fs.readFile(path.join(dir, 'moved', NAME), 'utf8')).toBe('put there by hand');
+    expect(await fs.readFile(filePath, 'utf8')).toBe('DICM');
   });
 
   it('it cannot be moved on a file system without hard links', async () => {
