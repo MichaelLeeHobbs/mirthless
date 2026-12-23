@@ -1,6 +1,6 @@
 // Values are never interpolated into SQL; they are always passed as parameters.
 
-import { fillPlaceholders } from '@galvanigraph/core-util';
+import { replacePlaceholders } from '@galvanigraph/core-util';
 
 export interface PreparedQuery {
   readonly sql: string;
@@ -13,27 +13,24 @@ export interface PreparedQuery {
  */
 export type PlaceholderStyle = 'numbered' | 'question';
 
-const PLAIN_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
-
 /**
  * Names are D-275's: what stands between the braces, trimmed, and only the context's own keys.
- * One the context lacks is bound as NULL when it is a plain name; any other is left as written,
- * so the database refuses the statement.
+ * Throws what `missing` makes for one the context lacks, which a NULL would hide (D-485).
  */
 export function prepare(
   template: string,
   context: Readonly<Record<string, unknown>>,
+  missing: (name: string) => Error,
   style: PlaceholderStyle = 'numbered',
 ): PreparedQuery {
   const params: unknown[] = [];
   const numbers = new Map<string, number>();
 
-  const sql = fillPlaceholders(template, (name) => {
-    const known = Object.hasOwn(context, name);
-    if (!known && !PLAIN_NAME.test(name)) return undefined;
+  const sql = replacePlaceholders(template, (name) => {
+    if (!Object.hasOwn(context, name)) throw missing(name);
     const number = style === 'numbered' ? numbers.get(name) : undefined;
     if (number !== undefined) return `$${String(number)}`;
-    params.push(known ? context[name] : undefined);
+    params.push(context[name]);
     numbers.set(name, params.length);
     return style === 'numbered' ? `$${String(params.length)}` : '?';
   });
