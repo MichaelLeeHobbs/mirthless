@@ -2,6 +2,7 @@ import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
+import { SIGNED_IN_PATH } from '@galvanigraph/core-models';
 import { QueryProvider } from './providers/QueryProvider.js';
 import { darkTheme, lightTheme } from './styles/theme.js';
 import { useUiStore } from './stores/ui.store.js';
@@ -26,6 +27,7 @@ function page<T extends Record<string, ComponentType>>(
 }
 
 const LoginPage = page(() => import('./pages/LoginPage.js'), 'LoginPage');
+const SignedInPage = page(() => import('./pages/SignedInPage.js'), 'SignedInPage');
 const DashboardPage = page(() => import('./pages/DashboardPage.js'), 'DashboardPage');
 const ChannelEditorPage = page(() => import('./pages/ChannelEditorPage.js'), 'ChannelEditorPage');
 const MessageBrowserPage = page(() => import('./pages/MessageBrowserPage.js'), 'MessageBrowserPage');
@@ -60,6 +62,10 @@ const router = createBrowserRouter([
   {
     path: '/login',
     element: lazyRoute(<LoginPage />),
+  },
+  {
+    path: SIGNED_IN_PATH,
+    element: lazyRoute(<SignedInPage />),
   },
   {
     element: <ProtectedRoute />,

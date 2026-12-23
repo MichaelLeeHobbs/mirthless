@@ -112,7 +112,7 @@ In this file, the reference host is one machine with 4 CPU cores and 16 GB of me
 - OPS-PERF-05: source: docs/ops/soak-test.md "Baseline" (per-minute p99 15 to 61 ms; memory 917 to 952 MB after the first minutes). The limits are the drafter's, set above the baseline.
 - OPS-PERF-06: source: #257; D-324 (eight sign-ins at once took a health check from 2 ms to about 690 ms). The 100 ms is the drafter's number. A script that loops and blocks other channels (#348, #402) is a Scripting rule.
 - OPS-PERF-07: source: ROADMAP "Performance Targets", v2.0 column.
-- OPS-PERF-08: source: docs/ops/soak-test.md "Observations worth knowing"; docs/ops/resource-and-observability.md "Resource Sizing"; docs/ops/throughput-benchmark.md; #192 (a batch file is held in memory whole).
+- OPS-PERF-08: source: docs/ops/soak-test.md "Observations worth knowing"; docs/ops/resource-and-observability.md "Resource Sizing"; docs/ops/throughput-benchmark.md; D-659 (a batch file is read whole).
 
 ## Time (TIM)
 
