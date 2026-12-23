@@ -98,6 +98,9 @@ vi.mock('../../lib/event-emitter.js', () => ({
 }));
 
 // Placing a new channel in a group is covered against Postgres (create-in-scope.itest.ts).
+const mockRecordInTx = vi.fn().mockResolvedValue(undefined);
+vi.mock('../audit.service.js', () => ({ AuditService: { recordInTx: mockRecordInTx } }));
+
 vi.mock('../grant.service.js', () => ({ GrantService: { placeNewChannel: vi.fn().mockResolvedValue(null), newChannelGroup: vi.fn().mockResolvedValue(null) } }));
 
 vi.mock('../partition-manager.service.js', () => ({
@@ -607,21 +610,30 @@ describe('ChannelService', () => {
       expect(result.error).toMatchObject({ code: 'INVALID_INPUT', message: REFUSED });
     });
 
-    it('are recorded with who accepted them when a save takes the mark away', async () => {
+    const save = async (script: string): ReturnType<typeof ChannelService.update> => {
       setupGetByIdMocks(makeChannel(), withStep(DRAFT));
-      setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(acceptMirthDraft(DRAFT)));
-      await ChannelService.update(CHANNEL_ID, { revision: 1 }, { userId: 'user-1', ipAddress: '10.0.0.1' });
-      expect(mockEmitEvent).toHaveBeenCalledWith(expect.objectContaining({
-        name: 'MIRTH_DRAFT_ACCEPTED', userId: 'user-1', channelId: CHANNEL_ID, ipAddress: '10.0.0.1',
+      setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(script));
+      setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(script));
+      return ChannelService.update(CHANNEL_ID, { revision: 1 }, { userId: 'user-1', ipAddress: '10.0.0.1' });
+    };
+
+    it('are recorded with who accepted them when a save takes the mark away', async () => {
+      expect((await save(acceptMirthDraft(DRAFT))).ok).toBe(true);
+      expect(mockRecordInTx).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        action: 'MIRTH_DRAFT_ACCEPTED', outcome: 'SUCCESS', userId: 'user-1', channelId: CHANNEL_ID, ipAddress: '10.0.0.1',
         attributes: { channelName: 'Test Channel', script: 'Source transformer step "Map"', revision: 2 },
-      }));
+      });
+    });
+
+    it('are not accepted by a save that cannot be recorded', async () => {
+      mockRecordInTx.mockRejectedValueOnce(new Error('no partition'));
+      expect((await save(acceptMirthDraft(DRAFT))).error?.message).toBe('no partition');
+      expect(mockEmitEvent).not.toHaveBeenCalled();
     });
 
     it('are not recorded by a save that leaves them as they were', async () => {
-      setupGetByIdMocks(makeChannel(), withStep(DRAFT));
-      setupGetByIdMocks(makeChannel({ revision: 2 }), withStep(DRAFT));
-      await ChannelService.update(CHANNEL_ID, { revision: 1 });
-      expect(mockEmitEvent).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'MIRTH_DRAFT_ACCEPTED' }));
+      expect((await save(DRAFT)).ok).toBe(true);
+      expect(mockRecordInTx).not.toHaveBeenCalled();
     });
   });
 

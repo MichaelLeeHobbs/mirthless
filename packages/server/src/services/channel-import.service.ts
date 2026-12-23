@@ -399,23 +399,17 @@ function tellBroughtBack(entry: ChannelExportEntry, run: ImportRun, { deletedAt,
   });
 }
 
-/** `deletedAt`: when the channel was deleted, for one that this brings back, or null. */
-interface Replaced {
-  /** As it was, but for a deleted one. */
-  readonly before: ChannelDetail | null;
-  readonly broughtBack: BroughtBack | null;
-}
-
 async function detailOf(channelId: string, tx: DbReader): Promise<ChannelDetail> {
   const detail = await ChannelService.getById(channelId, tx);
   if (!detail.ok) throw detail.error;
   return detail.value;
 }
 
+/** `deletedAt`: when the channel was deleted, for one that this brings back, or null. */
 async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedAt: Date | null): Promise<ImportOutcome> {
   const now = new Date();
 
-  const result = await db.transaction(async (tx): Promise<string | Replaced> => {
+  const result = await db.transaction(async (tx): Promise<string | BroughtBack | null> => {
     const refusal = await replaceRefusal(tx, file.id, run, deletedAt !== null);
     if (refusal !== null) return `Channel "${file.name}": not imported; ${refusal}`;
     const overwritten = await readOverwritten(tx, file.id);
@@ -446,15 +440,13 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
     await tx.delete(channelTransformers).where(eq(channelTransformers.channelId, entry.id));
 
     await insertRelations(tx, entry, plan.rows);
-    const broughtBack = deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept) };
-    return { before, broughtBack };
+    if (before !== null) await recordAccepted(tx, { before, after: file, revision: before.revision + 1 }, run.context);
+    return deletedAt === null || kept === null ? null : { deletedAt, oldName: overwritten.name, ...await finishBringingBack(tx, entry.id, kept) };
   });
 
   if (typeof result === 'string') return result;
-  const { before, broughtBack } = result;
-  if (before !== null) recordAccepted(before, file, { id: file.id, name: file.name, revision: before.revision + 1 }, run.context);
-  if (broughtBack === null) return 'updated';
-  tellBroughtBack(file, run, broughtBack);
+  if (result === null) return 'updated';
+  tellBroughtBack(file, run, result);
   return 'created';
 }
 

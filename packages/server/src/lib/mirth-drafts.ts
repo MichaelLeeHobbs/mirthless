@@ -3,6 +3,7 @@
 
 import { isOpenMirthDraft, mirthDraftRefusal, notConvertedCount, readMirthDraft, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { plural } from '@galvanigraph/core-util';
+import { runsOwnScript } from '@galvanigraph/engine';
 import {
   CHANNEL_SCRIPT_NAMES, JAVASCRIPT_SOURCE_NAME, destinationOf, isSourceStage, javascriptDestinationName, responseTransformerName, ruleName, stageName, stepName, type StageRef,
 } from './script-names.js';
@@ -60,7 +61,8 @@ function stageScripts(channel: ScriptedChannel): readonly PlacedScript[] {
   const placed = (kind: 'filter' | 'transformer', stage: StageRef, scripts: readonly NamedScript[], nameOf: typeof ruleName): readonly PlacedScript[] => {
     const isOn = isSourceStage(stage) || destinationOf(channel.destinations, stage)?.enabled !== false;
     const place = stageOf(kind, channel.destinations, stage);
-    return scripts.map(({ type = 'JAVASCRIPT', enabled, name, script }, at) => ({ place, name: nameOf(stageName(channel.destinations, stage), name, at), script: type === 'JAVASCRIPT' ? script ?? '' : '', runs: enabled && isOn }));
+    const isRun = (type = 'JAVASCRIPT'): boolean => runsOwnScript(kind === 'filter' ? 'rule' : 'step', type);
+    return scripts.map(({ type, enabled, name, script }, at) => ({ place, name: nameOf(stageName(channel.destinations, stage), name, at), script: isRun(type) ? script ?? '' : '', runs: enabled && isOn }));
   };
   return [
     ...channel.filters.flatMap((filter) => placed('filter', filter, filter.rules, ruleName)),
@@ -101,16 +103,58 @@ export function openDrafts(channel: ScriptedChannel): readonly string[] {
   });
 }
 
-/** The drafts that a change of the channel makes scripts in use, also one that was written anew in its place. One that is gone was not accepted. */
-export function acceptedDrafts(before: ScriptedChannel, after: ScriptedChannel): readonly string[] {
-  const now = placedScripts(after);
-  return placedScripts(before).flatMap((draft) => {
-    if (!isOpenMirthDraft(draft.script)) return [];
-    const original = readMirthDraft(draft.script)?.original;
-    const isOpen = now.some(({ script }) => isOpenMirthDraft(script) && readMirthDraft(script)?.original === original);
-    const successor = now.find(({ script }) => original !== undefined && readMirthDraft(script)?.original === original) ?? now.find(({ name, script }) => name === draft.name && script.trim() !== '');
-    return isOpen || successor === undefined || isOpenMirthDraft(successor.script) ? [] : [successor.name];
+interface ReadScript extends PlacedScript {
+  readonly isOpen: boolean;
+  /** Its script in Mirth, or null. */
+  readonly original: string | null;
+}
+
+function readScripts(channel: ScriptedChannel): readonly ReadScript[] {
+  return placedScripts(channel).filter(({ script }) => script.trim() !== '')
+    .map((placed) => ({ ...placed, isOpen: isOpenMirthDraft(placed.script), original: readMirthDraft(placed.script)?.original ?? null }));
+}
+
+/** `from` without one for each of `taken` that is the same by `key`. */
+function without(from: readonly ReadScript[], taken: readonly ReadScript[], key: 'name' | 'script'): readonly ReadScript[] {
+  const left = [...taken];
+  return from.filter((one) => {
+    const at = left.findIndex((other) => other.place === one.place && other[key] === one[key]);
+    if (at !== -1) left.splice(at, 1);
+    return at === -1;
   });
+}
+
+/** The scripts that took the place of drafts and no longer have Mirth's with them. */
+function successors(drafts: readonly ReadScript[], written: readonly ReadScript[]): readonly ReadScript[] {
+  const left = written.filter(({ isOpen, original }) => !isOpen && original === null);
+  return drafts.flatMap((draft) => {
+    const here = left.filter(({ place }) => place === draft.place);
+    const converted = readMirthDraft(draft.script)?.script.trim();
+    const found = here.find(({ script }) => script.trim() === converted) ?? here.find(({ name }) => name === draft.name) ?? here[0];
+    if (found === undefined) return [];
+    left.splice(left.indexOf(found), 1);
+    return [found];
+  });
+}
+
+/**
+ * The drafts that a change of the channel makes scripts in use, by the names they have then, also one that
+ * was written anew in its place. One that is gone was not accepted.
+ */
+export function acceptedDrafts(before: ScriptedChannel, after: ScriptedChannel): readonly string[] {
+  const [was, now] = [readScripts(before), readScripts(after)];
+  const [gone, written] = [without(was, now, 'script'), without(now, was, 'script')];
+  const originals = new Set(was.filter(({ isOpen }) => isOpen).map(({ original }) => original));
+  const accepted: ReadScript[] = [];
+  const replaced: ReadScript[] = [];
+  for (const original of originals) {
+    const of = (scripts: readonly ReadScript[], isOpen: boolean): readonly ReadScript[] => scripts.filter((one) => one.isOpen === isOpen && one.original === original);
+    const inUse = original === null ? [] : without(of(written, false), of(gone, false), 'name');
+    accepted.push(...inUse);
+    const drafts = without(of(was, true), [...of(now, true), ...inUse], 'name');
+    replaced.push(...drafts.slice(0, Math.max(0, of(was, true).length - of(now, true).length - inUse.length)));
+  }
+  return [...accepted, ...successors(replaced, written)].map(({ name }) => name);
 }
 
 /** The channel with `change` made to every script it has. */

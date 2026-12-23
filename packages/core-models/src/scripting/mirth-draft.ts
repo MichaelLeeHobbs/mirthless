@@ -2,6 +2,8 @@
 // D-532). It is kept as text in the script's own place, so that a copy, an export, a backup and a
 // revision carry it: the mark, what differs, the converted script, and Mirth's script as a comment.
 
+import { scriptLines } from './script-check.js';
+
 const OPEN_MARK = '// MIRTH DRAFT';
 const FIRST_LINE = `${OPEN_MARK}: made from the Mirth script below, and not in use until someone has checked and accepted it.`;
 const NOTES_LINE = '// What differs from Mirth:';
@@ -10,8 +12,8 @@ const ORIGINAL_LINE = '// The script in Mirth:';
 /** Its own, so that no line of Mirth's script or of the converted one passes for another part. */
 const ORIGINAL = '//| ';
 
-const LINE_ENDS = /\r\n|[\n\r\u2028\u2029]/;
 const IS_OPEN = /^\/\/ MIRTH DRAFT\b/m;
+const OPEN_LINES = /^\/\/ MIRTH DRAFT\b.*(?:\r\n|[\n\r\u2028\u2029])?/gm;
 
 export interface MirthDraft {
   /** The script in GalvaniGraph's API. */
@@ -28,7 +30,7 @@ export function mirthDraftText({ script, notes, original }: MirthDraft): string 
     ...(notes.length === 0 ? [] : [NOTES_LINE, ...notes.map((note) => NOTE + note)]),
     script,
     ORIGINAL_LINE,
-    ...original.split(LINE_ENDS).map((line) => (ORIGINAL + line).trimEnd()),
+    ...scriptLines(original).map((line) => (ORIGINAL + line).trimEnd()),
   ].join('\n');
 }
 
@@ -39,7 +41,7 @@ export function isOpenMirthDraft(script: string): boolean {
 
 /** A draft, open or accepted, in its parts; null for a script that has no Mirth script with it. */
 export function readMirthDraft(text: string): MirthDraft | null {
-  const lines = text.split(LINE_ENDS);
+  const lines = scriptLines(text);
   const at = lines.lastIndexOf(ORIGINAL_LINE);
   if (at === -1) return null;
   const rest = lines.slice(at + 1);
@@ -56,7 +58,7 @@ export function readMirthDraft(text: string): MirthDraft | null {
 
 /** The script without the mark that keeps it from being deployed. What differs and Mirth's script stay. */
 export function acceptMirthDraft(text: string): string {
-  return text.split('\n').filter((line) => !isOpenMirthDraft(line)).join('\n');
+  return text.replace(OPEN_LINES, '');
 }
 
 /** A script without Mirth's, for whoever looks for something in what runs. */

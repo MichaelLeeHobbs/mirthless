@@ -18,8 +18,6 @@ export const EVENT_NAME = {
   CHANNEL_PAUSED: 'CHANNEL_PAUSED',
   CHANNEL_ENABLED: 'CHANNEL_ENABLED',
   CHANNEL_DISABLED: 'CHANNEL_DISABLED',
-  // A save took the mark off a script that a Mirth import made (D-532).
-  MIRTH_DRAFT_ACCEPTED: 'MIRTH_DRAFT_ACCEPTED',
   // At startup: an enabled channel was not deployed because it has no usable
   // deployment record (never deployed, or a record this version cannot read) (#225).
   CHANNEL_NOT_REDEPLOYED: 'CHANNEL_NOT_REDEPLOYED',

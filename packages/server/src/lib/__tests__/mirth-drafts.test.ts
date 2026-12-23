@@ -52,6 +52,17 @@ describe('draftRefusal', () => {
     expect(acceptedDrafts(source(step(draft('x'))), replaced)).toEqual([]);
   });
 
+  it.each(['EXTERNAL_SCRIPT', 'javascript', 'RULE_BUILDER'])('refuses a step of the type %s, whose script the engine runs', (type) => {
+    const channel: ScriptedChannel = { ...EMPTY, transformers: [{ connectorId: null, steps: [{ ...step(draft('x')), type }] }] };
+    expect(draftRefusal(channel)).toContain(REASON);
+  });
+
+  it('refuses a rule of another type, but for one of the Rule Builder', () => {
+    const ofType = (type: string): ScriptedChannel => ({ ...EMPTY, filters: [{ connectorId: null, rules: [{ ...step(draft('x')), type }] }] });
+    expect(draftRefusal(ofType('EXTERNAL_SCRIPT'))).toContain(REASON);
+    expect(draftRefusal(ofType('RULE_BUILDER'))).toBeNull();
+  });
+
   it('names the first five of many', () => {
     const why = draftRefusal(source(...['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => step(draft(name), name))));
     expect(why).toContain('step "e"');
@@ -69,6 +80,38 @@ describe('acceptedDrafts', () => {
 
   it('names one that was written anew in its place', () => {
     expect(acceptedDrafts(source(step(draft('x'))), source(step("$c('mine', 1);")))).toEqual(['Source transformer step "Map"']);
+  });
+
+  it('names one that was written anew, without its script in Mirth, after it moved or got another name', () => {
+    expect(acceptedDrafts(source(step(draft('x'))), source(step("$c('mine', 1);", 'Renamed')))).toEqual(['Source transformer step "Renamed"']);
+    const moved = source(step('return;', null), step("$c('a', 1);", null));
+    expect(acceptedDrafts(source(step(draft('x'), null)), moved)).toEqual(['Source transformer step "Step 2"']);
+  });
+
+  it('names each of two that have the same script in Mirth, and only those that were accepted', () => {
+    const before = source(step(draft('x'), 'A'), step(draft('x'), 'B'));
+    const mine = acceptMirthDraft(draft('x'));
+    expect(acceptedDrafts(before, source(step(mine, 'A'), step(draft('x'), 'B')))).toEqual(['Source transformer step "A"']);
+    expect(acceptedDrafts(before, source(step(mine, 'A'), step(mine, 'B')))).toEqual(['Source transformer step "A"', 'Source transformer step "B"']);
+    expect(acceptedDrafts(before, source(step(draft('x'), 'A'), step('own();', 'B')))).toEqual(['Source transformer step "B"']);
+    expect(acceptedDrafts(before, source(step(mine, 'A')))).toEqual(['Source transformer step "A"']);
+  });
+
+  it('names an accepted copy of a draft that stays one, and not a script that was accepted before and is changed', () => {
+    const before = source(step(draft('x'), 'A'), step(acceptMirthDraft(draft('x')), 'Old'));
+    expect(acceptedDrafts(before, source(step(draft('x'), 'A'), step(acceptMirthDraft(draft('x', 'more();')), 'Old')))).toEqual([]);
+    expect(acceptedDrafts(source(step(draft('x'), 'A')), source(step(draft('x'), 'A'), step(acceptMirthDraft(draft('x')), 'Copy')))).toEqual(['Source transformer step "Copy"']);
+  });
+
+  it('names one that lost its script in Mirth before it was accepted', () => {
+    const cut = draft('x').split('\n').slice(0, 2).join('\n');
+    expect(acceptedDrafts(source(step(draft('x'))), source(step(cut)))).toEqual([]);
+    expect(acceptedDrafts(source(step(cut)), source(step(acceptMirthDraft(cut))))).toEqual(['Source transformer step "Map"']);
+  });
+
+  it('does not take a script of another place for the one that was written anew', () => {
+    const elsewhere: ScriptedChannel = { ...EMPTY, filters: [{ connectorId: null, rules: [step('return true;')] }] };
+    expect(acceptedDrafts(source(step(draft('x'))), elsewhere)).toEqual([]);
   });
 
   it('names none for a draft that is still one, was taken out, or was accepted before', () => {

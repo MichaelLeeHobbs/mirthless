@@ -1,7 +1,7 @@
 // What an import of a Mirth file does to channels that are here already (#418).
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { acceptMirthDraft, isOpenMirthDraft, readMirthDraft, updateChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 
@@ -19,11 +19,13 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
   let MirthImportService: typeof import('../../src/services/mirth-import.service.js').MirthImportService;
   let ChannelExportService: typeof import('../../src/services/channel-export.service.js').ChannelExportService;
   let ChannelImportService: typeof import('../../src/services/channel-import.service.js').ChannelImportService;
+  let AuditService: typeof import('../../src/services/audit.service.js').AuditService;
   const run = randomUUID();
 
   beforeAll(async () => {
     mods = await loadServerModules();
     actor = await adminActor(mods.pool);
+    ({ AuditService } = await import('../../src/services/audit.service.js'));
     ({ MirthImportService } = await import('../../src/services/mirth-import.service.js'));
     ({ ChannelExportService } = await import('../../src/services/channel-export.service.js'));
     ({ ChannelImportService } = await import('../../src/services/channel-import.service.js'));
@@ -126,7 +128,7 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
 
   async function accepted(channelId: string): Promise<readonly Record<string, unknown>[]> {
     const { rows } = await mods.pool.query<{ user_id: string; attributes: Record<string, unknown> }>(
-      "SELECT user_id, attributes FROM events WHERE name = 'MIRTH_DRAFT_ACCEPTED' AND channel_id = $1::uuid ORDER BY id", [channelId]);
+      "SELECT user_id, attributes FROM audit_log WHERE action = 'MIRTH_DRAFT_ACCEPTED' AND channel_id = $1::uuid ORDER BY id", [channelId]);
     return rows.map(({ user_id: userId, attributes }) => ({ userId, ...attributes }));
   }
 
@@ -142,8 +144,15 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
 
     const mine = acceptMirthDraft(step!.script!).replace("'b');", "'mine');");
     const transformers = channel.transformers.map((t) => ({ connectorId: t.connectorId, metaDataId: null, inboundDataType: t.inboundDataType, outboundDataType: t.outboundDataType, inboundProperties: {}, outboundProperties: {}, inboundTemplate: null, outboundTemplate: null, steps: t.steps.map(({ id: _id, ...s }) => ({ ...s, script: mine })) }));
-    unwrap(await mods.ChannelService.update(id, updateChannelSchema.parse({ revision: channel.revision, transformers }), actor));
-    await expect.poll(async () => await accepted(id)).toMatchObject([{ userId: actor.userId, script: 'Source transformer step "Map"', revision: channel.revision + 1 }]);
+    const save = updateChannelSchema.parse({ revision: channel.revision, transformers });
+    const recording = vi.spyOn(AuditService, 'recordInTx').mockRejectedValueOnce(new Error('no record'));
+    expect((await mods.ChannelService.update(id, save, actor)).error?.message).toBe('no record');
+    recording.mockRestore();
+    expect(unwrap(await mods.ChannelService.getById(id))).toMatchObject({ revision: channel.revision, transformers: [{ steps: [{ script: step!.script }] }] });
+    expect(await accepted(id)).toEqual([]);
+
+    unwrap(await mods.ChannelService.update(id, save, actor));
+    expect(await accepted(id)).toMatchObject([{ userId: actor.userId, script: 'Source transformer step "Map"', revision: channel.revision + 1 }]);
     unwrap(await mods.ChannelService.setEnabled(id, true));
 
     expect(await importXml(file, 'OVERWRITE')).toMatchObject({ updated: 1, errors: [] });
@@ -162,6 +171,6 @@ describeIntegration('Mirth import over channels that are here (real Postgres)', 
     expect(isOpenMirthDraft(entry.transformers[0]!.steps[0]!.script!)).toBe(true);
     const transformers = entry.transformers.map((t) => ({ ...t, steps: t.steps.map((s) => ({ ...s, script: acceptMirthDraft(s.script!) })) }));
     unwrap(await ChannelImportService.importChannels([{ ...entry, transformers }], 'OVERWRITE', actor));
-    await expect.poll(async () => await accepted(id)).toMatchObject([{ userId: actor.userId, revision: 2 }]);
+    expect(await accepted(id)).toMatchObject([{ userId: actor.userId, revision: 2 }]);
   });
 });

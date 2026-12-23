@@ -71,12 +71,8 @@ test.describe('The drafts of a Mirth import', () => {
     await expect(page.getByText('Channel saved successfully.')).toBeVisible();
 
     // The newest two: a run before this one on the same database left its own.
-    const accepted = async (): Promise<readonly unknown[]> => {
-      const { data } = await getData<{ data: ReadonlyArray<{ id: number }> }>(api, `/events?name=MIRTH_DRAFT_ACCEPTED&channelId=${CHANNEL_ID}`);
-      const events = await Promise.all(data.slice(0, 2).map(({ id }) => getData<{ attributes: { script: string } }>(api, `/events/${String(id)}`)));
-      return events.map(({ attributes }) => attributes.script).sort();
-    };
-    await expect.poll(accepted).toEqual(['Source transformer step "Name"', 'Source transformer step "Units"']);
+    const { data } = await getData<{ data: ReadonlyArray<{ attributes: { script: string } }> }>(api, `/audit?action=MIRTH_DRAFT_ACCEPTED&channelId=${CHANNEL_ID}`);
+    expect(data.slice(0, 2).map(({ attributes }) => attributes.script).sort()).toEqual(['Source transformer step "Name"', 'Source transformer step "Units"']);
 
     expect(await enable()).toBe(200);
     await deployAndStart(api, CHANNEL_ID);

@@ -30,6 +30,10 @@ describe('a draft of a Mirth script', () => {
     expect(readMirthDraft(accepted)).toEqual(DRAFT);
   });
 
+  it.each(['\r', '\u2028', '\u2029', '\r\n'])('loses only the mark when it is accepted, whatever ends its line: %j', (end) => {
+    expect(acceptMirthDraft(`// MIRTH DRAFT: made${end}first();${end}second();\nthird();`)).toBe(`first();${end}second();\nthird();`);
+  });
+
   it('is open wherever its mark is, also below a line someone put first', () => {
     expect(isOpenMirthDraft(`// checked\r\n${mirthDraftText(DRAFT)}`)).toBe(true);
   });
