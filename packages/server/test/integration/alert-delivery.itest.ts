@@ -39,8 +39,9 @@ describeIntegration('what became of the deliveries of an alert (#336, real Postg
   function deliveryOf(recipient = 'oncall@example.test'): AlertDelivery {
     const action = alert.actions.find(({ recipients }) => recipients.includes(recipient))!;
     return {
-      id: randomUUID(), alert: { id: alert.id, name: alert.name }, channelId: randomUUID(), subject: 'MRN-8675309', body: 'MRN-8675309',
+      id: randomUUID(), alert: { id: alert.id, name: alert.name }, channelId: randomUUID(), cleared: false, subject: 'MRN-8675309', body: 'MRN-8675309',
       action: { id: action.id, actionType: 'EMAIL', recipients: action.recipients, properties: null },
+      values: { alertName: alert.name, channelName: 'ADT', channelId: '', errorType: 'SOURCE_FILTER', summary: '', errorMessage: 'MRN-8675309', timestamp: undefined },
     };
   }
 
@@ -71,7 +72,7 @@ describeIntegration('what became of the deliveries of an alert (#336, real Postg
     const events = await eventsOf(delivery.channelId);
     expect(events).toEqual([{
       level: 'ERROR', outcome: 'FAILURE',
-      attributes: { alertId: alert.id, alertName: alert.name, actionType: 'EMAIL', attempts: 4, error: 'mail server away', recipients: ['oncall@example.test'] },
+      attributes: { alertId: alert.id, alertName: alert.name, actionType: 'EMAIL', cleared: false, attempts: 4, error: 'mail server away', recipients: ['oncall@example.test'] },
     }]);
     expect(JSON.stringify([await rows(), events])).not.toContain('MRN-8675309');
   });

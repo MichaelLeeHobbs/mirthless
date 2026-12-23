@@ -6,6 +6,11 @@ function batchFieldSeparator(content: string): string {
   return /^(?:FHS|BHS|MSH)(.)/m.exec(content)?.[1] ?? '|';
 }
 
+/** The lines that `splitHl7Batch` leaves out. */
+export function batchEnvelope(content: string): string[] {
+  return splitSegments(content, { fieldSep: batchFieldSeparator(content) }).filter((segment) => ENVELOPE.has(segment.slice(0, 3)));
+}
+
 /**
  * Segments split as the parser splits them, so a line feed inside free text
  * stays in its field. A non-envelope segment before the first MSH refuses the

@@ -73,6 +73,14 @@ describe('Database type field', () => {
     expect(lastProps).toMatchObject({ vendor: 'postgresql', port: 3307 });
   });
 
+  it.each([['Database Writer', false], ['Database Reader', true]])('says on a %s how to name an instance of SQL Server only', (_form, source) => {
+    renderForm({ host: 'db', port: 5432, database: 'd' }, source);
+    expect(screen.queryByText(/named instance/)).toBeNull();
+    chooseVendor('Microsoft SQL Server');
+    expect(lastProps).toMatchObject({ vendor: 'sqlserver', port: 1433 });
+    expect(screen.getByText(/named instance is server\\INSTANCE/)).toBeTruthy();
+  });
+
   it.each([['Database Writer', false], ['Database Reader', true]])('asks for the server key on a %s for MySQL without TLS only', (_form, source) => {
     renderForm({ host: 'db', vendor: 'mysql', port: 3306, database: 'd' }, source);
     fireEvent.change(screen.getByRole('textbox', { name: 'Server public key' }), { target: { value: 'PEM' } });
@@ -87,7 +95,7 @@ describe('Database type field', () => {
   });
 
   it('says an imported database with no driver will not deploy', () => {
-    renderForm({ host: 'db', vendor: 'sqlserver', port: 1433, database: 'd', query: 'INSERT 1' });
-    expect(screen.getByText(/no driver for sqlserver, so this channel will not deploy/)).toBeTruthy();
+    renderForm({ host: 'db', vendor: 'oracle', port: 1521, database: 'd', query: 'INSERT 1' });
+    expect(screen.getByText(/no driver for oracle, so this channel will not deploy/)).toBeTruthy();
   });
 });

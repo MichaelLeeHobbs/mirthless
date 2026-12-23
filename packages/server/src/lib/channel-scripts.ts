@@ -86,8 +86,8 @@ export interface DestinationScriptRun {
   readonly maps: ChannelMaps;
   readonly store: MessageStore;
   readonly sentAs: SentAs;
-  readonly scriptLog?: PipelineConfig['scriptLog'];
-  readonly onStoreFailure?: PipelineConfig['onStoreFailure'];
+  readonly scriptLog: PipelineConfig['scriptLog'];
+  readonly onStoreFailure: PipelineConfig['onStoreFailure'];
 }
 
 /** What a JavaScript destination runs its script with. */

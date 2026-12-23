@@ -10,7 +10,7 @@ import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { FONT_FAMILY_MONO } from '../../../styles/tokens.js';
 import { getStr, getNum, getBool, propertyUpdaters } from '../common/connector-properties.js';
 import { defaultDatabasePort } from '@galvanigraph/core-models';
-import { DatabaseVendorField, MysqlServerKeyField, databaseVendor } from '../common/DatabaseVendorField.js';
+import { DatabaseVendorField, MysqlServerKeyField, databaseHostHelp, databaseVendor } from '../common/DatabaseVendorField.js';
 
 export function DatabaseDestinationForm({ properties, onChange }: DestConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
@@ -48,6 +48,7 @@ export function DatabaseDestinationForm({ properties, onChange }: DestConnectorF
           label="Host"
           value={getStr(properties, 'host', 'localhost')}
           onChange={handleText('host')}
+          helperText={databaseHostHelp(properties)}
           fullWidth
           sx={{ mb: 2 }}
         />

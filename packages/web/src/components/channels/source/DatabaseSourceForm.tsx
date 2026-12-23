@@ -11,7 +11,7 @@ import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { FONT_FAMILY_MONO } from '../../../styles/tokens.js';
 import { getStr, getNum, propertyUpdaters } from '../common/connector-properties.js';
 import { defaultDatabasePort, DATABASE_UPDATE_MODES, DATABASE_ROW_FORMATS } from '@galvanigraph/core-models';
-import { DatabaseVendorField, MysqlServerKeyField, databaseVendor } from '../common/DatabaseVendorField.js';
+import { DatabaseVendorField, MysqlServerKeyField, databaseHostHelp, databaseVendor } from '../common/DatabaseVendorField.js';
 
 const UPDATE_MODE_HELP: Readonly<Record<string, string>> = {
   NEVER: 'The UPDATE query does not run, so every poll reads the same rows again unless the SELECT leaves them out',
@@ -56,6 +56,7 @@ export function DatabaseSourceForm({ properties, onChange }: SourceConnectorForm
           label="Host"
           value={getStr(properties, 'host', 'localhost')}
           onChange={handleText('host')}
+          helperText={databaseHostHelp(properties)}
           fullWidth
           sx={{ mb: 2 }}
         />
