@@ -1,7 +1,7 @@
 // ===========================================
 // Deployment bundles for unit tests
 // ===========================================
-// EngineManager.deploy and checkScripts take a DeploymentBundle: the channel
+// EngineManager.deploy and compileChannel take a DeploymentBundle: the channel
 // plus the code templates and global scripts compiled into it (#225). Tests
 // build one with `bundleOf` instead of mocking the services that used to load
 // templates and global scripts at deploy time.
