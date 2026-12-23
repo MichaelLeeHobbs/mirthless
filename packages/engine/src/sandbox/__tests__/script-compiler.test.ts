@@ -12,8 +12,7 @@ import {
 import { ESCAPED_IMPORT, withoutDynamicImport } from '../dynamic-import.js';
 import { VmSandboxExecutor, DEFAULT_EXECUTION_OPTIONS } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
-import { createHl7Proxy, parseForSandbox } from '../../pipeline/data-type-handler.js';
-import { Hl7Message } from '@galvanigraph/core-util';
+import { MessageText } from '../script-input.js';
 
 beforeEach(() => {
   clearScriptCache();
@@ -228,7 +227,7 @@ async function runFilter(code: string | null, msg: unknown): Promise<unknown> {
   return result.value.returnValue;
 }
 
-const ADT = createHl7Proxy(Hl7Message.parse('MSH|^~\\&|LAB|FAC|EHR|FAC|20260101||ADT^A01|1|P|2.5\rPID|1||000123'));
+const ADT = new MessageText('MSH|^~\\&|LAB|FAC|EHR|FAC|20260101||ADT^A01|1|P|2.5\rPID|1||000123', 'HL7V2');
 
 function builder(condition: string, values: string[], field = 'MSH.9.1'): FilterRuleInput {
   return { enabled: true, operator: 'AND', type: 'RULE_BUILDER', script: null, field, condition, values };
@@ -362,7 +361,7 @@ describe('compileFilterRulesToScript', () => {
 
     // As the source field of a Mapper step is read (D-520).
     it('reads the first value of an HL7 field that is not blank, without the spaces around it', async () => {
-      const message = createHl7Proxy(Hl7Message.parse('MSH|^~\\&|LAB |FAC\rOBX|1|NM|A|| \rOBX|2|NM|B||~ high^x'));
+      const message = new MessageText('MSH|^~\\&|LAB |FAC\rOBX|1|NM|A|| \rOBX|2|NM|B||~ high^x', 'HL7V2');
       const answers = (field: string, value: string): Promise<unknown> => runFilter(script(compileFilterRulesToScript([builder('EQUALS', [value], field)])), message);
       expect(await answers('MSH.3', 'LAB')).toBe(true);
       expect(await answers('OBX.5.1', 'high')).toBe(true);
@@ -370,7 +369,7 @@ describe('compileFilterRulesToScript', () => {
     });
 
     it('reads an HL7 component whole, with its subcomponents', async () => {
-      const message = createHl7Proxy(Hl7Message.parse('MSH|^~\\&|LAB|FAC\rPID|1||123^^^HOSP&1.2&ISO'));
+      const message = new MessageText('MSH|^~\\&|LAB|FAC\rPID|1||123^^^HOSP&1.2&ISO', 'HL7V2');
       const answers = (field: string, value: string): Promise<unknown> => runFilter(script(compileFilterRulesToScript([builder('EQUALS', [value], field)])), message);
       expect(await answers('PID.3.4', 'HOSP&1.2&ISO')).toBe(true);
       expect(await answers('PID.3.4.1', 'HOSP')).toBe(true);
@@ -381,11 +380,11 @@ describe('compileFilterRulesToScript', () => {
       ['an entry of a JSON list', 'JSON', '[{"id":"1"}]', '0.id', '1'],
     ])('reads %s', async (_what, type, message, field, value) => {
       const code = script(compileFilterRulesToScript([builder('EQUALS', [value], field)]));
-      expect(await runFilter(code, parseForSandbox(message, type))).toBe(true);
+      expect(await runFilter(code, new MessageText(message, type))).toBe(true);
     });
 
     it('reads a field of an X12 message', async () => {
-      const x12 = parseForSandbox('ISA*00*          *00*          *ZZ*SENDER         *ZZ*RECEIVER       *261223*1200*^*00501*000000001*0*P*:~NM1*IL*1*DOE~IEA*1*000000001~', 'X12');
+      const x12 = new MessageText('ISA*00*          *00*          *ZZ*SENDER         *ZZ*RECEIVER       *261223*1200*^*00501*000000001*0*P*:~NM1*IL*1*DOE~IEA*1*000000001~', 'X12');
       expect(await runFilter(script(compileFilterRulesToScript([builder('EQUALS', ['DOE'], 'NM1.3')])), x12)).toBe(true);
     });
 

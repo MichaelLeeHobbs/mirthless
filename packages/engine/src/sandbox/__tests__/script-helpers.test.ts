@@ -1,9 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { VmSandboxExecutor } from '../sandbox-executor.js';
 import { createSandboxContext } from '../sandbox-context.js';
-import { createHl7Proxy } from '../../pipeline/data-type-handler.js';
+import { MessageText } from '../script-input.js';
 import { DEFAULT_MAX_BODY_BYTES } from '@galvanigraph/core-models';
-import { Hl7Message } from '@galvanigraph/core-util';
 import { REAL_CLOCK } from '../run-clock.js';
 import { MAX_HELPER_CHARS, helperOp } from '../script-helpers.js';
 
@@ -21,9 +20,10 @@ const ORU = [
 ].join('\r');
 
 async function execute(code: string): Promise<{ value: unknown; error: string | undefined; message: string }> {
-  const message = Hl7Message.parse(ORU);
-  const result = await new VmSandboxExecutor().execute({ code }, createSandboxContext(createHl7Proxy(message), ORU), { timeout: 10_000 });
-  return { value: result.ok ? result.value.returnValue : undefined, error: result.ok ? undefined : result.error.message, message: message.toString() };
+  const result = await new VmSandboxExecutor().execute({ code }, createSandboxContext(new MessageText(ORU, 'HL7V2'), ORU), { timeout: 10_000 });
+  return result.ok
+    ? { value: result.value.returnValue, error: undefined, message: String(result.value.msg) }
+    : { value: undefined, error: result.error.message, message: '' };
 }
 
 const run = async (code: string): Promise<unknown> => {

@@ -1,9 +1,13 @@
 // A Mirth HTTP Sender and HTTP Listener: what they become here, and what of them does not (D-301).
 // What would change a message, or an answer that says whether it was taken, holds the channel.
 
-import { isPlainObject, trimEndOf } from '@galvanigraph/core-util';
+import { HTTP_SOURCE_METHODS, isServerReplyHeader } from '@galvanigraph/core-models';
+import { escapeRegex, isPlainObject, trimEndOf } from '@galvanigraph/core-util';
 import { answerWait, type AnswerWait } from './mirth-answer-wait.js';
 import { httpListenerAuth } from './mirth-not-carried.js';
+import { asPlaceholders } from './mirth-references.js';
+import { convertPattern } from './mirth-regex.js';
+import { RESPONDS_ON_RECEIPT } from './mirth-running.js';
 import { getBoolean, getString, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -36,6 +40,26 @@ function linkedMap(node: unknown): Record<string, string> {
   return result;
 }
 
+/**
+ * The content types whose bodies Mirth keeps as base64, as a pattern, or why there is no such pattern here.
+ * Null for none. In Mirth they are a regular expression, or what the types begin with, by comma.
+ */
+function binaryTypes(propsNode: Record<string, unknown>, setting: 'binaryMimeTypes' | 'responseBinaryMimeTypes'): { readonly pattern: string } | string | null {
+  const types = text(propsNode, setting);
+  if (types === '') return null;
+  if (types.includes('${') || asPlaceholders(types) !== types) return `${types}, which is filled in Mirth`;
+  if (getBoolean(propsNode, `${setting}Regex`, false)) return convertPattern(types);
+  const starts = types.split(',').map((type) => type.trim()).filter((type) => type !== '').map(escapeRegex);
+  return starts.length === 0 ? null : { pattern: `(?:${starts.join('|')}).*` };
+}
+
+function carriedTypes(propsNode: Record<string, unknown>, setting: 'binaryMimeTypes' | 'responseBinaryMimeTypes'): string | null {
+  const types = binaryTypes(propsNode, setting);
+  return types === null || typeof types === 'string' ? null : types.pattern;
+}
+
+const LENIENT_BASE64 = 'Mirth leaves out what is not base64';
+
 function senderMethod(propsNode: Record<string, unknown>): string {
   return (getString(propsNode, 'method') ?? 'post').toUpperCase();
 }
@@ -43,6 +67,10 @@ function senderMethod(propsNode: Record<string, unknown>): string {
 /** Mirth writes a body, and its charset, for these only. */
 function sendsBody(propsNode: Record<string, unknown>): boolean {
   return ['POST', 'PUT', 'PATCH'].includes(senderMethod(propsNode));
+}
+
+function sendsBinary(propsNode: Record<string, unknown>): boolean {
+  return sendsBody(propsNode) && getBoolean(propsNode, 'dataTypeBinary', false);
 }
 
 function senderCharset(propsNode: Record<string, unknown>): string | null {
@@ -77,6 +105,9 @@ export function httpSenderProperties(propsNode: Record<string, unknown>): Record
     // GalvaniGraph sends one with a DELETE, and with no template that is the message.
     ...(senderMethod(propsNode) === 'DELETE' ? { template: '' } : {}),
   };
+  if (sendsBinary(propsNode)) result['binary'] = true;
+  const binaryAnswers = carriedTypes(propsNode, 'responseBinaryMimeTypes');
+  if (binaryAnswers !== null) result['responseBinaryContentTypes'] = binaryAnswers;
   const contentType = getString(propsNode, 'contentType');
   if (contentType) result['contentType'] = getBoolean(propsNode, 'dataTypeBinary', false) ? contentType : labelledUtf8(contentType);
   if (getBoolean(propsNode, 'useAuthentication', false) && getString(propsNode, 'authenticationType') === 'Basic') {
@@ -96,7 +127,6 @@ function bodyChanges(propsNode: Record<string, unknown>): readonly string[] {
   if (Object.entries(senderHeaders(propsNode)).filter(isHeader('content-encoding')).some(([, value]) => /^\s*(x-)?gzip\s*$/i.test(value))) {
     changes.push('compresses its content with gzip in Mirth, and GalvaniGraph would send it as it is under a header that says gzip');
   }
-  if (getBoolean(propsNode, 'dataTypeBinary', false)) changes.push('decodes its content from base64 in Mirth, and GalvaniGraph would send the base64 text');
   const charset = senderCharset(propsNode);
   if (charset !== null && charset !== SERVER_DEFAULT) changes.push(`writes ${charset} in Mirth, and GalvaniGraph would write UTF-8`);
   return changes;
@@ -124,6 +154,9 @@ export function httpSenderWarnings(propsNode: Record<string, unknown>, destinati
     warnings.push(`${prefix} uses Digest authentication, which GalvaniGraph does not have; its credentials were dropped, so requests go without them. Build the Authorization header in a JavaScript writer`);
   }
   if (senderCharset(propsNode) === SERVER_DEFAULT) warnings.push(`${prefix} wrote the Mirth server's default charset (often windows-1252 on Windows before Java 18); GalvaniGraph writes UTF-8`);
+  if (sendsBinary(propsNode)) warnings.push(`${prefix} decodes its content from base64. ${LENIENT_BASE64}; GalvaniGraph makes such a message an ERROR and sends nothing`);
+  const binaryAnswers = binaryTypes(propsNode, 'responseBinaryMimeTypes');
+  if (typeof binaryAnswers === 'string') warnings.push(`${prefix} keeps binary answers as base64 in Mirth, by ${binaryAnswers}; GalvaniGraph reads them as text until responseBinaryContentTypes is set`);
   // Not its address, which can hold a login.
   if (getBoolean(propsNode, 'useProxyServer', false)) warnings.push(`${prefix} sends through a proxy in Mirth; GalvaniGraph connects to the server itself, so this server must be able to reach it`);
   // Mirth 3.0 has one setting for both.
@@ -137,28 +170,95 @@ export function httpSenderWarnings(propsNode: Record<string, unknown>, destinati
   return warnings;
 }
 
-/** A status Mirth fills for each message; a script sets it to tell the caller that something failed. */
-function filledStatus(propsNode: Record<string, unknown>): string | null {
+function answersOnReceipt(propsNode: Record<string, unknown>): boolean {
+  return getString(sourceGroup(propsNode) ?? {}, 'responseVariable') === RESPONDS_ON_RECEIPT;
+}
+
+/** Undefined for a status that is not carried, which is then 200, as for one Mirth cannot read. */
+function answerStatus(propsNode: Record<string, unknown>): number | string | undefined {
   const status = text(propsNode, 'responseStatusCode');
-  return status.includes('$') ? status : null;
+  if (status.includes('$')) return answersOnReceipt(propsNode) ? undefined : asPlaceholders(status) ?? undefined;
+  const code = Number(status);
+  return Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
+}
+
+interface AnswerHeader {
+  readonly name: string;
+  readonly value: string;
+  /** Why it is left out. */
+  readonly lost: string | null;
+}
+
+function lostHeader(propsNode: Record<string, unknown>, [name, value]: readonly [string, string]): string | null {
+  if (isServerReplyHeader(name)) return 'which GalvaniGraph sets itself';
+  if (name.includes('$')) return 'whose name GalvaniGraph does not fill: set it in a script, in the map that responseHeadersVariable names';
+  if (value.includes('$') && answersOnReceipt(propsNode)) return 'which is filled for each message, and here the answer goes out before any script has run';
+  return asPlaceholders(value) === null ? 'whose value Mirth\'s template engine works out: set it in a script, in the map that responseHeadersVariable names' : null;
+}
+
+/** A Set-Cookie that comes twice, which cannot be joined into one header as others can. */
+function cookieNames(propsNode: Record<string, unknown>): readonly string[] {
+  const list = propsNode['responseHeaders'];
+  if (!isPlainObject(list)) return [];
+  return toRecordList(list['entry']).filter((entry) => stringList(entry['list']).length > 1)
+    .flatMap((entry) => stringList(entry).slice(0, 1)).filter((name) => name.toLowerCase() === 'set-cookie');
+}
+
+/** A Content-Type that a message fills is a header like the others here. */
+function answerHeaders(propsNode: Record<string, unknown>): readonly AnswerHeader[] {
+  const contentType = text(propsNode, 'responseContentType');
+  const rows = getBoolean(propsNode, 'useResponseHeadersVariable', false) ? {} : linkedMap(propsNode['responseHeaders']);
+  const cookies = cookieNames(propsNode);
+  return Object.entries({ ...(contentType.includes('$') ? { 'Content-Type': contentType } : {}), ...rows }).map(([name, value]) => ({
+    name, value: asPlaceholders(value) ?? value,
+    lost: cookies.includes(name) ? 'which comes more than once: set it in a script as a list, in the map that responseHeadersVariable names' : lostHeader(propsNode, [name, value]),
+  }));
+}
+
+function sayNoCharset(propsNode: Record<string, unknown>): boolean {
+  return !getBoolean(propsNode, 'responseDataTypeBinary', false)
+    && answerHeaders(propsNode).some(({ name, value, lost }) => lost === null && name.toLowerCase() === 'content-type' && value.includes('${') && !/charset=utf-?8/i.test(value));
+}
+
+/** The map variable with the headers of the answer; null for none. */
+function answerHeadersVariable(propsNode: Record<string, unknown>): string | null {
+  const variable = getBoolean(propsNode, 'useResponseHeadersVariable', false) ? text(propsNode, 'responseHeadersVariable') : '';
+  return variable === '' ? null : variable;
+}
+
+function answersBinary(propsNode: Record<string, unknown>): boolean {
+  return getBoolean(propsNode, 'responseDataTypeBinary', false) && !answersNothing(propsNode);
+}
+
+function answerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
+  const headers = answerHeaders(propsNode).filter(({ lost }) => lost === null).map(({ name, value }) => [name, value] as const);
+  const contentType = text(propsNode, 'responseContentType');
+  const variable = answersOnReceipt(propsNode) ? null : answerHeadersVariable(propsNode);
+  const status = answerStatus(propsNode);
+  return {
+    ...(answersBinary(propsNode) ? { responseBinary: true } : {}),
+    ...(contentType === '' || contentType.includes('$') ? {} : { responseContentType: getBoolean(propsNode, 'responseDataTypeBinary', false) ? contentType : labelledUtf8(contentType) }),
+    ...(status === undefined ? {} : { responseStatusCode: status }),
+    ...(headers.length === 0 ? {} : { responseHeaders: Object.fromEntries(headers) }),
+    ...(variable === null ? {} : { responseHeadersVariable: variable }),
+  };
 }
 
 /**
- * Mirth's HTTP Listener serves every path under its context path (empty: all
- * paths) and answers with its configured content type and status.
+ * Mirth's HTTP Listener takes every method, serves every path under its context path (empty: all
+ * paths) and answers with its configured content type, status and headers.
  */
 export function httpListenerProperties(propsNode: Record<string, unknown>): Record<string, unknown> {
   const contextPath = getString(propsNode, 'contextPath') ?? '';
-  const result: Record<string, unknown> = {
+  const binary = carriedTypes(propsNode, 'binaryMimeTypes');
+  return {
     path: contextPath.startsWith('/') ? contextPath : `/${contextPath}`,
     matchSubpaths: true,
+    method: [...HTTP_SOURCE_METHODS],
+    ...(binary === null ? {} : { binaryContentTypes: binary }),
     ...httpListenerAuth(propsNode),
+    ...answerProperties(propsNode),
   };
-  const contentType = getString(propsNode, 'responseContentType');
-  if (contentType) result['responseContentType'] = getBoolean(propsNode, 'responseDataTypeBinary', false) ? contentType : labelledUtf8(contentType);
-  const status = Number(getString(propsNode, 'responseStatusCode') ?? '');
-  if (Number.isInteger(status) && status >= 100 && status <= 599) result['responseStatusCode'] = status;
-  return result;
 }
 
 function answersNothing(propsNode: Record<string, unknown>): boolean {
@@ -175,23 +275,14 @@ function listenerChanges(propsNode: Record<string, unknown>): readonly string[] 
     const metadata = wrapsAll || getBoolean(propsNode, 'includeMetadata', false) ? ', with its headers and parameters' : '';
     changes.push(`gives the channel an XML document of the request${parts}${metadata} in Mirth, and GalvaniGraph would give it the body (the rest is in the source map)`);
   }
-  const status = filledStatus(propsNode);
-  if (status !== null) changes.push(`answers with the status ${status} in Mirth, and GalvaniGraph would answer 200 to every message it takes, also where that is meant to say it failed`);
-  if (getBoolean(propsNode, 'responseDataTypeBinary', false) && !answersNothing(propsNode)) {
-    changes.push('decodes its answer from base64 in Mirth, and GalvaniGraph would answer the base64 text');
-  }
+  const status = text(propsNode, 'responseStatusCode');
+  if (!answersOnReceipt(propsNode) && asPlaceholders(status) === null) changes.push(`answers with the status ${status} in Mirth, and GalvaniGraph would answer 200 to every message it takes, also where that is meant to say it failed`);
   return changes;
 }
 
 export function httpListenerHold(propsNode: Record<string, unknown>): string | null {
   const changes = listenerChanges(propsNode);
   return changes.length === 0 ? null : `its HTTP Listener ${changes.join('; it ')}`;
-}
-
-function answerHeaders(propsNode: Record<string, unknown>): string | null {
-  if (getBoolean(propsNode, 'useResponseHeadersVariable', false)) return `the headers in the map variable "${text(propsNode, 'responseHeadersVariable')}"`;
-  const names = Object.keys(linkedMap(propsNode['responseHeaders']));
-  return names.length === 0 ? null : `the headers ${names.join(', ')}`;
 }
 
 function staticPaths(propsNode: Record<string, unknown>): readonly string[] {
@@ -201,10 +292,24 @@ function staticPaths(propsNode: Record<string, unknown>): readonly string[] {
 
 function answerWarnings(propsNode: Record<string, unknown>, prefix: string): readonly string[] {
   const warnings: string[] = [];
-  const headers = answerHeaders(propsNode);
-  if (headers !== null) warnings.push(`${prefix} answers with ${headers} in Mirth; GalvaniGraph's answer has only its Content-Type`);
+  const status = text(propsNode, 'responseStatusCode');
+  if (typeof answerStatus(propsNode) === 'number' && !answersOnReceipt(propsNode)) {
+    warnings.push(`${prefix} answers ${status} in Mirth also when the message failed; GalvaniGraph answers 500 then (errorStatusCode), so that the caller learns of it`);
+  } else if (typeof answerStatus(propsNode) === 'string') {
+    warnings.push(`${prefix} takes the status of its answer from a script. For a message that failed, one below 400 is answered in Mirth, and GalvaniGraph answers 500 (errorStatusCode). What a script puts in a map is lost here when that script then throws, so the caller gets 500 too; set the status in an earlier script, or do not throw after setting it`);
+  }
+  for (const { name, lost } of answerHeaders(propsNode)) {
+    if (lost !== null) warnings.push(`${prefix} answers without the header ${name}, ${lost}`);
+  }
+  if (sayNoCharset(propsNode)) warnings.push(`${prefix} answers with a Content-Type that a message fills. Mirth adds its charset to one without; GalvaniGraph answers in UTF-8 and leaves the type as it is, so let it say charset=UTF-8`);
+  if (answersOnReceipt(propsNode)) {
+    const variable = answerHeadersVariable(propsNode);
+    const early = [...(status.includes('$') ? [`the status ${status}, but 200`] : []), ...(variable === null ? [] : [`the headers in the map variable "${variable}"`])];
+    warnings.push(...early.map((what) => `${prefix} answers without ${what}, because the answer goes out before any script has run`));
+  }
   const charset = getBoolean(propsNode, 'responseDataTypeBinary', false) ? null : otherCharset(getString(propsNode, 'charset')?.trim() ?? null);
   if (charset !== null) warnings.push(`${prefix} answers in ${charset === SERVER_DEFAULT ? 'the Mirth server\'s default charset' : charset}; GalvaniGraph answers in UTF-8 and says so`);
+  if (answersBinary(propsNode)) warnings.push(`${prefix} decodes its answer from base64. ${LENIENT_BASE64}; GalvaniGraph answers 500 (errorStatusCode) to such a one, also when it has processed the message, which the caller may then send again`);
   const paths = staticPaths(propsNode);
   if (paths.length > 0) warnings.push(`${prefix} serves static resources (${paths.join(', ')}) in Mirth; GalvaniGraph serves none, so serve them elsewhere`);
   return warnings;
@@ -219,12 +324,12 @@ export function httpListenerWarnings(propsNode: Record<string, unknown>, channel
   const prefix = `Channel "${channelName}": the HTTP Listener`;
   const warnings = [
     `${prefix} refuses (415) text that is not UTF-8 unless its charset is declared or bodyCharset is set; Mirth reads it as ISO-8859-1`,
-    `${prefix} takes only POST and refuses (405) any other method, which Mirth takes; set its method if callers use another`,
     ...listenerChanges(propsNode).map((change) => `${prefix} ${change}`),
     ...answerWarnings(propsNode, prefix),
   ];
-  if (text(propsNode, 'binaryMimeTypes') !== '') {
-    warnings.push(`${prefix} keeps binary bodies as base64 in Mirth; GalvaniGraph refuses them (415) unless bodyCharset is base64, which applies to every body`);
+  const binary = binaryTypes(propsNode, 'binaryMimeTypes');
+  if (typeof binary === 'string') {
+    warnings.push(`${prefix} keeps binary bodies as base64 in Mirth, by ${binary}; GalvaniGraph refuses them (415) until binaryContentTypes is set`);
   }
   const timeout = text(propsNode, 'timeout');
   if (timeout !== '' && timeout !== String(DEFAULT_TIMEOUT_MS)) {

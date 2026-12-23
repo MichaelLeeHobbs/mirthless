@@ -1,6 +1,7 @@
 // Property keys mirror what packages/connectors/src/registry.ts reads for the HttpReceiver.
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ChangeEvent, type ReactNode } from 'react';
+import Box from '@mui/material/Box';
 import Grid from '@mui/material/Grid';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
@@ -10,11 +11,23 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Switch from '@mui/material/Switch';
 import type { SourceConnectorFormProps } from './types.js';
 import { HTTP_SOURCE_DEFAULTS } from './connector-defaults.js';
+import { HeadersEditor, coerceHeaders } from '../../common/HeadersEditor.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
 import { CertificateSelect } from '../common/CertificateSelect.js';
+import { ContentTypePatternField } from '../common/ContentTypePatternField.js';
 import { QUEUE_CHARSET_OPTIONS } from '../common/charset-options.js';
-import { getStr, getNum, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
-import { HTTP_METHODS, HTTP_SCHEMES as SCHEMES } from '@galvanigraph/core-models';
+import { getBool, getStr, getNum, getTlsStr, getTlsBool, propertyUpdaters } from '../common/connector-properties.js';
+import { HTTP_SCHEMES as SCHEMES, HTTP_SOURCE_METHODS } from '@galvanigraph/core-models';
+
+/** Saved as one method by hand, by the API and by older versions. */
+function methodsOf(properties: Readonly<Record<string, unknown>>): readonly string[] {
+  const { method } = properties;
+  return Array.isArray(method) ? method.filter((one) => typeof one === 'string') : [getStr(properties, 'method', 'POST').toUpperCase()];
+}
+
+function statusText(properties: Readonly<Record<string, unknown>>): string {
+  return getStr(properties, 'responseStatusCode', String(getNum(properties, 'responseStatusCode', 200)));
+}
 
 export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
@@ -28,7 +41,17 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
     }
   }, [properties, onChange]);
 
-  const { updateTls, handleText, handleNumber } = propertyUpdaters(properties, onChange);
+  const { update, updateTls, handleText, handleNumber, handleBool } = propertyUpdaters(properties, onChange);
+
+  const handleMethods = (e: ChangeEvent<HTMLInputElement>): void => {
+    const chosen: unknown = e.target.value;
+    // The deploy refuses a listener without a method.
+    if (Array.isArray(chosen) && chosen.length > 0) update('method', HTTP_SOURCE_METHODS.filter((m) => chosen.includes(m)));
+  };
+  const handleStatus = (e: ChangeEvent<HTMLInputElement>): void => {
+    const typed = e.target.value.trim();
+    update('responseStatusCode', /^\d+$/.test(typed) ? Number(typed) : typed);
+  };
 
   const scheme = getStr(properties, 'scheme', 'HTTP');
   const isHttps = scheme === 'HTTPS';
@@ -76,19 +99,25 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
           onChange={handleText('path')}
           helperText="URL path to listen on (e.g. /api/messages)"
           fullWidth
+        />
+
+        <FormControlLabel
+          control={<Switch checked={getBool(properties, 'matchSubpaths', false)} onChange={handleBool('matchSubpaths')} />}
+          label="Accept paths below it too"
           sx={{ mb: 2 }}
         />
 
         <TextField
-          label="Allowed Method"
-          value={getStr(properties, 'method', 'POST')}
-          onChange={handleText('method')}
+          label="Allowed Methods"
+          value={methodsOf(properties)}
+          onChange={handleMethods}
           select
-          helperText="HTTP method accepted by the listener"
+          helperText="Any other gets 405. Scripts find the method in sourceMap.method."
           fullWidth
           sx={{ mb: 2 }}
+          slotProps={{ select: { multiple: true, renderValue: (chosen) => (chosen as readonly string[]).join(', ') } }}
         >
-          {HTTP_METHODS.map((m) => (
+          {HTTP_SOURCE_METHODS.map((m) => (
             <MenuItem key={m} value={m}>{m}</MenuItem>
           ))}
         </TextField>
@@ -98,7 +127,7 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
           value={getStr(properties, 'bodyCharset', 'utf-8')}
           onChange={handleText('bodyCharset')}
           select
-          helperText="Used when Content-Type names no charset; a body that is not valid text is refused (415). Binary keeps every body as base64 instead."
+          helperText="Used when Content-Type names no charset; a body that is not valid text is refused (415). Binary keeps every body as base64, text too."
           fullWidth
           sx={{ mb: 2 }}
         >
@@ -106,6 +135,13 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
             <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>
           ))}
         </TextField>
+
+        <ContentTypePatternField
+          label="Binary Content Types"
+          value={getStr(properties, 'binaryContentTypes', '')}
+          onChange={handleText('binaryContentTypes')}
+          effect="A body of such a type reaches the channel as base64, and any other as text."
+        />
       </Grid>
 
       <Grid
@@ -124,13 +160,11 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
 
         <TextField
           label="Response Status Code"
-          type="number"
-          value={getNum(properties, 'responseStatusCode', 200)}
-          onChange={handleNumber('responseStatusCode')}
-          helperText="HTTP status code returned to clients"
+          value={statusText(properties)}
+          onChange={handleStatus}
+          helperText={'A status, or ${name} for one that a script puts in channelMap.name (200 when it puts none)'}
           fullWidth
           sx={{ mb: 2 }}
-          slotProps={{ htmlInput: { min: 100, max: 599 } }}
         />
 
         <TextField
@@ -138,6 +172,28 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
           value={getStr(properties, 'responseContentType', 'text/plain')}
           onChange={handleText('responseContentType')}
           helperText="Content-Type header of the response"
+          fullWidth
+        />
+
+        <FormControlLabel
+          control={<Switch checked={getBool(properties, 'responseBinary', false)} onChange={handleBool('responseBinary')} />}
+          label="Binary: decode the response from base64"
+          sx={{ mb: 2 }}
+        />
+
+        <Box sx={{ mb: 2 }}>
+          <HeadersEditor
+            value={coerceHeaders(properties['responseHeaders'])}
+            onChange={(headers) => { update('responseHeaders', headers); }}
+            label={'Response headers (values may use ${name}; one without a value is left out)'}
+          />
+        </Box>
+
+        <TextField
+          label="Response Headers Variable"
+          value={getStr(properties, 'responseHeadersVariable', '')}
+          onChange={handleText('responseHeadersVariable')}
+          helperText="Optional: the map variable in which a script puts more headers, by name. A list gives a header several times."
           fullWidth
           sx={{ mb: 2 }}
         />
@@ -147,7 +203,7 @@ export function HttpSourceForm({ properties, onChange }: SourceConnectorFormProp
           type="number"
           value={getNum(properties, 'errorStatusCode', 500)}
           onChange={handleNumber('errorStatusCode')}
-          helperText="HTTP status returned when pipeline dispatch fails"
+          helperText="Status when a message fails, unless a script has set one from 400 up"
           fullWidth
           sx={{ mb: 2 }}
           slotProps={{ htmlInput: { min: 400, max: 599 } }}

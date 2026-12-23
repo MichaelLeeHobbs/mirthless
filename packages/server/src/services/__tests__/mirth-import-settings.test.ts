@@ -183,6 +183,7 @@ describe('response transformers', () => {
   it('holds the channel when the response transformer decides whether the message was delivered', () => {
     const result = convert({ destinations: [{ response: { elements: jsStep("if (msg.length == 0) { responseStatus = ERROR; }") } }] });
     expectHeld(result, 'the response transformer of "Out" uses responseStatus');
+    expect(result.warnings.join('\n')).toContain('acceptedStatusCodes');
   });
 
   it('holds the channel when the response transformer throws, which in Mirth makes the message an error', () => {

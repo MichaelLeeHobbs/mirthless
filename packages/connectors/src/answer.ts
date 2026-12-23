@@ -35,9 +35,10 @@ async function decompressed(bytes: Uint8Array, contentEncoding: string | undefin
   }
 }
 
-/** An answer as text, as {@link decodeAnswer}, once it is decompressed. One that cannot be is read as it came. */
-export async function readAnswer(bytes: Uint8Array, headers: AnswerHeaders, maxBytes: number): Promise<DecodedAnswer & Pick<AnswerBody, 'lost'>> {
+/** An answer as text, as {@link decodeAnswer}, or as base64 if it is `binary`, once it is decompressed. One that cannot be is read as it came. */
+export async function readAnswer(bytes: Uint8Array, headers: AnswerHeaders, maxBytes: number, binary = false): Promise<DecodedAnswer & Pick<AnswerBody, 'lost'>> {
   const body = await decompressed(bytes, headers.contentEncoding, maxBytes);
+  if (binary) return { text: Buffer.from(body.bytes).toString('base64'), problem: body.problem, lost: body.lost };
   const { text, problem } = decodeAnswer(body.bytes, headers.contentType);
   return { text, problem: body.problem ?? problem, lost: body.lost };
 }

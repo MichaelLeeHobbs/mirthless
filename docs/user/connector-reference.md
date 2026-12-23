@@ -103,9 +103,21 @@ In a URL, a value stays in the part you put it in:
 
 A send is also refused, for good, when the URL is not valid once the values are in it. A `${name}` that names a configuration map entry is filled at deploy, before any of this, and goes in as it is.
 
+#### The status and headers of an answer
+
+When an HTTP or FHIR destination delivered, its entry in `responseMap` has `statusCode` (a number) and `headers` beside `status` and `content`. The response transformer reads them, also after a send from the queue or a restart. The postprocessor and every destination that waits for this one read them too when the message was sent at once; for one that the queue sends later they have run without the entry:
+
+```javascript
+const { statusCode, headers } = $r('Orders');
+if (statusCode === 409) return 'already there';
+$c('orderUrl', headers['location']);
+```
+
+The names of the headers are in lower case. A header that came more than once is a list, in the order it came. `set-cookie` holds `[redacted]`, because it is a session at the partner. They are not kept for this destination, so put what you want to see later in `channelMap`. A later destination for which the maps are kept, because it has a queue for example, has them with the response map, and the message browser shows them there. For a message that was refused there is no entry, and its error names the status.
+
 #### Answers that could not be read as they were sent
 
-A TCP_MLLP, HTTP or FHIR destination reads its partner's answer as text. An answer with bytes that could not be read still decides whether the message is SENT, as any other does, because a partner that took the message must not get it again. It is stored as far as it could be read, with U+FFFD for the rest, and marked, so that nobody takes it for what the partner wrote (D-514):
+A TCP_MLLP, HTTP or FHIR destination reads its partner's answer as text, but for one that `responseBinaryContentTypes` of an HTTP destination keeps [as base64](#binary-bodies). An answer with bytes that could not be read still decides whether the message is SENT, as any other does, because a partner that took the message must not get it again. It is stored as far as it could be read, with U+FFFD for the rest, and marked, so that nobody takes it for what the partner wrote (D-514):
 
 - The message browser shows the reason under Response Error. A storage mode that keeps no responses keeps it too.
 - The destination's entry in the `responseMap` has the reason as `charsetError`, for a response transformer, the postprocessor and the scripts of a later destination that waits for this one.
@@ -186,7 +198,7 @@ On the destination, any `tls` object turns TLS on, even an empty one, and the pa
 
 ### HTTP: what it does
 
-The source runs an HTTP or HTTPS server on its own port and accepts requests on one path and one method. A wrong method gets 405, a wrong path 404, failed authentication 401, a body over `maxBodyBytes` 413, and a request to a channel that has just been undeployed 503. An accepted request answers `responseStatusCode` (a filtered message counts as accepted); a pipeline failure, or any other error in handling it, answers `errorStatusCode`. With the channel's response mode "None" the answer is that status without a body.
+The source runs an HTTP or HTTPS server on its own port and accepts requests on one path, or with `matchSubpaths` on every path below it too, and with the methods in `method`. Another method gets 405, with the ones it takes in `Allow`, another path 404, failed authentication 401, a body over `maxBodyBytes` 413, and a request to a channel that has just been undeployed 503. An accepted request answers `responseStatusCode` (a filtered message counts as accepted); a pipeline failure, or any other error in handling it, answers `errorStatusCode`. With the channel's response mode "None" the answer is that status without a body. A script can choose [the status and the headers](#a-status-and-headers-of-your-own).
 
 A stop or a pause takes no new messages: one that comes on a connection still open gets 503, and the connection is closed. A message already in the pipeline is answered first, however long it takes, and its sender then has 15 seconds to read the answer. A body still arriving has 5 seconds, and then its sender gets 503 (413 if it is over `maxBodyBytes` by then). A halt closes every connection at once.
 
@@ -195,18 +207,66 @@ The source keeps a body whole or refuses it, and a refused body is never stored 
 - A body with `Content-Encoding` `gzip` (or `x-gzip`), `deflate` (the zlib format) or `br` is decompressed. Any other coding, or two codings, gets 415. A body that does not decompress, or has bytes after the compressed data, gets 400. A `Transfer-Encoding` other than `chunked` gets 501.
 - A few bytes can decompress to a large body, so the source decompresses at most two at once, the rest waiting in order. When the decompressed bytes of the requests not answered yet reach four times `maxBodyBytes`, or 64 MiB if that is more, a compressed body gets 503 with `Retry-After: 1`. Uncompressed bodies are not affected, and there is no setting for either limit.
 - Text is read in the charset the Content-Type declares, or in `bodyCharset` when it declares none. A body that is not valid in that charset, and a declared charset the server cannot decode, get 415. The response names the charset, and the server logs a warning with the sender's address and Content-Type, never the body. ISO-8859-1 and Windows-1252 have a character for every byte, so a body read in them is never refused for its charset. A charset is read the same on every Node version, or gets 415 on one that does not know it (`ISO-8859-16` on early versions of Node 24). As in browsers, a body that declares ISO-8859-1 or US-ASCII is read as Windows-1252, which differs from ISO-8859-1 only in the bytes 0x80 to 0x9F; `bodyCharset` `latin1` reads those as control characters.
-- A binary body (a PDF, an image, a form with a file in it) is not valid UTF-8, so it gets 415. PostgreSQL cannot store text that holds U+0000 in plain either, so a channel that stores its content without encryption answers `errorStatusCode` to such text in any charset, and the sender may send it again. Set `bodyCharset` to `base64` to keep a binary body: the message is then the base64 of the decompressed bytes, which a File destination with `binary` on writes back as they were.
+- A binary body (a PDF, an image, a form with a file in it) is not valid UTF-8, so it gets 415. PostgreSQL cannot store text that holds U+0000 in plain either, so a channel that stores its content without encryption answers `errorStatusCode` to such text in any charset, and the sender may send it again. To keep binary bodies, name their types in `binaryContentTypes`, or set `bodyCharset` to `base64` for every body: see [binary bodies](#binary-bodies).
 - A body over `maxBodyBytes` gets its 413 at its end, or after 10 more seconds if it is still arriving, and the connection is then closed.
 - A sender that closes its connection before its compressed body is handled is not dispatched: it got no answer, so it sends the message again.
 - Requests pipelined on one connection behind a compressed one may be handled first.
 
-The source map keeps the request headers as sent, so a `content-encoding` there does not mean the message is still compressed.
+The source map says what else the request held: `method`, `path` (as in the URL, without the query), `headers`, `queryString` and `contentType`. The names of headers are in lower case. A header or a query parameter that came once is text, and one that came more than once is a list in the order it came, so a script that takes both writes `[sourceMap.queryString.code].flat()` (D-584). The values of `Authorization`, `Proxy-Authorization`, `Cookie` and `X-API-Key` are `[redacted]`. The headers are as sent, so a `content-encoding` there does not mean the message is still compressed.
 
-The destination sends each message as the request body. A 2xx response is SENT. A 3xx is an ERROR because redirects are not followed, and any other status is an ERROR with the status in the message. The response is read in the charset its Content-Type declares (ISO-8859-1 and US-ASCII as Windows-1252, as in browsers), else as UTF-8; a byte order mark wins over both and is left out. A compressed one (gzip, deflate, br or zstd, or several of them) is decompressed first. One that is not valid in its charset or declares one the server does not know changes nothing about the status: it is stored as far as it could be read, with U+FFFD for the rest, and [marked](#answers-that-could-not-be-read-as-they-were-sent). So is one that is still compressed because its coding is another one.
+The destination sends each message as the request body. A 2xx response is SENT, and so is a 4xx or 5xx that `acceptedStatusCodes` names, for a partner that answers 409 when it already has the message, or 404 to a query that finds nothing. A 3xx is an ERROR because redirects are not followed, and any other status is an ERROR with the status in the message. A [response transformer and a postprocessor](#the-status-and-headers-of-an-answer) can read the status and the headers of a response that is SENT. A response of a type in `responseBinaryContentTypes` is stored [as base64](#binary-bodies), and any other is read in the charset its Content-Type declares (ISO-8859-1 and US-ASCII as Windows-1252, as in browsers), else as UTF-8; a byte order mark wins over both and is left out. A compressed one (gzip, deflate, br or zstd, or several of them) is decompressed first. One that is not valid in its charset or declares one the server does not know changes nothing about the status: it is stored as far as it could be read, with U+FFFD for the rest, and [marked](#answers-that-could-not-be-read-as-they-were-sent). So is one that is still compressed because its coding is another one; as base64 it is kept as it came, and marked too.
 
-Part of an answer is never stored as if it were all of it (D-474). An answer larger than `maxResponseBytes`, as it arrives or once it is decompressed, is not read further, and none of it is stored. The same goes for one that is not valid in its `Content-Encoding`: plain text sent as gzip, damaged data, data that ends too early, or data with other bytes after its end. So does one that is not valid HTTP, such as one with more data than its `Content-Length`, which is seen only when the rest comes at once. If a partner's server does that, the header `Accept-Encoding: identity` on the destination asks it not to compress. The message is then an ERROR that gives the status and the reason. After a status of success (2xx) no queue sends it again, because the partner received it: look there to see what became of it, and reprocess it if the partner did not take it. After any other status it is retried as any refused message is. An answer cut short by a dropped connection is an ERROR, whatever its status, because the part that is missing could say that the message was refused; a queue sends the message again, so the partner can get it twice (D-473). An answer that is not compressed and has neither a length nor chunks cannot be told from one cut short: it is stored as far as it came, without a warning.
+Part of an answer is never stored as if it were all of it (D-474). An answer larger than `maxResponseBytes`, as it arrives or once it is decompressed, is not read further, and none of it is stored. The same goes for one that is not valid in its `Content-Encoding`: plain text sent as gzip, damaged data, data that ends too early, or data with other bytes after its end. So does one that is not valid HTTP, such as one with more data than its `Content-Length`, which is seen only when the rest comes at once. If a partner's server does that, the header `Accept-Encoding: identity` on the destination asks it not to compress. The message is then an ERROR that gives the status and the reason. After a status that counts as sent (2xx, or one of `acceptedStatusCodes`) no queue sends it again, because the partner received it: look there to see what became of it, and reprocess it if the partner did not take it. After any other status it is retried as any refused message is. An answer cut short by a dropped connection is an ERROR, whatever its status, because the part that is missing could say that the message was refused; a queue sends the message again, so the partner can get it twice (D-473). An answer that is not compressed and has neither a length nor chunks cannot be told from one cut short: it is stored as far as it came, without a warning.
 
 Besides the headers you set, each request has `Accept: */*`, `Accept-Language: *`, `Sec-Fetch-Mode: cors`, `User-Agent: node`, an `Accept-Encoding` and its `Content-Length`. A header of your own with one of these names takes its place, except `Content-Length` and `Transfer-Encoding`, which are always the server's own. An idle connection is used again for up to 4 seconds. The server goes through the proxy in `HTTP_PROXY` and `HTTPS_PROXY` only when it runs with `NODE_USE_ENV_PROXY=1`.
+
+#### A status and headers of your own
+
+A script says in a map what the caller gets, and the source's settings say where to look (D-583):
+
+```js
+// Response Status Code: ${status}, response header Location: /orders/${orderId}
+channelMap.status = 201;
+channelMap.orderId = '7';
+// Response Headers Variable: replyHeaders
+channelMap.replyHeaders = { 'Cache-Control': 'no-store', 'Set-Cookie': ['a=1', 'b=2'] };
+```
+
+- A name is looked up in the response map, the channel map and the source's connector map, then in the global maps and the configuration map, as they are after the message's last script, and then in the source map. So `${path}` works too.
+- Without a value, `responseStatusCode` is 200 and a header is left out.
+- A message that failed gets the status only when it is from 400 up, with the headers and the response that go with it. With any other, and with a fixed `responseStatusCode`, its caller gets `errorStatusCode`: nobody is told that a failed message was taken. A script that throws takes what it had put in the maps with it, so set the status in an earlier script, or end without throwing.
+- A status that is not 200 to 599, and a header that holds a line break or another character no header may have, are never written: the caller gets `errorStatusCode`, and the log names the header, not its value. So nothing in a message can add a header or a second answer.
+- `Content-Length`, `Content-Encoding`, `Transfer-Encoding`, `Connection` and the like say how the answer is written, which is the server's to decide. `responseHeaders` refuses to deploy with one, and one in the variable is left out. So a script can hand on the `headers` of a partner's answer: its cookies, which scripts read as `[redacted]`, are left out too. Its `content-type` takes the place of `responseContentType`, so delete it unless it says UTF-8, which text is answered in.
+- The variable holds a plain object. Maps keep what JSON can hold, so a JavaScript `Map` arrives in them empty and sets no header, and a `Date` as an ISO text, which `Last-Modified` does not take.
+
+| Response mode | What the caller gets |
+|---|---|
+| On receipt | The status and the headers that are fixed. No script has run yet, so a `${name}` or a `responseHeadersVariable` refuses to deploy. |
+| After source transformer | What the scripts set, the postprocessor and the scripts of a destination that was sent to at once included. The body is the first response of a destination. A destination that failed does not count: only a failure up to the source transformer gives a caller `errorStatusCode`. |
+| After destinations | The same, but a destination that failed counts. |
+| Postprocessor, Destination | The same, with the response of the postprocessor or the destination as the body. |
+| None | The same, without a body. |
+
+A batch (`processBatch`) is answered once: for its first message that failed, or else its last.
+
+#### Binary bodies
+
+A message is text, so a PDF or an image travels through a channel as base64, and each side has a setting for it (D-585). All are off by default.
+
+| Body | Setting | Does |
+|---|---|---|
+| A request to the source | `binaryContentTypes` | A body whose content type fits is the message as base64. Any other is read as text. |
+| The source's answer | `responseBinary` | The response is decoded from base64, and the caller gets the bytes. |
+| A request of the destination | `binary` | The content is decoded from base64, and the partner gets the bytes. |
+| The answer to the destination | `responseBinaryContentTypes` | An answer whose content type fits is stored as base64. Any other is read as text. |
+
+- The two for content types are regular expressions for the whole type, in any case and without its parameters: `application/pdf|image/.*`, or `application/.*(?<!json|xml)|image/.*|video/.*|audio/.*`, which is Mirth's default. That one also has `application/x-www-form-urlencoded` and `application/hl7-v2`, whose bodies are text. Avoid a repetition inside a repetition, such as `([a-z]+)*`: the sender chooses the type, and one that almost fits can then hold up the server for seconds. A body without a Content-Type is `text/plain`.
+- A type that fits is base64 whatever charset it declares and whatever `bodyCharset` says. Compressed bodies are decompressed first.
+- A script tells the two apart by `sourceMap.contentType`, or `headers['content-type']` of an answer, and reads the bytes with `Base64` of the [script helpers](script-helpers.md).
+- To hand a file on unchanged, put no script between that edits it, and set `contentType` or `responseContentType` to its type.
+- Content that is not base64 is not sent. For the destination the message is an ERROR that no queue retries. For the source the caller gets `errorStatusCode`, and the log says why. So with `responseBinary` every response of the channel must be base64, one that explains an error too. By then the message has been processed, and a caller that gets the error may send it again.
+- `maxBodyBytes` and `maxResponseBytes` count the bytes, not the base64, which is a third longer.
+- With `processBatch`, a body kept as base64 is an error to its sender: a batch is split as text.
 
 ### HTTP security
 
@@ -223,13 +283,17 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `port` | Yes | Port to listen on. |
 | `host` | No | Interface to bind. Defaults to `0.0.0.0`. |
 | `path` | No | Path to accept, `/` by default. Must start with `/`. |
-| `matchSubpaths` | No | `true` also accepts any path below `path` (`/api` takes `/api/report`, not `/apix`). API or Mirth import only. |
-| `method` | No | The one method accepted: `GET`, `POST` (default), `PUT`, `PATCH` or `DELETE`, in any case. |
+| `matchSubpaths` | No | `true` also accepts any path below `path` (`/api` takes `/api/report`, not `/apix`). Scripts find the path of a request in `sourceMap.path`. |
+| `method` | No | The method accepted, or a list of them: `GET`, `POST` (default), `PUT`, `PATCH`, `DELETE`, `HEAD` or `OPTIONS`, in any case. Scripts find the one of a request in `sourceMap.method`. |
 | `responseContentType` | No | Content-Type of the reply. |
-| `responseStatusCode` | No | Status for an accepted message, 100 to 599; `200` by default. |
-| `errorStatusCode` | No | Status when the pipeline fails or the request cannot be handled, 100 to 599; `500` by default. |
+| `responseStatusCode` | No | Status for an accepted message, 100 to 599; `200` by default. Or a text with `${name}`, for [one that a script sets](#a-status-and-headers-of-your-own). |
+| `responseHeaders` | No | More headers of the reply. Values may use `${name}`. A `Content-Type` here takes the place of `responseContentType`. |
+| `responseHeadersVariable` | No | The map variable in which a script puts headers, by name. They take the place of those in `responseHeaders`. |
+| `responseBinary` | No | `true` decodes the response from base64 and answers with the bytes: see [binary bodies](#binary-bodies). |
+| `errorStatusCode` | No | Status when the pipeline fails and no script set one, or the request cannot be handled, 100 to 599; `500` by default. |
 | `maxBodyBytes` | No | Largest request body, both as received and once decompressed; a larger one gets 413. |
 | `bodyCharset` | No | How a body is read when its Content-Type declares no charset: `utf-8` (default), `latin1` (ISO-8859-1) or `windows-1252`. A declared charset wins over these. `base64` keeps the bytes of every body, text included, whatever its Content-Type says. The `charset` key older editors saved is still ignored. |
+| `binaryContentTypes` | No | A regular expression for the content types whose body is kept as base64: see [binary bodies](#binary-bodies). None by default. |
 | `auth.type` | No | `BASIC` or `TOKEN`. With no `auth` object, anyone who can reach the port can post. API only. |
 | `auth.username` | No | Expected Basic username. Required with `BASIC`: a guard without it refuses to deploy. |
 | `auth.password` | No | Expected Basic password. Required with `BASIC`: a guard without it refuses to deploy. |
@@ -251,6 +315,9 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 | `contentType` | No | Content-Type of the request body. |
 | `responseTimeout` | No | Milliseconds before the send is an ERROR, from 1 to 2147483647; `30000` by default. |
 | `maxResponseBytes` | No | Largest answer in bytes, as received and once decompressed: from 1 to 268435456 (256 MiB), `52428800` (50 MiB) by default. A larger one is not stored, and the message is an ERROR. |
+| `acceptedStatusCodes` | No | Statuses from 400 to 599 that count as sent, as a list of numbers or as text such as `404, 409`. None by default. |
+| `binary` | No | `true` decodes the content from base64 and sends the bytes: see [binary bodies](#binary-bodies). |
+| `responseBinaryContentTypes` | No | A regular expression for the content types whose answer is stored as base64. None by default. |
 | `scheme` | No | `HTTPS` uses the certificates below, and a send to a URL that is not `https://` is an ERROR. Without it the URL decides, and the certificates are not used. |
 | `tls.caCertId` | No | CA used to verify the server. The Node trust store when empty. |
 | `tls.clientCertId` | No | Client certificate with a private key, for mutual TLS. |
@@ -259,9 +326,8 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 ### HTTP limits
 
 - Redirects are not followed; set the final URL.
-- The source's `auth`, `matchSubpaths`, and the destination's `parameters` and `basicAuth` have no editor control.
-- The source accepts one method per connector.
-- `bodyCharset` applies to the whole connector; the source cannot keep some content types as base64 and read the rest as text.
+- The source's `auth`, and the destination's `parameters` and `basicAuth` have no editor control.
+- `multipart/form-data` is neither taken apart nor sent (#861).
 
 ## FILE
 

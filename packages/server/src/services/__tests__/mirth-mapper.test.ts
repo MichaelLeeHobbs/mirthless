@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
 import {
-  DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileScript, compileTransformerStepsToScript, createSandboxContext, parseForSandbox,
+  DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor, compileScript, compileTransformerStepsToScript, createSandboxContext, MessageText,
 } from '@galvanigraph/engine';
 
 vi.mock('../../lib/db.js', () => ({ db: {} }));
@@ -75,7 +75,7 @@ async function runSteps(steps: readonly Step[], message: string, dataType: strin
   if (!generated.ok) throw generated.error;
   const compiled = await compileScript(setup + (generated.value ?? ''));
   if (!compiled.ok) throw compiled.error;
-  const msg = parseForSandbox(message, dataType);
+  const msg = new MessageText(message, dataType);
   const result = await new VmSandboxExecutor().execute(compiled.value, createSandboxContext(msg, message, msg), DEFAULT_EXECUTION_OPTIONS);
   if (!result.ok) throw result.error;
   return result.value.mapUpdates.channelMap['x'];

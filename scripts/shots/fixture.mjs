@@ -159,12 +159,13 @@ const httpDetail = {
   ...channelDetail,
   id: 'c4', name: 'FHIR Patient Sync', inboundDataType: 'JSON', outboundDataType: 'FHIR', sourceConnectorType: 'HTTP', responseMode: 'NONE',
   sourceConnectorProperties: {
-    host: '0.0.0.0', port: 8080, path: '/fhir/patient', method: 'POST', responseStatusCode: 200, responseContentType: 'application/json',
-    errorStatusCode: 500, maxBodyBytes: 52428800, bodyCharset: 'base64', scheme: 'HTTP', tls: { serverCertId: '', caCertId: '', requireClientCert: false },
+    host: '0.0.0.0', port: 8080, path: '/fhir/patient', matchSubpaths: true, method: ['GET', 'POST', 'DELETE'], responseStatusCode: '${status}', responseContentType: 'application/json',
+    responseHeaders: { Location: '/fhir/patient/${id}' }, responseHeadersVariable: 'replyHeaders',
+    errorStatusCode: 500, maxBodyBytes: 52428800, bodyCharset: 'utf-8', binaryContentTypes: 'application/pdf|image/.*', scheme: 'HTTP', tls: { serverCertId: '', caCertId: '', requireClientCert: false },
   },
   destinations: [
     { ...channelDetail.destinations[0], name: 'To Partner API', connectorType: 'HTTP',
-      properties: { url: 'http://api.example.test/in', method: 'POST', headers: {}, contentType: 'application/json', responseTimeout: 30000, maxResponseBytes: 52428800, scheme: 'HTTP', tls: { caCertId: '', clientCertId: '', rejectUnauthorized: true } } },
+      properties: { url: 'http://api.example.test/in', method: 'POST', headers: {}, contentType: 'application/json', responseTimeout: 30000, maxResponseBytes: 52428800, acceptedStatusCodes: '404, 409', binary: true, responseBinaryContentTypes: 'application/pdf', scheme: 'HTTP', tls: { caCertId: '', clientCertId: '', rejectUnauthorized: true } } },
     { ...channelDetail.destinations[0], id: 'd2', metaDataId: 2, name: 'To FHIR Store', connectorType: 'FHIR',
       properties: { baseUrl: 'https://fhir.example.test/r4', resourceType: 'Patient', method: 'POST', authType: 'NONE', format: 'json', timeout: 30000, maxResponseBytes: 52428800, headers: {} } },
   ],
@@ -360,6 +361,7 @@ const settings = [
   ['s4', 'smtp.port', '587', 'number', 'SMTP server port', 'smtp'],
   ['s5', 'smtp.secure', 'false', 'boolean', null, 'smtp'],
   ['s13', 'smtp.require_tls', 'true', 'boolean', null, 'smtp'],
+  ['s14', 'smtp.ca_cert_id', 'ca1', 'string', null, 'smtp'],
   ['s6', 'smtp.from', 'galvanigraph@hospital.example', 'string', null, 'smtp'],
   ['s7', 'smtp.auth_user', 'galvanigraph', 'string', null, 'smtp'],
   ['s8', 'smtp.auth_pass', '__REDACTED__', 'password', null, 'smtp'],
@@ -523,7 +525,8 @@ export function route(pathname, search) {
     { category: 'flags', name: 'sendAcks', value: 'true' },
   ];
   const certificate = { id: 'cert1', name: 'ehr-mllp-tls', description: 'TLS for the EHR MLLP link', type: 'SERVER', fingerprint: 'AB:CD:EF:01:23:45:67:89', issuer: 'CN=Example Test CA', subject: 'CN=ehr.example.test', notBefore: ago(400000), notAfter: new Date(NOW + 20 * 86400000).toISOString(), hasPrivateKey: true, createdAt: ago(400000), updatedAt: ago(400000) };
-  if (p === '/certificates') return [certificate];
+  const ca = { ...certificate, id: 'ca1', name: 'Hospital CA', description: 'Signs the servers of the hospital', type: 'CA', subject: 'CN=Example Test CA', notAfter: new Date(NOW + 900 * 86400000).toISOString(), hasPrivateKey: false };
+  if (p === '/certificates') return [certificate, ca];
   if (p === '/certificates/cert1') return { ...certificate, certificatePem: '-----BEGIN CERTIFICATE-----\nMIIDexample\n-----END CERTIFICATE-----' };
   if (p === '/extensions') return [
     { id: 'x1', name: 'HL7 v2 data type', version: '0.1.0', type: 'DATA_TYPE', description: 'Parse and serialize HL7 v2', enabled: true, capabilities: ['parse', 'serialize'] },

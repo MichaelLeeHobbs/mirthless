@@ -3,12 +3,40 @@ import type { Request, Response } from 'express';
 import type { ChannelImportInput } from '@galvanigraph/core-models';
 import { ChannelExportService } from '../services/channel-export.service.js';
 import { ChannelImportService } from '../services/channel-import.service.js';
-import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
+import { mapErrorToStatus, errorResponse, sendTar } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 import { channelScopeOf } from '../lib/channel-scope.js';
 import { isServiceError } from '../lib/service-error.js';
 
+/** `all`: only a service error, which names the channel that could not be read, tells the caller more than that it failed. */
+function refuseExport(res: Response, error: Error, all: boolean): void {
+  const body = !all || isServiceError(error) ? errorResponse(error) : { code: 'INTERNAL', message: 'Export failed' };
+  res.status(mapErrorToStatus(error)).json({ success: false, error: body });
+}
+
 export class ChannelExportController {
+  static async exportChannelFiles(req: Request, res: Response): Promise<void> {
+    const id = req.params['id'] as string;
+    const result = await ChannelExportService.exportChannelFiles(id, { userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
+    if (!result.ok) {
+      logger.error({ ...errorInfo(result.error), channelId: id }, 'Failed to export a channel as files');
+      refuseExport(res, result.error, false);
+      return;
+    }
+    sendTar(res, `channel-${id}`, result.value);
+  }
+
+  static async exportAllFiles(req: Request, res: Response): Promise<void> {
+    const context = { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
+    const result = await ChannelExportService.exportAllFiles(context, await channelScopeOf(req, 'channels:read'));
+    if (!result.ok) {
+      logger.error(errorInfo(result.error), 'Failed to export all channels as files');
+      refuseExport(res, result.error, true);
+      return;
+    }
+    sendTar(res, 'channels', result.value);
+  }
+
   static async exportChannel(req: Request, res: Response): Promise<void> {
     const id = req.params['id'] as string;
     const context = { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
@@ -16,7 +44,7 @@ export class ChannelExportController {
 
     if (!result.ok) {
       logger.error({ ...errorInfo(result.error), channelId: id }, 'Failed to export channel');
-      res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
+      refuseExport(res, result.error, false);
       return;
     }
 
@@ -29,9 +57,7 @@ export class ChannelExportController {
 
     if (!result.ok) {
       logger.error(errorInfo(result.error), 'Failed to export all channels');
-      // A service error names the channel that could not be read; anything else stays generic.
-      const error = isServiceError(result.error) ? errorResponse(result.error) : { code: 'INTERNAL', message: 'Export failed' };
-      res.status(mapErrorToStatus(result.error)).json({ success: false, error });
+      refuseExport(res, result.error, true);
       return;
     }
 

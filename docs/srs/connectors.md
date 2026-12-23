@@ -62,7 +62,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DST-12 | Every destination shall have a send time limit: the one set on it however long it is, 30 seconds unless set otherwise, or 5 minutes where it has no such setting, enforced as PIPE-RTE-05 says. | P1 | Test | Proposed |
 | CONN-DST-13 | An HTTP or FHIR destination shall store a gzip, deflate or br answer decompressed, and an answer in a coding or charset it does not know, or not valid in its charset, shall not change whether the message counts as sent: it shall be stored as far as it could be read, with a warning in the log. | P1 | Test | Proposed |
 | CONN-DST-14 | An HTTP or FHIR destination shall record a message as an error, whatever the status of the answer, when the connection ends before the end of an answer whose length or chunks say where it ends. | P1 | Test | Proposed |
-| CONN-DST-15 | An HTTP or FHIR destination shall store no part of an answer that is larger than a limit, 50 MiB unless set otherwise, as received or once decompressed, or that is not valid HTTP, or whose compressed data is damaged or ends too early; it shall then record the message as an error that gives the status of the answer and the reason, and that no queue sends again when that status is a success. | P1 | Test | Proposed |
+| CONN-DST-15 | An HTTP or FHIR destination shall store no part of an answer that is larger than a limit, 50 MiB unless set otherwise, as received or once decompressed, or that is not valid HTTP, or whose compressed data is damaged or ends too early; it shall then record the message as an error that gives the status of the answer and the reason, and that no queue sends again when that status counts as sent. | P1 | Test | Proposed |
 | CONN-DST-16 | When a message's value is filled into the URL of an HTTP or FHIR destination after its start, the system shall keep the value inside the part of the URL it was put in: percent-encoded in the path or query, and otherwise refused, as CONN-DST-05 says, when it would end or move that part. | P1 | Test | Proposed |
 | CONN-DST-17 | When a TCP/MLLP, HTTP or FHIR destination gets an answer that it cannot read as it was sent, the system shall classify it as any other answer, show with the message that it could not be read and why, tell that to the scripts and the channels it hands the answer to, and log a warning that holds none of the answer. | P1 | Test | Proposed |
 | CONN-DST-18 | When a destination answers a message that was sent to it before, with a refusal too and also one that the queue tries again, the system shall show the new answer with the message and nothing that it kept of the earlier one: not its text, not what a response transformer made of it, not why one failed on it, and not that it could not be read. When nothing was sent, or it is not known whether the destination answered, it shall keep the earlier answer and show the reason of the failure. | P1 | Test | Proposed |
@@ -81,7 +81,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DST-12: source: srs-debate 2026-11-24, finding C18 (Scope 3), and D-492 for the limit above 5 minutes. Replaces CONN-DST-02: when this row is accepted, that row becomes Superseded by CONN-DST-12.
 - CONN-DST-13: source: D-358, D-422, D-474, #441. What becomes of an answer that is not valid in its coding is CONN-DST-15.
 - CONN-DST-14: source: #562, D-473. PIPE-QUE-09 says that a queue then sends the message again, which the partner can get twice. An answer with neither a length nor chunks cannot be told from one cut short.
-- CONN-DST-15: source: D-474, #561, #577. A message refused with such an answer is retried as any refused one.
+- CONN-DST-15: source: D-474, D-582, #561, #577. A success status counts as sent, and one that CONN-HTTP-07 names. A message refused with such an answer is retried as any refused one.
 - CONN-DST-16: source: #512, D-482. A value that starts the URL is a script's choice of the whole address and goes in as it is.
 - CONN-DST-17: source: #722, D-514. It is the developer's decision of 2026-12-22 on what a source receives (D-483), applied to answers. CONN-DST-13 says what is stored of an HTTP or FHIR answer.
 - CONN-DST-18: source: #759, D-556. For refusals: #763, D-557. How a connector says that a refusal without content is an answer is CPI-DST-22.
@@ -130,25 +130,31 @@ What a channel's source and destinations guarantee to the partner system on the 
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| CONN-HTTP-01 | The HTTP source shall make a message only of a request that has its method and its path, or, when so set, a path below it, and shall refuse every other request and store nothing of it. | P1 | Test | Proposed |
+| CONN-HTTP-01 | The HTTP source shall make a message only of a request that has one of its methods and its path, or, when so set, a path below it, and shall refuse every other request and store nothing of it. | P1 | Test | Proposed |
 | CONN-HTTP-02 | The HTTP source shall decompress a `gzip`, `deflate` or `br` body, and shall refuse, storing nothing, any other content coding, two codings on one body, a body that does not decompress, or one with bytes after the compressed data. | P1 | Test | Proposed |
 | CONN-HTTP-03 | An HTTP source with Basic or bearer-token sign-in set shall refuse a request without the matching credentials and store nothing of it. | P1 | Test | Proposed |
 | CONN-HTTP-04 | The HTTP source shall keep no credential a sender presented: the values of the Authorization, Proxy-Authorization, Cookie and X-API-Key headers shall be replaced by a marker before the request's headers are stored with the message. | P1 | Test | Proposed |
 | CONN-HTTP-05 | The HTTP destination shall sign in with Basic or Digest authentication when set to. | P2 | Test | Proposed |
-| CONN-HTTP-06 | The HTTP destination shall give the response transformer the response's status and headers as well as its body. | P2 | Test | Proposed |
+| CONN-HTTP-06 | The HTTP destination shall give the response transformer, and the postprocessor of a message that is sent at once, the status and headers of a response that counts as sent as well as its body, each value of a header that comes more than once included, but not the cookies that the partner sets. | P2 | Test | Proposed |
 | CONN-HTTP-07 | An HTTP destination shall let a channel name further status codes, other than redirects, that count as sent, for example the one its partner answers when it already has the message. | P2 | Test | Proposed |
 | CONN-HTTP-08 | One HTTP source shall accept a chosen set of methods on its port, and tell the channel which one each request used. | P2 | Test | Proposed |
-| CONN-HTTP-09 | A channel script shall be able to set the status code and headers of the HTTP source's answer to the request it is processing. | P2 | Test | Proposed |
+| CONN-HTTP-09 | A channel script shall be able to set the status code and headers of the HTTP source's answer to the request it is processing, but no value it sets shall start another header or another answer, and no request whose message failed, as the response mode counts it, shall be answered with a status below 400. | P2 | Test | Proposed |
+| CONN-HTTP-10 | The HTTP source shall give the scripts every value of a request header or a query parameter that comes more than once, in the order they came. | P2 | Test | Proposed |
+| CONN-HTTP-11 | The HTTP source shall take a request body of a content type its channel names as binary, and answer with a binary response where the channel says so, each with its bytes unchanged, and shall answer with an error status, never with other bytes, when that response is not one. | P2 | Test | Proposed |
+| CONN-HTTP-12 | The HTTP destination shall send a binary body where the channel says so, and store an answer of a content type the channel names as binary, each with its bytes unchanged, and shall make a message whose content is not such a body an ERROR that it neither sends nor retries. | P2 | Test | Proposed |
 
-- CONN-HTTP-01: source: docs/user/connector-reference.md "HTTP: what it does", `matchSubpaths`; D-243.
+- CONN-HTTP-01: source: docs/user/connector-reference.md "HTTP: what it does", `matchSubpaths`; D-243, D-583.
 - CONN-HTTP-02: source: D-334, #335; docs/user/connector-reference.md "HTTP: what it does". That page also limits what decompression may use across requests; CONN-SRC-11 holds the size limit.
 - CONN-HTTP-03: source: docs/user/connector-reference.md `auth.type`; D-274; #207 (a guard missing a credential refuses to deploy).
 - CONN-HTTP-04: source: D-221.
 - CONN-HTTP-05: source: docs/user/capabilities.md "Receive and send over HTTP", "HTTP Sender Digest authentication" (No); D-252; ROADMAP connector gap 5.
-- CONN-HTTP-06: source: #342 step 1; ROADMAP V11.
-- CONN-HTTP-07: source: #342 step 1; ROADMAP V11. D-227 keeps redirects out of the list.
-- CONN-HTTP-08: source: #342 step 2; docs/user/connector-reference.md "HTTP limits".
-- CONN-HTTP-09: source: #342 step 2.
+- CONN-HTTP-06: source: D-582, #342 step 1; ROADMAP V11. A FHIR destination does the same.
+- CONN-HTTP-07: source: D-582, #342 step 1; ROADMAP V11. D-227 keeps redirects out of the list.
+- CONN-HTTP-08: source: #342 step 2, D-583; docs/user/connector-reference.md `method`.
+- CONN-HTTP-09: source: #342 step 2, D-583. A channel that answers on receipt has run no script by then, and refuses to deploy when its answer needs one.
+- CONN-HTTP-10: source: #342 step 3, D-584. CONN-HTTP-04 comes first: a credential has no value there.
+- CONN-HTTP-11: source: #342 step 4, D-585; D-334 refuses a binary body of any other type. The message is base64, as D-270 has it.
+- CONN-HTTP-12: source: #342 step 4, D-585; D-419 for the ERROR that is not retried.
 
 ## Files, local and shared rules (FILE)
 
