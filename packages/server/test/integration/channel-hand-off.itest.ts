@@ -154,7 +154,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
     expect(unwrap(await mods.MessageService.loadContent(found.sender, messageId, 1, CONTENT_TYPE.RESPONSE))).toBe(`messageId=${String(handed)}`);
   });
 
-  it('runs the target message again with its source map, though its storage mode keeps none', { timeout: withDeaths(1) }, async () => {
+  it('runs the target message again with its source map', { timeout: withDeaths(1) }, async () => {
     const found = await pair({ targetStorage: 'PRODUCTION', then: "msg = String($s('sourceMessageId')) + ':' + String(msg);" });
     const messageId = await received(found.sender);
     await startAndDie(mods.pool);

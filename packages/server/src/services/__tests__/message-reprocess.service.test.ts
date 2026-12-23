@@ -71,8 +71,9 @@ function deployedChannel(state: string, processMessage: ReturnType<typeof vi.fn>
   return { runtime: { getState: () => state, runSignal }, processMessage };
 }
 
-function mockRawContent(content: string | null): void {
-  const mockWhere = vi.fn().mockResolvedValue(content === null ? [] : [{ content }]);
+function mockRawContent(content: string | null, sourceMap?: string): void {
+  const rows = [{ contentType: 1, content }, { contentType: 9, content: sourceMap }].filter((row) => typeof row.content === 'string');
+  const mockWhere = vi.fn().mockResolvedValue(rows);
   const mockFrom = vi.fn().mockReturnValue({ where: mockWhere });
   mockSelect.mockReturnValue({ from: mockFrom } as never);
 }
@@ -106,6 +107,27 @@ describe('MessageReprocessService.reprocessMessage', () => {
       expect(result.value.newMessageId).toBe(42);
     }
     expect(processMessage).toHaveBeenCalledWith('MSH|^~\\&|...', { reprocessedFrom: 1, correlationId: 'corr-1' }, 1);
+  });
+
+  it('gives the new message the source map of the original, with a new count of hops (#756)', async () => {
+    mockRawContent('MSH|...', JSON.stringify({ connectorType: 'CHANNEL', sourceChannelId: 'ch-000', channelHops: 25, reprocessedFrom: 0, correlationId: 'corr-1' }));
+    const processMessage = vi.fn().mockResolvedValue({ ok: true, value: { messageId: 42, status: 'PROCESSED' }, error: null });
+    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
+
+    expect((await MessageReprocessService.reprocessMessage('ch-001', 1)).ok).toBe(true);
+
+    expect(processMessage).toHaveBeenCalledExactlyOnceWith('MSH|...', { connectorType: 'CHANNEL', sourceChannelId: 'ch-000', reprocessedFrom: 1, correlationId: 'corr-1' }, 1);
+  });
+
+  it.each(['DOE^JANE', '[]'])('reprocesses nothing when the stored source map cannot be read, and does not quote it (%s)', async (sourceMap) => {
+    mockRawContent('MSH|...', sourceMap);
+    const processMessage = vi.fn();
+    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
+
+    const result = await MessageReprocessService.reprocessMessage('ch-001', 1);
+
+    expect(result.error).toMatchObject({ code: 'CONFLICT', message: 'The source map stored for message 1 cannot be read. Without it a filter or a script could send the message somewhere else, so it was not reprocessed.' });
+    expect(processMessage).not.toHaveBeenCalled();
   });
 
   it('returns NOT_FOUND when no raw content exists', async () => {

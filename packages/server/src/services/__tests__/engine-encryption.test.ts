@@ -164,48 +164,29 @@ describe('message store adapter — encryptData enabled', () => {
       { metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: PHI, dataType: 'HL7V2' },
       { metaDataId: 0, contentType: CONTENT_TYPE.SOURCE_MAP, content: '{"connectorType":"CHANNEL"}', dataType: 'JSON' },
     ];
-    const production = (encryptData: boolean, needsSourceMap = true): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
-      messageStorageMode: 'PRODUCTION', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData, needsSourceMap,
+    const production = (encryptData: boolean): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
+      messageStorageMode: 'PRODUCTION', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData,
     });
     const storedTypes = (): unknown => (mockInitializeMessage.mock.calls[0]![3] as { contentType: number }[]).map((r) => r.contentType);
 
-    it.each([false, true])('keeps its source map, which the storage mode would leave out, and records the send (encrypted: %s)', async (encrypted) => {
+    it.each([false, true])('keeps its source map and records the send (encrypted: %s)', async (encrypted) => {
       await production(encrypted).initializeMessage!('ch1', 'srv', 'Source', rows, undefined, { handOff });
 
       expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
       expect(mockInitializeMessage.mock.calls[0]![5]).toEqual({ encrypted, handOff });
     });
 
-    it('keeps the source map of a message whose send is not recorded, for the hops in it (#512)', async () => {
-      await production(false).initializeMessage!('ch1', 'srv', 'Source', rows);
-
-      expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
-    });
-
-    it('leaves the source map out for a channel with another source', async () => {
-      await production(false, false).initializeMessage!('ch1', 'srv', 'Source', rows);
-
-      expect(storedTypes()).toEqual([CONTENT_TYPE.RAW]);
-    });
-
-    it('keeps it there for a message that a script handed on, for the hops in it (#588)', async () => {
-      const [raw, sourceMap] = rows;
-      await production(false, false).initializeMessage!('ch1', 'srv', 'Source', [raw!, { ...sourceMap!, content: '{"connectorType":"SCRIPT","channelHops":1}' }]);
-
-      expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
-    });
-
-    it.each(['PRODUCTION', 'RAW'] as const)('keeps it in the %s mode for a message with bytes its source could not read (#415)', async (messageStorageMode) => {
+    it.each(['PRODUCTION', 'RAW'] as const)('keeps the source map in the %s mode, whatever the source put there (#756)', async (messageStorageMode) => {
       const [raw, sourceMap] = rows;
       const store = createMessageStoreAdapter({ messageStorageMode, removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false });
-      await store.initializeMessage!('ch1', 'srv', 'Source', [raw!, { ...sourceMap!, content: '{"charsetError":"Payload is not valid UTF-8"}' }]);
+      await store.initializeMessage!('ch1', 'srv', 'Source', [raw!, { ...sourceMap!, content: '{"originalFilename":"a.txt"}' }]);
 
       expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
     });
 
     it('leaves the source map out where the storage mode keeps no raw content either', async () => {
       const store = createMessageStoreAdapter({
-        messageStorageMode: 'METADATA', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false, needsSourceMap: true,
+        messageStorageMode: 'METADATA', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false,
       });
       await store.initializeMessage!('ch1', 'srv', 'Source', rows);
 
