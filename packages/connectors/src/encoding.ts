@@ -2,6 +2,8 @@ import type { QueueCharset } from '@galvanigraph/core-models';
 import type { ConnectorLogger } from './logger.js';
 import { codePointName, decodeAscii, decodeWindows1252, singleByteDecoder, trimEndOf } from '@galvanigraph/core-util';
 
+export { charsetFlag } from '@galvanigraph/core-util';
+
 // fs.readFile/writeFile reject IANA names like 'ISO-8859-1' or 'US-ASCII' with ERR_UNKNOWN_ENCODING.
 const ALIASES: Readonly<Record<string, BufferEncoding>> = {
   'utf8': 'utf8',
@@ -38,7 +40,7 @@ export function isKnownEncoding(charset: string | undefined | null): boolean {
 
 export interface DecodedPayload {
   readonly text: string;
-  /** Bytes that are not valid in the charset became U+FFFD. For the source map, so it holds none of the content (D-270, D-483). */
+  /** Bytes that are not valid in the charset became U+FFFD. Kept with the message and logged, so it holds none of the content (D-270, D-483, D-514). */
   readonly charsetError?: string;
 }
 
@@ -49,7 +51,7 @@ const STRICT_UTF16LE = new TextDecoder('utf-16le', { fatal: true, ignoreBOM: tru
 const UTF16LE = new TextDecoder('utf-16le', { ignoreBOM: true });
 
 function replaced(text: string, charset: string): DecodedPayload {
-  return { text, charsetError: `Payload is not valid ${charset}; invalid bytes were replaced with U+FFFD. Set the source charset to match the sender.` };
+  return { text, charsetError: `Payload is not valid ${charset}; invalid bytes were replaced with U+FFFD. Set the connector's charset to match the sender.` };
 }
 
 function decodeStrictly(bytes: Buffer, strict: InstanceType<typeof TextDecoder>, otherwise: () => DecodedPayload): DecodedPayload {
@@ -60,7 +62,7 @@ function decodeStrictly(bytes: Buffer, strict: InstanceType<typeof TextDecoder>,
   }
 }
 
-/** What a source reads as text. */
+/** What a connector set to a charset reads as text. */
 export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncoding): DecodedPayload {
   switch (charset) {
     case 'utf-8':
@@ -77,11 +79,6 @@ export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncod
     default:
       return { text: bytes.toString(charset) };
   }
-}
-
-/** For the source map of a message, which says so when bytes of it could not be read. */
-export function charsetFlag({ charsetError }: DecodedPayload): Readonly<Record<string, string>> {
-  return charsetError === undefined ? {} : { charsetError };
 }
 
 /** `where` names the input, never its content. */

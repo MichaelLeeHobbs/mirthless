@@ -42,6 +42,8 @@ export interface RouteMessageResult {
   /** Set when `success` is false. */
   readonly error?: string;
   readonly response?: string;
+  /** Set when `response` may not be what a partner answered: bytes of it could not be read. */
+  readonly charsetError?: string;
 }
 
 export type CollectionScalar = string | number | boolean;

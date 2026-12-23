@@ -131,10 +131,10 @@ describe('an answer that is stored', () => {
 
   it('is kept as it came, with a warning, when its coding or its charset is not known', async () => {
     expect(await answered({ headers: { 'Content-Encoding': 'gzip, other' }, body: 'as is' }))
-      .toEqual({ response: { status: 'SENT', content: '200 null as is' }, problems: ['it is compressed (gzip, other) and was not decompressed'] });
+      .toEqual({ response: { status: 'SENT', content: '200 null as is', charsetError: 'The answer could not be read as it was sent: it is compressed (gzip, other) and was not decompressed. Bytes that could not be read are U+FFFD.' }, problems: ['it is compressed (gzip, other) and was not decompressed'] });
     await partner?.close();
     expect(await answered({ headers: { 'Content-Type': 'text/plain; charset=x-none' }, body: 'as is' }))
-      .toEqual({ response: { status: 'SENT', content: '200 null as is' }, problems: ['its charset is not known, so it was read as utf-8'] });
+      .toEqual({ response: { status: 'SENT', content: '200 null as is', charsetError: 'The answer could not be read as it was sent: its charset is not known, so it was read as utf-8. Bytes that could not be read are U+FFFD.' }, problems: ['its charset is not known, so it was read as utf-8'] });
   });
 
   it('is that of a redirect, which is not followed', async () => {

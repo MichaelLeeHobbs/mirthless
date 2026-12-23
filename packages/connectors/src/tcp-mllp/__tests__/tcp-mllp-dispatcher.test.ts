@@ -7,7 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import * as tls from 'node:tls';
 import { TcpMllpDispatcher, type TcpMllpDispatcherConfig } from '../tcp-mllp-dispatcher.js';
 import { wrapMllp, MllpParser } from '../../transmission/mllp-mode.js';
-import type { ConnectorMessage } from '../../base.js';
+import type { Result } from '@galvanigraph/core-util';
+import type { ConnectorMessage, ConnectorResponse } from '../../base.js';
 import { allNamesAreLocal } from '../../__fixtures__/local-names.js';
 import { CA_PEM, CERT_FOR, CERT_FOR_ANOTHER_ADDRESS, SERVER_KEY_PEM } from '../../__fixtures__/named-certs.js';
 import { TEST_CERT_PEM, TEST_KEY_PEM } from '../../__fixtures__/tls-certs.js';
@@ -851,5 +852,43 @@ describe('TcpMllpDispatcher while the remote refuses connections', () => {
     expect((await started.dispatcher.onStop()).ok).toBe(true);
     expect((await started.dispatcher.onStart()).ok).toBe(true);
     await refused(started, 2);
+  });
+});
+
+describe('CONN-DST-17: an answer in another charset than the destination is set to (#722)', () => {
+  async function answering(code: string, text: string): Promise<{ readonly answers: () => Promise<Result<ConnectorResponse>>; readonly log: MockLogger }> {
+    const server = net.createServer((socket) => {
+      const parser = new MllpParser();
+      socket.on('data', (chunk: Buffer) => {
+        for (const _msg of parser.parse(chunk)) socket.write(wrapMllp(`${ackFrame(code)}|${text}`, 'latin1'));
+      });
+    });
+    mockServer = { server, close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
+    await new Promise<void>((resolve) => { server.listen(DEST_PORT, '127.0.0.1', resolve); });
+    const log = makeMockLogger();
+    const started = new TcpMllpDispatcher(makeConfig(), log.logger);
+    dispatcher = started;
+    await started.onStart();
+    return { answers: () => started.send(makeMessage(), AbortSignal.timeout(5_000)), log };
+  }
+
+  it.each([
+    ['AA', 'SENT'],
+    ['AE', 'ERROR'],
+  ])('%s still decides: %s, and the answer is flagged and logged without its content', async (code, status) => {
+    const { answers, log } = await answering(code, 'Pati\u00ebnt');
+
+    const result = await answers();
+
+    expect(result.value).toMatchObject({ status, content: `${ackFrame(code)}|Pati\ufffdnt`, charsetError: expect.stringContaining('not valid UTF-8') as string });
+    expect(log.warnings).toEqual([{ obj: { channelId: makeMessage().channelId, messageId: 1, metaDataId: 1 }, msg: expect.stringContaining('charsetError') as string }]);
+    expect(JSON.stringify(log.warnings)).not.toContain('Pati');
+  });
+
+  it('has no flag and no warning when every byte could be read', async () => {
+    const { answers, log } = await answering('AA', 'Patient');
+
+    expect((await answers()).value).toEqual({ status: 'SENT', content: `${ackFrame('AA')}|Patient` });
+    expect(log.warnings).toEqual([]);
   });
 });

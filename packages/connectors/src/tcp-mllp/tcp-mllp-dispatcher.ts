@@ -8,6 +8,7 @@ import { MllpParser, wrapMllp, type Framing } from '../transmission/mllp-mode.js
 import { connectFailureText } from '../nested-errors.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
 import { classifyAckResponse, controlIdOf, type SentControlId } from './ack-builder.js';
+import { charsetFlag, type DecodedPayload } from '../encoding.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 
 /** One start of the dispatcher. */
@@ -154,12 +155,18 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
       try {
         const response = await this.sendAndReceive(socket, { frame, controlId: controlIdOf(message.content) }, ending);
         await pool.release(socket);
+        this.warnOfCharset(message, response);
         return response;
       } catch (err) {
         await pool.destroy(socket);
         throw err;
       }
     });
+  }
+
+  private warnOfCharset({ channelId, messageId, metaDataId }: ConnectorMessage, { charsetError }: ConnectorResponse): void {
+    if (charsetError === undefined) return;
+    this.logger.warn({ channelId, messageId, metaDataId }, `${charsetError} The partner's answer is stored flagged with this (charsetError)`);
   }
 
   private async acquireSocket(pool: genericPool.Pool<net.Socket>, signal: AbortSignal): Promise<net.Socket> {
@@ -294,9 +301,9 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
       };
 
       const onData = (chunk: Buffer): void => {
-        let msgs: readonly string[];
+        let msgs: readonly DecodedPayload[];
         try {
-          msgs = parser.parse(chunk);
+          msgs = parser.read(chunk);
         } catch (err) {
           cleanup();
           reject(err instanceof Error ? err : new Error(String(err)));
@@ -343,14 +350,15 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
   }
 }
 
-function toResponse(ack: string, sentControlId: SentControlId | undefined): ConnectorResponse {
-  const classification = classifyAckResponse(ack, sentControlId);
+function toResponse(ack: DecodedPayload, sentControlId: SentControlId | undefined): ConnectorResponse {
+  const classification = classifyAckResponse(ack.text, sentControlId);
   if (classification.accepted) {
-    return { status: 'SENT', content: ack };
+    return { status: 'SENT', content: ack.text, ...charsetFlag(ack) };
   }
   return {
     status: 'ERROR',
-    content: ack,
+    content: ack.text,
     errorMessage: classification.errorMessage ?? 'Negative acknowledgement',
+    ...charsetFlag(ack),
   };
 }

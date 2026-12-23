@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach, type Mock } from 'vitest';
 import type { Result } from '@galvanigraph/core-util';
+import { ANSWER_FAULT } from '../../pipeline/answer-fault.js';
 import { QueueConsumer } from '../queue-consumer.js';
 import type { QueueConsumerConfig } from '../queue-consumer.js';
 import type { MessageStore, SendToDestination, DestinationResponse } from '../../pipeline/message-processor.js';
@@ -296,6 +297,7 @@ describe('QueueConsumer', () => {
 
         expect(reported()).toEqual([
           failure('the response of a delivered destination'),
+          failure(ANSWER_FAULT),
           failure('the removal of why an earlier attempt failed'),
           failure('the SENT status of a delivered destination'),
         ]);
@@ -369,16 +371,16 @@ describe('QueueConsumer', () => {
       });
 
       it.each([
-        ['removeContent', 'the removal of why an earlier attempt failed'],
-        ['removeContentIfDelivered', 'the removal of the content of a completed message'],
-      ] as const)('reports a %s that failed', async (removal, what) => {
+        ['removeContent', [ANSWER_FAULT, 'the removal of why an earlier attempt failed']],
+        ['removeContentIfDelivered', ['the removal of the content of a completed message']],
+      ] as const)('reports a %s that failed', async (removal, whats) => {
         const store: MessageStore = { ...makeStore(), [removal]: vi.fn().mockResolvedValue(fail('db down')) };
         queue(store, 0);
 
         consumer = new QueueConsumer(makeConfig({ onStoreFailure }), store, makeSendFn());
         await consumer.poll();
 
-        expect(reported()).toEqual([failure(what)]);
+        expect(reported()).toEqual(whats.map(failure));
       });
 
       it('alerts when a retry could not be re-queued', async () => {
