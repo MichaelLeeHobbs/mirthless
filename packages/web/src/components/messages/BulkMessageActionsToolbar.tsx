@@ -12,6 +12,8 @@ import { ConfirmDialog } from '../common/ConfirmDialog.js';
 import { missingOnChannel, useChannelPermissions } from '../../hooks/use-channel-permissions.js';
 import { PERMISSION } from '../../lib/permissions.js';
 import { DELETE_WARNING } from '../../lib/message-delete.js';
+import { reprocessProblems } from '../../lib/message-reprocess.js';
+import { ReprocessProblemsDialog } from './ReprocessProblemsDialog.js';
 
 interface BulkMessageActionsToolbarProps {
   readonly channelId: string;
@@ -34,7 +36,9 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
   const canDelete = mayDelete === true;
   const count = selectedIds.size;
 
-  if (count === 0) return null;
+  const problems = reprocess.data ? reprocessProblems(reprocess.data) : [];
+  const problemsDialog = problems.length > 0 ? <ReprocessProblemsDialog problems={problems} onClose={reprocess.reset} /> : null;
+  if (count === 0) return problemsDialog;
 
   const ids = [...selectedIds];
 
@@ -123,6 +127,7 @@ export function BulkMessageActionsToolbar({ channelId, selectedIds, channelDelet
         onConfirm={handleDelete}
         onCancel={() => { setConfirmDelete(false); }}
       />
+      {problemsDialog}
     </>
   );
 }
