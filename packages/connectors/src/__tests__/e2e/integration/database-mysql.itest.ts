@@ -389,6 +389,37 @@ describeMysql('DATABASE on a real MySQL', () => {
       await expect.poll(next).not.toBe(id);
     });
 
+    it.each([
+      ['only reads', `SELECT id, note FROM ${TABLE} WHERE done = 0 ORDER BY id`],
+      // The deploy knows no function SOUNDEX, so it could be one that writes.
+      ['may write', `SELECT id, note FROM ${TABLE} WHERE done = 0 AND SOUNDEX('a') <> '' ORDER BY id`],
+    ])('sends a correction that waited for the lock of the poll, and the other row once, for a query that %s (#849)', async (_what, selectQuery) => {
+      await sql(`ALTER TABLE ${TABLE} ADD note VARCHAR(20)`);
+      await sql(`DELETE FROM ${TABLE} WHERE id = 3`);
+      const { host, port } = requireMysql();
+      const root = await mysql.createConnection({ host, port, user: 'root', password: mysqlRootPassword, allowPublicKeyRetrieval: true });
+      const transactions = async (state: string): Promise<readonly unknown[]> => {
+        const [rows] = await root.query<mysql.RowDataPacket[]>('SELECT trx_mysql_thread_id AS id FROM information_schema.innodb_trx WHERE trx_state = ?', [state]);
+        return rows.map((row) => row['id'] as unknown);
+      };
+      try {
+        const second = gate();
+        const source = await start({ selectQuery, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}` }, async (row) => { if (row['id'] === 2) await second.opened; });
+        await expect.poll(() => source.rows.length).toBe(2);
+        const [holder] = await transactions('RUNNING');
+        const corrected = sql(`UPDATE ${TABLE} SET note = 'right' WHERE id = 1`);
+        await expect.poll(() => transactions('LOCK WAIT')).toHaveLength(1);
+        await end(holder);
+        second.open();
+        await corrected;
+
+        await expect.poll(doneIds).toEqual([1, 2]);
+        expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
+      } finally {
+        await root.end();
+      }
+    });
+
     it('fails the transaction that held it, and runs the next one', async () => {
       const lost = await limited.transaction(async (tx) => {
         await end((await tx.query(ID, [])).rows[0]?.['id']);

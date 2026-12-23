@@ -45,6 +45,7 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
 
   afterAll(async () => {
     await sql(`DROP TABLE IF EXISTS ${TABLE}`);
+    await sql('DROP FUNCTION IF EXISTS itest_db_due(int)');
     await pool.destroy();
   });
 
@@ -391,6 +392,27 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
         return after.ok ? after.value.rows[0]?.['pid'] : pid;
       };
       await expect.poll(next).not.toBe(pid);
+    });
+
+    it.each([
+      ['only reads', `SELECT id, note FROM ${TABLE} WHERE NOT done ORDER BY id`],
+      ['may write', `SELECT id, note FROM ${TABLE} WHERE NOT done AND itest_db_due(id) ORDER BY id`],
+    ])('sends a correction that waited for the lock of the poll, and the other row once, for a query that %s (#849)', async (_what, selectQuery) => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, note text, done boolean NOT NULL DEFAULT false)`);
+      await sql('CREATE OR REPLACE FUNCTION itest_db_due(id int) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$');
+      await sql(`INSERT INTO ${TABLE} (id) VALUES (1), (2)`);
+      const second = gate();
+      const source = await start({ selectQuery, updateQuery: `UPDATE ${TABLE} SET done = true WHERE id = \${id}` }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const corrected = sql(`UPDATE ${TABLE} SET note = 'right' WHERE id = 1`);
+      await expect.poll(() => sql("SELECT 1 AS waits FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).toHaveLength(1);
+      const [holder] = await sql("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'");
+      await end(holder?.['pid']);
+      second.open();
+      await corrected;
+
+      await expect.poll(doneIds).toEqual([1, 2]);
+      expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
     });
 
     it('fails the transaction that held it, and runs the next one', async () => {

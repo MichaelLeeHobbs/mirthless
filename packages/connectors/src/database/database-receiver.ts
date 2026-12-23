@@ -445,7 +445,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       );
       // One row's update ended it: the database is not away, and the rows after it must not wait longer.
       this.reportHealth(session, hasCode(txResult.error, TRANSACTION_ENDED) ? null : txResult.error);
-      if (taken.length > 0) await this.reack(session, taken);
+      await this.markLater(session, taken, txResult.error);
     } else {
       this.reportHealth(session, null);
     }
@@ -493,6 +493,11 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     return found;
   }
 
+  /** Of a query that may write, the others are marked under the lock of the poll, because they cannot be compared after it (D-613). */
+  private mayEnd(key: string): boolean {
+    return this.vendor === DATABASE_VENDOR.SQLSERVER && (this.readsOnly || this.enders.has(key));
+  }
+
   /** `alone` gets the rows to mark after this, each in a transaction of its own. */
   private async takeRows(session: Session, tx: TxQuery, rows: readonly Row[], taken: TakenRow[], alone: TakenRow[]): Promise<void> {
     const unmarked = this.unmarked.remaining();
@@ -507,7 +512,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       const known = earlier.length > 0;
       const dispatched = known ? { recorded: true, variables: earlier.shift() } : await this.dispatchRow(session, { row, content });
       const entry: TakenRow = { row, key, ...dispatched, known, marked: false };
-      if (known && this.vendor === DATABASE_VENDOR.SQLSERVER) {
+      if (known && this.mayEnd(key)) {
         alone.push(entry);
         continue;
       }
@@ -571,19 +576,15 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     return { error: result.error, at };
   }
 
-  /** Without dispatching again, in a transaction of its own. */
-  private async reack(session: Session, taken: readonly TakenRow[]): Promise<void> {
+  /**
+   * The rows of a poll whose transaction failed, without dispatching them again. What a query that may write returns cannot
+   * be compared first, so its rows wait for the next poll, which marks them under its lock. Not when no poll follows, or
+   * they would be sent twice for sure, nor for an error of one row, which each poll would meet again (D-613).
+   */
+  private async markLater(session: Session, taken: readonly TakenRow[], error: Error): Promise<void> {
     for (const entry of taken) entry.marked = false;
-    if (this.vendor === DATABASE_VENDOR.SQLSERVER) return this.markAlone(session, taken);
-    const retry = await session.pool.transaction(async (tx) => {
-      for (const entry of taken) entry.marked = await this.ackRow(tx, entry);
-    });
-    if (retry.ok) return;
-    for (const entry of taken) entry.marked = false;
-    this.logger.error(
-      { ...errorInfo(retry.error), database: this.config.database, rows: taken.length },
-      'Rows were dispatched but could not be marked processed; each poll tries again, without dispatching a recorded row',
-    );
+    if (!this.readsOnly && session.live && !hasCode(error, TRANSACTION_ENDED)) return;
+    await this.markAlone(session, taken);
   }
 
   /**

@@ -379,6 +379,25 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
     });
 
     it.each([
+      ['only reads', 'SELECT id, note FROM q WHERE done = 0 AND id < 3 ORDER BY id'],
+      ['may write', 'EXEC due_orders'],
+    ])('sends a correction that waited for the lock of a poll that lost its connection, and the other row once, for a query that %s (#849)', async (_what, selectQuery) => {
+      await sql('CREATE OR ALTER PROCEDURE due_orders AS SELECT id, note FROM q WITH (UPDLOCK) WHERE done = 0 AND id < 3 ORDER BY id');
+      const second = gate();
+      const source = await start({ selectQuery, updateQuery: mark }, async (row) => { if (row['id'] === 2) await second.opened; });
+      await expect.poll(() => source.rows.length).toBe(2);
+      const corrected = sql("UPDATE q SET note = 'right' WHERE id = 1");
+      const holders = (): Promise<readonly Record<string, unknown>[]> => sql('SELECT blocking_session_id AS id FROM sys.dm_exec_requests WHERE blocking_session_id <> 0');
+      await expect.poll(holders).toHaveLength(1);
+      await sql(`KILL ${String((await holders())[0]?.['id'])}`);
+      second.open();
+      await corrected;
+
+      await expect.poll(doneIds).toEqual([1, 2]);
+      expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
+    });
+
+    it.each([
       ['a value that does not convert', "ALTER TABLE q ADD bad AS CASE WHEN id = 2 THEN 'x' ELSE '1' END", "UPDATE q SET done = 1 WHERE id = ${id} AND CAST(CASE WHEN id = ${id} THEN bad ELSE '1' END AS INT) = 1"],
       ['a trigger that raises an error', "CREATE TRIGGER no_two ON q AFTER UPDATE AS IF EXISTS (SELECT * FROM inserted WHERE id = 2) THROW 50001, 'not two', 1", mark],
       ['a constraint', 'ALTER TABLE q ADD CONSTRAINT two_waits CHECK (id <> 2 OR done = 0)', mark],
