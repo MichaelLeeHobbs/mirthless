@@ -34,6 +34,8 @@ export interface TcpMllpReceiverConfig {
   readonly port: number;
   readonly maxConnections: number;
   readonly responseMode: MllpResponseMode;
+  /** Nothing is written to a sender, a refusal neither. */
+  readonly noResponse?: boolean | undefined;
   readonly charset: BufferEncoding;
   /** Per-connection buffer cap, a DoS guard. */
   readonly maxFrameBytes: number;
@@ -278,7 +280,9 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
       if (connection.waiting === 0) return;
       this.logger.warn(
         { remoteAddress: connection.socket.remoteAddress, messages: connection.waiting },
-        'MLLP messages not taken: the source was stopped before their turn came. They are not acknowledged, so their sender keeps them',
+        this.config.noResponse
+          ? 'MLLP messages not taken: the source was stopped before their turn came. The channel sends no response, so their sender is not told'
+          : 'MLLP messages not taken: the source was stopped before their turn came. They are not acknowledged, so their sender keeps them',
       );
       connection.waiting = 0;
       return;
@@ -308,9 +312,11 @@ export class TcpMllpReceiver implements SourceConnectorRuntime {
     const result = await this.dispatcher(raw);
     if (!result.ok) {
       const entry = { ...errorInfo(result.error), remoteAddress: raw.sourceMap['remoteAddress'] };
-      if (run.live) this.logger.error(entry, 'Pipeline did not take the MLLP message; its sender gets an error');
+      const told = this.config.noResponse ? 'the channel sends no response, so its sender is not told' : 'its sender gets an error';
+      if (run.live) this.logger.error(entry, `Pipeline did not take the MLLP message; ${told}`);
       else this.logger.warn(entry, 'Pipeline did not take the MLLP message while the source was stopping');
     }
+    if (this.config.noResponse) return;
     const answer = this.passthroughFrame(result) ?? this.ackFrame(content, result);
     if (!socket.writable) return;
     socket.write(answer);
