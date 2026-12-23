@@ -11,7 +11,7 @@ import { BATCHES, CORPUS, bytesOf, textOf } from './hl7-corpus.js';
 import { edited, placesOf, type Place } from './hl7-model.js';
 import { randomMessage } from './hl7-random.js';
 
-type Message = Pick<Hl7Message, 'getRaw' | 'set' | 'toString'>;
+type Message = Pick<Hl7Message, 'getRaw' | 'getText' | 'isNull' | 'set' | 'setNull' | 'setText' | 'toString'>;
 
 /** As a channel gives a message to its scripts. */
 function read(text: string): Message {
@@ -37,17 +37,35 @@ function readsEveryValue(text: string, segments: readonly string[], most: number
   const message = read(text);
   const places = spread(placesOf(segments), most);
 
-  expect(places.map(({ path }) => [path, message.getRaw(path) ?? ''])).toEqual(places.map(({ path, text: value }) => [path, value]));
+  const values = places.map(({ path }) => [path, message.getRaw(path) ?? '', message.isNull(path)]);
+
+  expect(values).toEqual(places.map(({ path, text: value }) => [path, value, value === '""']));
+  for (const { path } of places) message.getText(path);
+  expect(message.toString() === read(text).toString()).toBe(true);
 }
 
 function changesOnlyWhatIsSet(text: string, segments: readonly string[], most: number): void {
-  for (const place of spread(writable(segments), most)) {
+  spread(writable(segments), most).forEach((place, i) => {
     const message = read(text);
-    message.set(place.path, EDIT);
-    const [written, expected] = [message.toString(), edited(segments, place, EDIT).join('\r')];
+    const value = i % 2 === 0 ? EDIT : '""';
+    if (value === EDIT) message.set(place.path, EDIT);
+    else message.setNull(place.path);
+    const [written, expected] = [message.toString(), edited(segments, place, value).join('\r')];
     // Compared here first: a diff of two texts of a megabyte takes minutes.
     if (written !== expected) expect({ set: place.path, written }).toEqual({ set: place.path, written: expected });
-  }
+  });
+}
+
+/** Of the values that are one text. The escapes may be spelled otherwise after it, as `\X0A\` for `\.br\`. */
+function readsTheSameTextOnceWritten(text: string, segments: readonly string[], most: number): void {
+  const message = read(text);
+  const [header] = segments;
+  const separators = [header![3]!, header![4]!, header![5]!, header![7]!];
+  const places = spread(writable(segments).filter((place) => !separators.some((separator) => place.text.includes(separator))), most);
+  const texts = places.map(({ path }) => [path, message.getText(path) ?? '']);
+  for (const [path, value] of texts) message.setText(path!, value!);
+
+  expect(places.map(({ path }) => [path, message.getText(path) ?? ''])).toEqual(texts);
 }
 
 /** `set` writes a line break in a value as an escape (D-224), which is the one thing that writing a value back changes. MSH-2 of a header is not written. */
@@ -187,6 +205,8 @@ describe.each(CORPUS)('an HL7 message that a script changes: $name', (message) =
   it('changes only in the value that is set', () => { changesOnlyWhatIsSet(text, segments, text.length > 100_000 ? 4 : TRIES); });
 
   it('stays the same when every value is written back', () => { isTheSameWithEveryValueWrittenBack(text, segments, 5_000); });
+
+  it('reads as the same text when that is written back', () => { readsTheSameTextOnceWritten(text, segments, 5_000); });
 });
 
 describe('random HL7 messages that a script changes', () => {
@@ -197,6 +217,7 @@ describe('random HL7 messages that a script changes', () => {
         readsEveryValue(text, segments, Infinity);
         changesOnlyWhatIsSet(text, segments, 10);
         isTheSameWithEveryValueWrittenBack(text, segments, Infinity);
+        readsTheSameTextOnceWritten(text, segments, Infinity);
       });
     }
   });

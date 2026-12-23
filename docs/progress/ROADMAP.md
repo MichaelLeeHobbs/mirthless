@@ -128,7 +128,7 @@ What already ships is listed, with the tests that prove it, in [What GalvaniGrap
 - [x] **[V8]** Standard helper library, repeating-segment iteration (SCR4, SCR5): #343, D-530
 - [ ] **[V8]** One page on maps and the message model (SCR8)
 - [ ] **[V9]** Bulk and per-destination reprocess with guardrails, dead-letter queue (REC1, REC5): #339
-- [ ] **[V10]** HL7 round-trip corpus test, conformance-profile validation (DT1, DT3): #344, #189 to #191, #194. The HL7 viewer with field names (UI11, #351) and comparing two stages (#834) are done (D-578, D-646)
+- [ ] **[V10]** Conformance-profile validation (DT3). Decided against: a list of warnings for malformed input (#189, D-691). The corpus and random messages that prove HL7 fidelity (DT1, #344, D-657), hex escapes (#194), line breaks and explicit nulls (#190, #191, D-658) are done. The HL7 viewer with field names (UI11, #351) and comparing two stages (#834) are done (D-578, D-646)
 - [ ] **[V11]** HTTP connector flexibility, OAuth2 with token refresh (CON4, CON5): #861. Done in #342: status and headers of answers both ways, several methods, repeated parameters and headers, binary bodies
 - [ ] **[V12]** FHIR source, bundles and validation; maintained v2-to-FHIR maps (FHIR1, FHIR2, = B7): #349
 - [ ] **[V13]** Docs site, recipe gallery, generated channel docs, guided first channel (DOC1, DOC3, UI13, UI3): docs cleanup is #193, the rest has no issue

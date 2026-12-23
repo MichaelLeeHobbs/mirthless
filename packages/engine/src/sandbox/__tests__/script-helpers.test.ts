@@ -205,6 +205,15 @@ describe('SCR-API-07: segments of an HL7 message in a script', () => {
     expect(await run("var n = msg.segments('NTE')[0]; var x = msg.segments('OBX')[0]; return [n.name, n.getText('NTE.3'), x.get('OBX.3'), x.getRaw('OBX.3'), x.get('OBX.20') === undefined, msg.segments().length];")).toEqual(['NTE', 'first & last', 'WBC', 'WBC^White cells', true, 10]);
   });
 
+  it('tells an explicit null from an empty value, in a segment and a repetition', async () => {
+    expect(await run(`
+      var pid = msg.segments('PID')[0];
+      var ssn = pid.repetitions('PID.3')[1];
+      pid.setNull('PID.5');
+      ssn.setNull('PID.3.1');
+      return [pid.isNull('PID.5'), pid.isNull('PID.6'), ssn.isNull('PID.3.1'), ssn.isNull('PID.3'), String(pid)];`)).toEqual([true, false, true, false, 'PID|1||1001^^^HOSP^MR~""^^^USA^SS||""||19800203']);
+  });
+
   it('goes through the repetitions of a field', async () => {
     expect(await run(`
       var mrn = msg.repetitions('PID.3').filter(function (id) { return id.get('PID.3.5') === 'MR'; })[0];

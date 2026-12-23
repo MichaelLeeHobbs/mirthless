@@ -48,6 +48,8 @@ export function createHl7Proxy(msg: Hl7Message): Hl7MessageProxy {
     find: (path: string): string | undefined => msg.find(path),
     getRaw: (path: string): string | undefined => msg.getRaw(path),
     getText: (path: string): string | undefined => msg.getText(path),
+    isNull: (path: string): boolean => msg.isNull(path),
+    setNull: (path: string): void => { msg.setNull(path); },
     set: (path: string, value: string): void => { msg.set(path, value); },
     setText: (path: string, value: string): void => { msg.setText(path, value); },
     delete: (path: string): void => { msg.delete(path); },
