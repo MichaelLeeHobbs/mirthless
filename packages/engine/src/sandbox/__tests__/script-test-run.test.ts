@@ -120,6 +120,14 @@ describe('runScriptTest', () => {
     expect((await run({ kind: 'script', script: "logger.info('x');" })).returned).toBeNull();
   });
 
+  it('reports a returned parsed HL7 message as HL7 text instead of JSON (#559)', async () => {
+    const result = await run({ kind: 'script', script: "return parseHL7(createACK(rawData, 'AA'));" });
+    expect(result.outcome).toBe('completed');
+    expect(result.returned).toContain('MSH|');
+    expect(result.returned).toContain('MSA|AA|');
+    expect(result.returned).not.toContain('__hl7Proxy');
+  });
+
   it('uses a returned string as the transformer output, as the pipeline does', async () => {
     const replaced = 'MSH|^~\\&|EPIC|HOSP|GF|HOSP|20261115093000||ADT^A08|MSG2|P|2.5.1';
     const result = await run({ kind: 'transformer', script: `return ${JSON.stringify(replaced)};` });
