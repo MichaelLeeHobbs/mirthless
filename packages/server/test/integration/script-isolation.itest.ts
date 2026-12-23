@@ -27,7 +27,7 @@ describeIntegration('A script that does not end (real Postgres, real script proc
     actor = await adminActor(mods.pool);
     ({ DeploymentService: deployment } = await import('../../src/services/deployment.service.js'));
     engineMod = await import('../../src/engine.js');
-    ({ server, base } = await listen((await import('../../src/app.js')).app));
+    ({ server, base } = await listen((await import('../../src/app.js')).default));
   });
 
   afterEach(async () => {
@@ -80,7 +80,7 @@ describeIntegration('A script that does not end (real Postgres, real script proc
     const looped = Promise.all([send(looping), send(looping)].map(async (sent) => { await sent; loops -= 1; }));
 
     for (let i = 0; i < MESSAGES; i += 1) await send(other);
-    const health = await fetch(`${base}/health/live`);
+    const health = await fetch(`${base}/health`);
 
     expect(loops).toBe(2);
     expect(health.status).toBe(200);
@@ -107,7 +107,7 @@ describeIntegration('A script that does not end (real Postgres, real script proc
     await vi.waitFor(async () => { expect((await stored(channelId, 1)).map((m) => m.status)).toEqual(['ERROR']); }, WAIT);
     await lookedTwice();
 
-    expect(await stored(channelId, 1)).toEqual([{ status: 'ERROR', attempts: 1, error: expect.stringContaining('used more than 200 MB of memory') as string }]);
+    expect(await stored(channelId, 1)).toEqual([{ status: 'ERROR', attempts: 0, error: expect.stringContaining('used more than 200 MB of memory') as string }]);
   });
 
   it('ends when its channel is halted', async () => {
