@@ -571,6 +571,12 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
   it.each([
     ["var ids = $s('parameters').getParameterList('id');", true],
     ["var key = sourceMap.get('headers').getHeader('X-Key');", true],
+    ["var host = $('headers').get('Host');", true],
+    ["if ($s('headers').contains('X-Key')) return 1;", true],
+    ["var names = sourceMap.get('parameters').getKeys();", true],
+    ["var h = $s('headers');", false],
+    ["var to = $('responseHeaders').getHeader('Location');", false],
+    ["var all = connectorMap.get('responseHeaders').getHeaderList('Via');", false],
     ["if ($('parameters').contains('id')) return true;", true],
     ["$c('parameters', { id: 7 });", false],
   ])('says where a script finds the headers and parameters of an HTTP request: %s (#342)', (code, says) => {

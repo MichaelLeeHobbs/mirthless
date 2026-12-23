@@ -344,7 +344,7 @@ type ReportStatus = (status: { readonly state: ConnectionState; readonly connect
 | CPI-HLT-05 | No output of a connector, errors and `sourceMap` included, shall hold a credential. | P1 | Test | Proposed |
 
 - CPI-HLT-01: source: ROADMAP N10, docs/user/capabilities.md "Connection status per connector" (No), docs/design/13-non-connector-gap-analysis.md "Per-connector connection state" (Mirth's IDLE, READING, WRITING, POLLING, CONNECTED, WAITING, DISCONNECTED); D-336 for the single outage record. Not built, except the once-per-outage log in TCP_MLLP.
-- CPI-HLT-02: source: AGENTS.md "No credential logging", docs/standards/LoggingStandard.md, `withoutCredentials` in `http/http-receiver.ts`, `RecordPosition` in `kafka/kafka-receiver.ts`. A known open case is #321. The kit proves it by sending marked content and credentials and searching every output for the marks.
+- CPI-HLT-02: source: AGENTS.md "No credential logging", docs/standards/LoggingStandard.md, `requestHeaders` in `http-headers.ts`, `RecordPosition` in `kafka/kafka-receiver.ts`. A known open case is #321. The kit proves it by sending marked content and credentials and searching every output for the marks.
 - CPI-HLT-03: source: docs/design/03-connectors.md "Deploy Context" (a logger scoped to the connector), docs/standards/LoggingStandard.md "Child Loggers and Context". Today `createConnectorLogger` in `logger.ts` tags the connector type only, so a record does not say which channel it came from.
 - CPI-HLT-04: source: srs-debate 2026-11-24, finding C6 (Tester 5, Contractor 5, Domain, Scope). Replaces CPI-HLT-02: when this row is accepted, that row becomes Superseded by CPI-HLT-04.
 - CPI-HLT-05: source: srs-debate 2026-11-24, finding C6 (Contractor 5). The credential half of CPI-HLT-02.

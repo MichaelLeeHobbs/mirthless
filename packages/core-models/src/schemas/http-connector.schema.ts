@@ -79,7 +79,7 @@ const textMap = z.record(z.string(), z.string());
 export const headerMapSchema = z.preprocess((value) => (typeof value === 'string' ? parseHeaderLines(value) : value), textMap);
 
 /** Filled for each message. */
-const statusText = z.string().refine((text) => text.includes('${'), { message: 'must be a status from 100 to 599, or a text with ${name}' });
+const statusText = z.string().refine((text) => /\$\{[^{}]+\}/.test(text), { message: 'must be a status from 100 to 599, or a text with ${name}' });
 
 /** RFC 9110: a token, and what `http.validateHeaderValue` takes, so that no value ends the header it is in. */
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -107,7 +107,7 @@ export const httpSourceObjectSchema = z.strictObject({
   /** Also accept any path below `path`; off when absent. */
   matchSubpaths: z.boolean().optional(),
   /** One or several. */
-  method: z.union([sourceMethod, z.array(sourceMethod).min(1)]).default('POST'),
+  method: z.union([sourceMethod, z.array(sourceMethod).min(1)], { error: `must be one or several of ${HTTP_SOURCE_METHODS.join(', ')}` }).default('POST'),
   responseContentType: z.string().default('text/plain'),
   responseStatusCode: z.union([statusCode, statusText]).default(200),
   /** Values may use `${name}`. */

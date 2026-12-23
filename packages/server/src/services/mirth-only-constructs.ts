@@ -16,7 +16,8 @@ const MIRTH_ONLY_CONSTRUCTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(?:return|String\()\s*message\b/, MESSAGE_VARIABLE],
   // Not $c('responseHeaders', ...): that is a channel's own map, as for an HTTP Listener's headers.
   [/\bresponseStatusLine\b|(?:\$(?:co)?\s*\(|\bconnectorMap\s*(?:\.\s*get\s*\(|\[))\s*['"]responseHeaders['"]/, "the status and headers of an HTTP answer in the connector map: use $r('<destination>').statusCode and .headers, whose names are in lower case"],
-  [/(?:\$s?\s*\(|\bsourceMap\s*(?:\.\s*get\s*\(|\[))\s*['"]parameters['"]|\.\s*get(?:Header|Parameter)(?:List)?\s*\(/, "the headers and parameters of an HTTP request as Mirth's objects: use sourceMap.headers['x-name'], in lower case, and sourceMap.queryString.name; one that came more than once is a list"],
+  // The answer of an HTTP Sender has the same methods in Mirth, and the hint above.
+  [/(?:\$s?\s*\(|\bsourceMap\s*(?:\.\s*get\s*\(|\[))\s*['"](?:parameters['"]|headers['"]\s*[\])]\s*\.\s*(?:get|contains|getKeys)\s*\()|(?<!['"]responseHeaders['"]\s*[\])]\s*)\.\s*get(?:Header|Parameter)(?:List)?\s*\(/, "the headers and parameters of an HTTP request as Mirth's objects: use sourceMap.headers['x-name'], in lower case, and sourceMap.queryString.name; one that came more than once is a list, and the fields of a posted form are in the message"],
   // Bounded, so that a script of many calls is not read to its end from each.
   [/\bvalidate\s*\([^;]{0,1000}?\bnew\s+Array\s*\(/, "Mirth's validate(value, default, replacements): use value || default, and String.replace for each replacement"],
 ];

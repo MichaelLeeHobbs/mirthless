@@ -5,7 +5,7 @@ import { HTTP_SOURCE_METHODS, isServerReplyHeader } from '@galvanigraph/core-mod
 import { isPlainObject, trimEndOf } from '@galvanigraph/core-util';
 import { answerWait, type AnswerWait } from './mirth-answer-wait.js';
 import { httpListenerAuth } from './mirth-not-carried.js';
-import { isVariableName } from './mirth-references.js';
+import { asPlaceholders } from './mirth-references.js';
 import { RESPONDS_ON_RECEIPT } from './mirth-running.js';
 import { getBoolean, getString, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
 
@@ -140,24 +140,6 @@ export function httpSenderWarnings(propsNode: Record<string, unknown>, destinati
   return warnings;
 }
 
-/** Velocity also reads `$name` and `$!{name}`, but `$name.x` and `$name(` as code. */
-const VARIABLE_REFERENCE = /\$!?(?:\{([\w-]+)\}|([A-Za-z_]\w*)(?![\w(]|\.[A-Za-z_]))/g;
-/** What Velocity works out, unlike the dollar of a price. */
-const CODE = /\$!?[A-Za-z_{]|#[A-Za-z{]/;
-
-/** The same text with its variables as `${name}`; null when Mirth's template engine works out more than a variable. */
-function asPlaceholders(value: string): string | null {
-  const names: string[] = [];
-  const rest = value.replace(VARIABLE_REFERENCE, (whole: string, braced?: string, bare?: string) => {
-    const name = braced ?? bare ?? '';
-    if (!isVariableName(name)) return whole;
-    names.push(name);
-    return '';
-  });
-  if (names.length === 0 && !value.includes('$')) return value;
-  return CODE.test(rest) ? null : value.replace(VARIABLE_REFERENCE, (_whole: string, braced?: string, bare?: string) => `\${${braced ?? bare ?? ''}}`);
-}
-
 function answersOnReceipt(propsNode: Record<string, unknown>): boolean {
   return getString(sourceGroup(propsNode) ?? {}, 'responseVariable') === RESPONDS_ON_RECEIPT;
 }
@@ -203,7 +185,12 @@ function answerHeaders(propsNode: Record<string, unknown>): readonly AnswerHeade
   }));
 }
 
-/** The map variable with the headers of the answer; null for none, or for one no script has set in time. */
+function sayNoCharset(propsNode: Record<string, unknown>): boolean {
+  return !getBoolean(propsNode, 'responseDataTypeBinary', false)
+    && answerHeaders(propsNode).some(({ name, value, lost }) => lost === null && name.toLowerCase() === 'content-type' && value.includes('${') && !/charset=utf-?8/i.test(value));
+}
+
+/** The map variable with the headers of the answer; null for none. */
 function answerHeadersVariable(propsNode: Record<string, unknown>): string | null {
   const variable = getBoolean(propsNode, 'useResponseHeadersVariable', false) ? text(propsNode, 'responseHeadersVariable') : '';
   return variable === '' ? null : variable;
@@ -272,14 +259,15 @@ function staticPaths(propsNode: Record<string, unknown>): readonly string[] {
 function answerWarnings(propsNode: Record<string, unknown>, prefix: string): readonly string[] {
   const warnings: string[] = [];
   const status = text(propsNode, 'responseStatusCode');
-  if (typeof answerStatus(propsNode) === 'number') {
+  if (typeof answerStatus(propsNode) === 'number' && !answersOnReceipt(propsNode)) {
     warnings.push(`${prefix} answers ${status} in Mirth also when the message failed; GalvaniGraph answers 500 then (errorStatusCode), so that the caller learns of it`);
-  } else if (answerStatus(propsNode) !== undefined) {
-    warnings.push(`${prefix} takes the status of its answer from a script. What a script puts in a map is lost here when that script then throws, so the caller gets 500 (errorStatusCode); set the status in an earlier script, or do not throw after setting it`);
+  } else if (typeof answerStatus(propsNode) === 'string') {
+    warnings.push(`${prefix} takes the status of its answer from a script. For a message that failed, one below 400 is answered in Mirth, and GalvaniGraph answers 500 (errorStatusCode). What a script puts in a map is lost here when that script then throws, so the caller gets 500 too; set the status in an earlier script, or do not throw after setting it`);
   }
   for (const { name, lost } of answerHeaders(propsNode)) {
     if (lost !== null) warnings.push(`${prefix} answers without the header ${name}, ${lost}`);
   }
+  if (sayNoCharset(propsNode)) warnings.push(`${prefix} answers with a Content-Type that a message fills. Mirth adds its charset to one without; GalvaniGraph answers in UTF-8 and leaves the type as it is, so let it say charset=UTF-8`);
   if (answersOnReceipt(propsNode)) {
     const variable = answerHeadersVariable(propsNode);
     const early = [...(status.includes('$') ? [`the status ${status}, but 200`] : []), ...(variable === null ? [] : [`the headers in the map variable "${variable}"`])];

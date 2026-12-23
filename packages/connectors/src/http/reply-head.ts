@@ -3,6 +3,7 @@
 import * as http from 'node:http';
 import { hasPlaceholderText, isPlainObject, placeholderNames, placeholderText, replacePlaceholders, type PlaceholderLookup } from '@galvanigraph/core-util';
 import { isServerReplyHeader } from '@galvanigraph/core-models';
+import { REDACTED } from '../http-headers.js';
 
 const DEFAULT_STATUS = 200;
 
@@ -82,8 +83,8 @@ function variableHeaders({ responseHeadersVariable: variable }: ReplyConfig, loo
   const held = variable ? lookup(variable) : undefined;
   if (!hasPlaceholderText(held)) return [];
   if (!isPlainObject(held)) throw new ReplyError('The variable that responseHeadersVariable names holds no map of header names to values');
-  // A script can hand on the headers of a partner's answer, whose framing is not the one of this answer.
-  return Object.entries(held).filter(([name]) => !isServerReplyHeader(name));
+  // A script can hand on the headers of a partner's answer, whose framing is not the one of this answer, and whose cookies it never saw.
+  return Object.entries(held).filter(([name, value]) => !isServerReplyHeader(name) && value !== REDACTED);
 }
 
 export function replyHeaders(config: ReplyConfig, lookup: PlaceholderLookup): ReplyHead['headers'] {

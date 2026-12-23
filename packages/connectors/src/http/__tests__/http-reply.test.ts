@@ -82,10 +82,11 @@ describe('CONN-HTTP-09: the answer to a request', () => {
   });
 
   it('gives a header of the variable the place of one that is set or of the content type, in any case, and none that frame the answer', async () => {
-    const more = { 'content-type': 'application/json', LOCATION: '/b', 'Content-Length': '1', 'transfer-encoding': 'gzip', 'content-encoding': 'gzip', Connection: 'upgrade', 'X-None': null, 'X-Empty': [] };
+    const more = { 'content-type': 'application/json', LOCATION: '/b', 'Content-Length': '1', 'transfer-encoding': 'gzip', 'content-encoding': 'gzip', Connection: 'upgrade', 'set-cookie': '[redacted]', 'X-None': null, 'X-Empty': [] };
     const { status, headers, body } = await answered({ responseHeaders: { Location: '/a' }, responseHeadersVariable: 'more' }, { variables: { more } });
     expect({ status, body, type: headers['content-type'], location: headers['location'] }).toEqual({ status: 200, body: 'body', type: ['application/json'], location: ['/b'] });
     expect(Object.keys(headers)).not.toEqual(expect.arrayContaining(['content-encoding']));
+    expect(headers).not.toHaveProperty('set-cookie');
     expect(headers).not.toHaveProperty('x-none');
     expect(headers).not.toHaveProperty('x-empty');
   });

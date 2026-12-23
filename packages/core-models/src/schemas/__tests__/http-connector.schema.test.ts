@@ -56,6 +56,8 @@ describe('httpSourcePropertiesSchema', () => {
     ['responseStatusCode', 99],
     ['responseStatusCode', 600],
     ['responseStatusCode', 'created'],
+    ['responseStatusCode', '${status'],
+    ['responseStatusCode', '${}'],
     ['responseHeaders', { 'X Y': 'a' }],
     ['responseHeaders', { 'X-A': 'a\r\nX-B: b' }],
     ['responseHeaders', { 'X-A': '\u2192' }],

@@ -6,6 +6,8 @@ GalvaniGraph applies schema changes through **Drizzle migrations**. The golden r
 > version.** Never point a new binary at an un-migrated database and never point an old
 > binary at a database migrated by a newer version.
 
+What a single change needs from you is in the sections below, and for newer changes in [upgrade-notes](upgrade-notes/).
+
 ## How migrations run
 
 - **Docker (production):** the server container's entrypoint
@@ -149,8 +151,8 @@ An HTTP channel now fails to deploy when it has:
 
 - any other key its table doesn't list, e.g. a misspelling such as `responseStatus`. Before, such a key was ignored.
 - a source `path` that doesn't start with `/`. Before, it deployed and answered 404 to every request.
-- a `method` other than GET, POST, PUT, PATCH or DELETE.
-- a `responseStatusCode` or `errorStatusCode` outside 100 to 599, a `maxBodyBytes` below 1, or a destination `responseTimeout` below 1. Before, a value that wasn't a number was replaced by the default without a word, and a `responseTimeout` of 0 failed every send at once (the editor wrongly said 0 meant no timeout).
+- a `method` other than GET, POST, PUT, PATCH or DELETE; a source takes HEAD and OPTIONS too, and several.
+- a `responseStatusCode` (unless it holds a `${name}`) or `errorStatusCode` outside 100 to 599, a `maxBodyBytes` below 1, or a destination `responseTimeout` below 1. Before, a value that wasn't a number was replaced by the default without a word, and a `responseTimeout` of 0 failed every send at once (the editor wrongly said 0 meant no timeout).
 - an `auth` whose `type` is not `BASIC` or `TOKEN`, header, `parameters` or `basicAuth` values that are not text, or a `scheme` other than `HTTP` or `HTTPS`.
 - an `auth` guard missing a credential: `BASIC` without a non-empty `username` and `password`, or `TOKEN` without a non-empty `token`. Before, a `BASIC` guard with no username or password accepted a request with empty ones, so the channel was open to anyone who could reach the port (#207). Set the credentials, or remove `auth` if the channel was meant to be open.
 - a `tls` that is not an object, `false` or `null`, or a key inside it the table doesn't list. That includes a destination `tls` with inline PEM pasted into `ca`, `cert` or `key`; pick the certificates from the store instead (`tls.caCertId`, `tls.clientCertId`).
@@ -1162,6 +1164,14 @@ An alert email that failed, or an alert that could not go into its target channe
 - **Log monitoring:** `Failed to send alert email` and `Failed to dispatch alert to channel` are gone. Look for `An alert was not delivered` (ERROR, after the last try) and `An alert was not delivered yet: it is tried again` (WARN).
 - **Events:** `ALERT_DELIVERY_FAILED` is new. `ALERT_SENT` is written once for an email, when it was sent or given up.
 - **API:** the actions of `PUT /alerts/:id` take the `id` that `GET` gives them. Send it, or the action counts as a new one, which loses its mark and ends a try that waits.
+
+## A message export takes the filters of the message list (#835)
+
+`GET /api/v1/channels/:id/messages/export` took `startDate` and `endDate`, and left out any other filter without a word. It now takes what the list takes, `receivedFrom` and `receivedTo` among them, and answers 400 to a parameter it does not know: change a script that sends the old names. Both the export and the list, `GET /api/v1/channels/:id/messages`, answer 400 to a `metaDataValue` without a `metaDataColumn`, which the list used to ignore.
+
+## Newer notes
+
+This page takes no more notes on single changes (D-593). Each newer one is a file in [upgrade-notes](upgrade-notes/): read those too.
 
 ## Standard upgrade (Docker)
 

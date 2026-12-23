@@ -1,5 +1,6 @@
 // What an HTTP partner answers, and what a caller is answered, through a whole channel (#342).
 
+import * as http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CONTENT_TYPE, DEFAULT_MAX_BODY_BYTES } from '@galvanigraph/core-models';
 import { freePort } from '../../__fixtures__/free-port.js';
@@ -95,12 +96,17 @@ describe('an HTTP source', () => {
   it('CONN-HTTP-10: gives scripts each value of a repeated parameter and header, and reads one that came once the same way', async () => {
     const sink = new CaptureDestination();
     const url = await listen({
-      transformer: "const { queryString, headers } = sourceMap; return [queryString.code].flat().join('+') + ' ' + [queryString.patient].flat().join('+') + ' ' + headers['x-route'];",
+      transformer: "const { queryString, headers } = sourceMap; return [queryString.code].flat().join('+') + ' ' + [queryString.patient].flat().join('+') + ' ' + headers['x-route'].join('+') + ' ' + headers['x-site'];",
       destinations: [{ metaDataId: 1, name: 'Orders', connector: sink }],
     });
 
-    expect((await fetch(`${url}?code=B&code=A&patient=7`, { method: 'POST', headers: { 'X-Route': 'lab' }, body: 'x' })).status).toBe(200);
-    expect(sink.lastContent()).toBe('B+A 7 lab');
+    // fetch joins a repeated header into one.
+    const status = await new Promise((resolve, reject) => {
+      const request = http.request(`${url}?code=B&code=A&patient=7`, { method: 'POST', headers: { 'X-Route': ['lab', 'er'], 'X-Site': 'north' } }, (answer) => { answer.resume(); resolve(answer.statusCode); });
+      request.on('error', reject).end('x');
+    });
+    expect(status).toBe(200);
+    expect(sink.lastContent()).toBe('B+A 7 lab+er north');
   });
 
   it('CONN-HTTP-08: takes the methods it is set to, tells the scripts which, and refuses the others', async () => {

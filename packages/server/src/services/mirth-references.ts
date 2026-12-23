@@ -93,6 +93,24 @@ export function isVariableName(name: string): boolean {
   return VARIABLE.test(name) && !MIRTH_BUILT_INS.has(name);
 }
 
+/** `$name` and `$!{name}` are read too, but `$name.x`, `$name[0]` and `$name(` are code. */
+const VARIABLE_REFERENCE = /\$!?(?:\{([\w-]+)\}|([A-Za-z_][\w-]*)(?![\w([-]|\.[A-Za-z_]))/g;
+/** What Mirth's template engine works out, unlike the dollar of a price. */
+const CODE = /\$!?[A-Za-z_{]|#[A-Za-z{]/;
+
+/** The same text with its variables as `${name}`; null when Mirth's template engine works out more than a variable. */
+export function asPlaceholders(value: string): string | null {
+  const names: string[] = [];
+  const rest = value.replace(VARIABLE_REFERENCE, (whole: string, braced?: string, bare?: string) => {
+    const name = braced ?? bare ?? '';
+    if (!isVariableName(name)) return whole;
+    names.push(name);
+    return '';
+  });
+  if (names.length === 0 && !value.includes('$')) return value;
+  return CODE.test(rest) ? null : value.replace(VARIABLE_REFERENCE, (_whole: string, braced?: string, bare?: string) => `\${${braced ?? bare ?? ''}}`);
+}
+
 /** SQL is never filled from the configuration map, and only a reader's `updateQuery` and a writer's `query` bind parameters. */
 function isFixedSql(connector: ImportedConnector, key: string): boolean {
   return connector.type === 'DATABASE' && key === 'selectQuery';

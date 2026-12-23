@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { messageExportQuerySchema } from '@galvanigraph/core-models';
 import { buildSearchQuery, type MessageSearchParams } from '../use-messages.js';
 import { buildExportQuery } from '../use-message-export.js';
 
@@ -48,6 +49,12 @@ describe('buildSearchQuery', () => {
 describe('buildExportQuery exact output', () => {
   it('serialises every filter after the format', () => {
     expect(buildExportQuery('json', ALL_FILTERS, 'Audit request')).toBe(`format=json&${ALL_FILTERS_QUERY}&reason=Audit%20request`);
+  });
+
+  it('sends no filter that the export refuses', () => {
+    const sent = new URLSearchParams(buildExportQuery('json', ALL_FILTERS, 'Audit request'));
+    const query = { ...Object.fromEntries(sent), status: sent.getAll('status') };
+    expect(messageExportQuerySchema.parse(query)).toMatchObject({ messageId: 42, metaDataId: 0, contentSearch: 'PID|Doe John' });
   });
 
   it('sends only the format when no filter is set', () => {

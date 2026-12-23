@@ -9,6 +9,7 @@ import type { ChannelErrorEvent, RaisedErrorType } from '../alerts/alert-evaluat
 import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
 import { applyMapChanges, makeChanges, type MapChanges } from '../runtime/map-diff.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
+import { runWithSharedMaps } from '../runtime/shared-maps.js';
 import { DestinationSet, createDestinationSetProxy } from './destination-set.js';
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, serializeTransformed, type DataTypeOptions, type TypedText } from './data-type-handler.js';
 import { parseFailureReason } from './parse-failure.js';
@@ -1196,34 +1197,25 @@ export class MessageProcessor {
     }
     const tmp = outboundTemplate ? parseForSandbox(outboundTemplate.content, outboundTemplate.dataType, outboundTemplate.options) : parsedMsg;
     const base = createSandboxContext(parsedMsg, input.rawContent, tmp);
-    const gcm = this.config.globalChannelMap;
-    const globalMapProxy = this.config.globalMapProxy;
-    // Snapshots of the shared maps as the script sees them. Only the keys the
-    // script changes are written back, so a slow script cannot overwrite what
-    // another message stored while it was running.
-    const gcmBefore = gcm?.toRecord();
-    const globalBefore = globalMapProxy?.toRecord();
     const context: SandboxContext = {
       ...base,
       channelMap: { ...mapState.channelMap },
       responseMap: { ...mapState.responseMap },
       connectorMap: { ...mapState.connectorMap },
       sourceMap: input.sourceMap,
-      ...(gcmBefore ? { globalChannelMap: gcmBefore } : {}),
-      ...(globalBefore ? { globalMap: globalBefore } : {}),
       ...(this.config.configMap ? { configMap: this.config.configMap } : {}),
       ...(extras ? { extras } : {}),
     };
     const log = new ScriptRunLog(at.script, this.config.scriptLog?.({ channelId: this.config.channelId, ...at }));
-    const result = await this.sandbox.execute(script, context, { ...this.execOptions, signal, log, builds: outboundTemplate ? 'tmp' : 'msg' });
-    // Before anything is waited for: what another message's script reads in that time has these changes.
+    const result = await runWithSharedMaps(
+      this.sandbox, script, context, { ...this.execOptions, signal, log, builds: outboundTemplate ? 'tmp' : 'msg' },
+      { globalChannelMap: this.config.globalChannelMap, globalMap: this.config.globalMapProxy },
+    );
     if (result.ok) {
       const updates = result.value.mapUpdates;
       applyMapChanges(mapState.channelMap, context.channelMap, updates.channelMap);
       applyMapChanges(mapState.responseMap, context.responseMap, updates.responseMap);
       applyMapChanges(mapState.connectorMap, context.connectorMap, updates.connectorMap);
-      if (gcm && gcmBefore) gcm.applyChanges(gcmBefore, updates.globalChannelMap);
-      if (globalMapProxy && globalBefore) globalMapProxy.applyChanges(globalBefore, updates.globalMap);
     }
     await this.storeScriptLog(at, log.run());
     return result;
