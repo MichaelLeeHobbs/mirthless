@@ -23,6 +23,7 @@ const store = {
   storeContent: vi.fn(),
   markProcessed: vi.fn(),
   enqueue: vi.fn(),
+  enqueueBehind: vi.fn(),
   loadContent: vi.fn(),
   dequeue: vi.fn(),
   release: vi.fn(),

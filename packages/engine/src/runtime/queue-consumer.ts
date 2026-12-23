@@ -23,6 +23,7 @@ export interface QueueConsumerConfig {
    */
   readonly rotate?: boolean | undefined;
   readonly batchSize: number;
+  /** After a poll that delivered all it took, the next comes at once. */
   readonly pollIntervalMs: number;
   /** Raised when a queued message is given up on (final ERROR), same as pipeline destination errors. */
   readonly onError?: AlertEventHandler | undefined;
@@ -117,9 +118,10 @@ export class QueueConsumer {
    * nothing is attempted until retryIntervalMs has passed, so an outage neither
    * reorders the queue nor burns through every message's retries in seconds.
    * With `rotate`, the wait applies only when every message in the batch failed.
+   * True when it took messages and none is to be retried, so more may wait.
    */
-  async poll(): Promise<void> {
-    if (Date.now() < this.retryNotBefore) return;
+  async poll(): Promise<boolean> {
+    if (Date.now() < this.retryNotBefore) return false;
 
     const rotate = this.config.rotate === true;
     const dequeueResult = await this.store.dequeue(
@@ -137,7 +139,7 @@ export class QueueConsumer {
         this.queueReadFailing = true;
         await this.alert(errorMessage);
       }
-      return;
+      return false;
     }
     this.queueReadFailing = false;
 
@@ -147,7 +149,7 @@ export class QueueConsumer {
     for (let i = 0; i < messages.length; i++) {
       if (this.stopRequested) {
         await this.putBack(messages.slice(i));
-        return;
+        return false;
       }
       const outcome = await this.processQueuedMessage(messages[i]!);
       if (outcome !== 'RETRY_LATER') continue;
@@ -155,11 +157,12 @@ export class QueueConsumer {
       if (rotate) continue;
       this.retryNotBefore = Date.now() + this.config.retryIntervalMs;
       await this.putBack(messages.slice(i + 1));
-      return;
+      return false;
     }
     if (failed > 0 && failed === messages.length) {
       this.retryNotBefore = Date.now() + this.config.retryIntervalMs;
     }
+    return messages.length > 0 && failed === 0;
   }
 
   /** Without counting an attempt: none was made, or a halt ended it. */
@@ -170,25 +173,30 @@ export class QueueConsumer {
     }
   }
 
-  private schedulePoll(): void {
+  /**
+   * What comes in while messages wait goes on the queue too (D-469), so one that took a batch per
+   * interval would never empty again on a channel that gets more than that.
+   */
+  private schedulePoll(delayMs = this.config.pollIntervalMs): void {
     if (!this.running) return;
     this.timer = setTimeout(() => {
-      this.inFlight = this.pollSafely().finally(() => {
+      this.inFlight = this.pollSafely().then((mayHaveMore) => {
         this.inFlight = null;
-        this.schedulePoll();
+        this.schedulePoll(mayHaveMore ? 0 : undefined);
       });
-    }, this.config.pollIntervalMs);
+    }, delayMs);
   }
 
   /** A poll that throws must not end the polling loop or go unreported. */
-  private async pollSafely(): Promise<void> {
+  private async pollSafely(): Promise<boolean> {
     try {
-      await this.poll();
+      return await this.poll();
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       const errorMessage = `Queued destination ${String(this.config.metaDataId)} poll failed: ${message}`;
       this.reportRetriedRead('poll', errorMessage, e);
       await this.alert(errorMessage).catch(() => undefined);
+      return false;
     }
   }
 

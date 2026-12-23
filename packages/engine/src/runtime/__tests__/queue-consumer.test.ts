@@ -33,6 +33,7 @@ function makeStore(): MessageStore {
     storeContent: vi.fn().mockResolvedValue(ok(undefined)),
     markProcessed: vi.fn().mockResolvedValue(ok(undefined)),
     enqueue: vi.fn().mockResolvedValue(ok(undefined)),
+    enqueueBehind: vi.fn().mockResolvedValue(ok(false)),
     // SENT content; no stored variables (content type 10) unless a test says so.
     loadContent: vi.fn().mockImplementation(async (_c: string, _m: number, _d: number, contentType: number) => ok(contentType === 5 ? 'test content' : null)),
     incrementStats: vi.fn().mockResolvedValue(ok(undefined)),
@@ -976,6 +977,39 @@ describe('QueueConsumer', () => {
       vi.useRealTimers();
 
       expect((store.dequeue as ReturnType<typeof vi.fn>).mock.calls.length).toBe(polls);
+    });
+
+    describe('the next poll (#568)', () => {
+      beforeEach(() => { vi.useFakeTimers(); });
+      afterEach(() => { vi.useRealTimers(); });
+
+      const waiting = (messageId: number): Result<unknown> => ok([{ channelId: 'ch', messageId, metaDataId: 1, sendAttempts: 0 }]);
+
+      it('comes at once after one that delivered what it took, and after the interval when the queue is empty', async () => {
+        const store = makeStore();
+        (store.dequeue as Mock).mockResolvedValueOnce(waiting(10)).mockResolvedValueOnce(waiting(11));
+        const sendFn = makeSendFn();
+        consumer = new QueueConsumer(makeConfig({ pollIntervalMs: 1_000 }), store, sendFn);
+        consumer.start();
+
+        await vi.advanceTimersByTimeAsync(1_010);
+        expect(sendFn).toHaveBeenCalledTimes(2);
+        expect(store.dequeue).toHaveBeenCalledTimes(3);
+
+        await vi.advanceTimersByTimeAsync(900);
+        expect(store.dequeue).toHaveBeenCalledTimes(3);
+      });
+
+      it('comes after the interval when one failed', async () => {
+        const store = makeStore();
+        (store.dequeue as Mock).mockResolvedValue(waiting(10));
+        const sendFn: SendToDestination = vi.fn().mockResolvedValue(fail('Connection refused'));
+        consumer = new QueueConsumer(makeConfig({ pollIntervalMs: 1_000, retryIntervalMs: 0, retryCount: 0 }), store, sendFn);
+        consumer.start();
+
+        await vi.advanceTimersByTimeAsync(1_900);
+        expect(sendFn).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('keeps polling after a poll throws, and raises an alert', async () => {

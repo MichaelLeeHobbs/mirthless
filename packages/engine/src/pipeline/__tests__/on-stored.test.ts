@@ -24,6 +24,7 @@ async function run(input: Partial<PipelineInput>, storing: Result<unknown> = ok(
     storeContent: done,
     markProcessed: done,
     enqueue: done,
+    enqueueBehind: async () => ok(false),
     loadContent: vi.fn().mockResolvedValue(ok(null)),
     incrementStats: done,
     dequeue: vi.fn().mockResolvedValue(ok([])),
