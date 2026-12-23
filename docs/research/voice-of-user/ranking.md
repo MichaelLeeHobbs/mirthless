@@ -9,7 +9,7 @@ Rank is by demand score only. Call: build, have (already ours), consider, partne
 | Rank | ID | Theme | Score | Status | Note |
 |---|---|---|---|---|---|
 | 2 | CON4 | HTTP connector flexibility: multipart, headers, binary, status codes, paths, gzip | 56.4 | Partial | #342. matchSubpaths done (D-243); methods, reply status and headers, multipart and binary open. gzip request bodies are read and binary ones kept as base64 (D-334). |
-| 4 | SCR4 | Thin standard library: dates/timezones, hashing, base64, UUID, identifiers, PDF | 55.3 | Partial | #343, N9. Scripts have no base64, hash, UUID or date helpers. A documented, typed helper library is the most-built community workaround. |
+| 4 | SCR4 | Thin standard library: dates/timezones, hashing, base64, UUID, identifiers, PDF | 55.3 | Partial | #343, N9. Dates, base64, hex, SHA-256, UUID: done, typed and documented (D-530). Open: identifiers, PDF. A helper library is the most-built community workaround. |
 | 5 | PERF1 | Throughput and memory: large messages, OOM, benchmarks | 55.2 | Partial | Published soak baseline; server stalls under load (#257), worker threads (#348) and streaming large payloads (batch files: #192) open. |
 | 6 | SEC1 | Unpatched dependencies and CVEs; slow security fixes; disclosure process | 54 | Partial | #341. Dependency audit in CI, Dependabot and SECURITY.md exist; SBOM, image scan, scheduled audit and a CVE list per release open. |
 | 7 | UPG2 | Upgrades break channels, plugins and settings; no rollback | 54 | Partial | Upgrade and rollback tests per release: #340. A check that a usable pre-upgrade backup exists: #363. Deprecation notes are not planned in an issue. |
@@ -57,7 +57,7 @@ Rank is by demand score only. Call: build, have (already ours), consider, partne
 | 58 | SCR8 | Variable maps and the message model are confusing | 36.2 | Partial | Docs plus typings: one page that says which map lives where and for how long. |
 | 60 | OPS2 | Version history, diff and rollback | 36.1 | Partial | #337. Revisions stored; diff viewer and restore UI open (v1.1). Paid in Mirth. |
 | 61 | CON5 | Outbound auth: OAuth2 with token refresh, SMART, digest, proxy credentials | 36 | Missing | B10 credential vault. Blocks the FHIR/cloud direction. |
-| 62 | SCR5 | Iterating and editing repeating segments and fields | 35.9 | Partial | Top Stack Overflow theme by views. Script helpers: #343. Iterator step: N11. Examples open. |
+| 62 | SCR5 | Iterating and editing repeating segments and fields | 35.9 | Partial | Top Stack Overflow theme by views. Script helpers with examples: done (#343, D-530). Iterator step: N11. |
 | 63 | DT10 | Batch files (FHS/BHS), split and aggregate | 35.8 | Partial | HL7 batch split done (D-254), but whole files are held in memory (#192); aggregator is B9. |
 | 64 | SEC6 | Encrypt secrets and data at rest; vault integration | 35.8 | Partial | Content encryption exists; encrypt connector credentials; env/vault references. |
 | 65 | MON2 | Alert delivery and escalation: webhook, Slack, PagerDuty, throttling, templates | 35.4 | Partial | Email and a channel action work. Webhook (covers Slack/Teams/PagerDuty) and retries: #336. Escalation has no issue. |

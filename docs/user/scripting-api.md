@@ -237,6 +237,7 @@ The returned object exposes:
 | `messageControlId` | MSH-10 control ID (read-only). Follows edits to `MSH.10`. |
 | `getSegmentCount(name)` | Number of segments with the given name. |
 | `getSegmentString(name, index?)` | Raw string of the Nth segment (default first). |
+| `segments(name?)`, `groups(start, { until }?)`, `repetitions(field)`, `insertSegment(segment, place?)` | The segments, groups of segments and repetitions as objects to go through, change, copy and remove. See [Script helpers](script-helpers.md#segments-groups-and-repetitions). |
 
 `set` and `setText` throw for a field number above 1,000, or a repetition, component or subcomponent above 65,536: everything before it would be written out empty. X12's `set` has the same limits.
 
@@ -256,6 +257,14 @@ MSH-10 and echoes the original MSH-10 whole in MSA-2.
 ```js
 const ack = createACK(rawData, 'AA');
 $r('ack', ack); // expose it to the response
+```
+
+## Dates, encodings, hashes and UUIDs
+
+`Dates`, `Base64`, `Hex`, `Hash` and `newUUID()` are in every script. [Script helpers](script-helpers.md) describes them, with the Mirth call each one replaces.
+
+```js
+const seen = Dates.convert(msg.get('PV1.44'), 'yyyyMMddHHmm', 'yyyy-MM-dd HH:mm', { zone: 'America/Chicago', toZone: 'UTC', ignoreRest: true });
 ```
 
 ## Optional IO bridges

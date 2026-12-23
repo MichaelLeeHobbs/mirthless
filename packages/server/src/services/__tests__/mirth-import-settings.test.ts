@@ -132,6 +132,26 @@ describe('an export with Mirth\'s default settings', () => {
   });
 });
 
+describe('MIG-SCR-04: the time zone of local times', () => {
+  const zoneOf = (script: string): string[] => warningsWith(convert({ source: { transformer: { elements: jsStep(script) } } }), 'time zone');
+
+  it.each(["DateUtil.getCurrentDate('yyyyMMdd')", 'new Date().getHours()', "new java.text.SimpleDateFormat('HH')", 'java.util.Calendar.getInstance()', 'new GregorianCalendar()', 'new java.sql.Timestamp(0)', 'org.joda.time.DateTime.now()'])('is named once for a file whose script has %s', (script) => {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const warnings = zoneOf(script);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(`in this server's time zone, ${here};`);
+  });
+
+  it('is named for a code template too', () => {
+    const library = '<codeTemplateLibraries><codeTemplateLibrary version="4.5.0"><id>l</id><name>L</name><codeTemplates><codeTemplate version="4.5.0"><name>today</name><properties><type>FUNCTION</type><code>function today() { return new Date(); }</code></properties></codeTemplate></codeTemplates></codeTemplateLibrary></codeTemplateLibraries>';
+    expect(warningsWith(convert({ exportData: library }), 'time zone')).toHaveLength(1);
+  });
+
+  it('is not named for a file without one', () => {
+    expect(zoneOf("logger.info('Dated candidate');")).toEqual([]);
+  });
+});
+
 describe('response transformers', () => {
   it('carries the enabled JavaScript steps, in order, as the destination\'s response transformer, and says what differs', () => {
     const result = convert({ destinations: [{ response: { elements: jsStep('second();', 1) + jsStep('first();', 0) } }] });

@@ -1,7 +1,7 @@
 // Mirth settings GalvaniGraph has no equivalent of (D-301): named in the preview, and holding the
 // channel where running without them would lose or change data nobody chose to.
 
-import { isPlainObject } from '@galvanigraph/core-util';
+import { isPlainObject, serverTimeZone } from '@galvanigraph/core-util';
 import { connectorType } from './mirth-connectors.js';
 import { filterOf, scriptElements } from './mirth-steps.js';
 import { destinationGroup, getBoolean, getNestedRecord, getString, sourceGroup, stringEntries, toRecordList } from './mirth-xml.js';
@@ -255,6 +255,15 @@ export function isMirthDefaultScript(script: string): boolean {
 }
 
 const CARRIED_EXPORT_DATA: ReadonlySet<string> = new Set(['metadata', 'codeTemplateLibraries']);
+
+/** What a Mirth script reads the clock, or a date without a zone, with. */
+const USES_LOCAL_TIME = /\bDateUtil\b|\bnew\s+Date\b|\bDate\.parse\b|\bSimpleDateFormat\b|\bjava\.(?:util\.(?:Date|Calendar)|sql\.(?:Date|Timestamp)|time)\b|\b(?:GregorianCalendar|FastDateFormat|DateFormatUtils)\b|\borg\.joda\.time\b|\bCalendar\.getInstance\b/;
+
+/** Mirth's scripts and these ones both use the zone of their server, and an export does not say which that was. */
+export function timeZoneWarnings(scripts: readonly string[]): string[] {
+  if (!scripts.some((script) => USES_LOCAL_TIME.test(script))) return [];
+  return [`Scripts of this file use local dates and times. Here they are in this server's time zone, ${serverTimeZone() ?? 'UTC'}; when the Mirth server is in another one, start this server with TZ set to that zone, or every such time is off by the difference`];
+}
 
 export function exportDataWarnings(mirthChannel: Record<string, unknown>, channelName: string): string[] {
   const sections = sectionsOf(getNestedRecord(mirthChannel, 'exportData') ?? {}, CARRIED_EXPORT_DATA);

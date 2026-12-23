@@ -7,7 +7,7 @@ const MB = 2 ** 20;
 
 function info(overrides: { [K in keyof SystemInfo]?: Partial<SystemInfo[K]> } = {}): SystemInfo {
   return {
-    server: { version: '0.1.0', nodeVersion: 'v24.1.0', env: 'production', pid: 42, uptime: 93_784, startedAt: '2026-10-26T10:00:00.000Z', hostname: 'mirth-01', ...overrides.server },
+    server: { version: '0.1.0', nodeVersion: 'v24.1.0', env: 'production', pid: 42, uptime: 93_784, startedAt: '2026-10-26T10:00:00.000Z', hostname: 'mirth-01', timeZone: 'America/Chicago', ...overrides.server },
     os: { platform: 'linux', release: '6.8.0', arch: 'x64', cpus: 8, loadAverage: [0.5, 0.4, 0.3], totalMemory: 16 * GB, freeMemory: 8 * GB, ...overrides.os },
     memory: { rss: 512 * MB, heapUsed: 200 * MB, heapTotal: 300 * MB, heapLimit: 4 * GB, external: 12 * MB, ...overrides.memory },
     engine: { deployed: 4, started: 4, stopped: 0, paused: 0, ...overrides.engine },
@@ -138,6 +138,7 @@ describe('diagnosticsText', () => {
   it('summarises every section on one line each', () => {
     const text = diagnosticsText(info(), now);
     expect(text).toContain('GalvaniGraph system information (2026-10-27T12:00:00.000Z)');
+    expect(text).toContain('Node.js v24.1.0 · time zone America/Chicago');
     expect(text).toContain('Database   connected · PostgreSQL 17.2 · 3.2 ms · 2.0 GB');
     expect(text).toContain('load 0.50 / 0.40 / 0.30');
     expect(text).toContain('pid 42 on mirth-01');
