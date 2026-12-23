@@ -13,6 +13,8 @@ export const STARTUP_STEP = {
   CHANNEL_REDEPLOY: 'channel-redeploy',
   /** Keeps audit_log's month partitions ahead (D-312); server.ts reruns it daily. */
   AUDIT_PARTITIONS: 'audit-partitions',
+  /** Deletes the collection records whose life is over (D-499); server.ts reruns it daily. */
+  EXPIRED_RECORDS: 'expired-records',
 } as const;
 export type StartupStepName = typeof STARTUP_STEP[keyof typeof STARTUP_STEP];
 
@@ -51,6 +53,7 @@ export interface StartupDeps {
   readonly applySettings: () => Promise<void>;
   readonly redeployChannels: () => Promise<Result<void>>;
   readonly ensureAuditPartitions: () => Promise<Result<void>>;
+  readonly deleteExpiredRecords: () => Promise<Result<void>>;
 }
 
 /**
@@ -80,6 +83,7 @@ export async function runStartupSteps(deps: StartupDeps): Promise<void> {
       return deps.redeployChannels();
     }),
     runStep(deps, STARTUP_STEP.AUDIT_PARTITIONS, deps.ensureAuditPartitions),
+    runStep(deps, STARTUP_STEP.EXPIRED_RECORDS, deps.deleteExpiredRecords),
   ]);
 }
 

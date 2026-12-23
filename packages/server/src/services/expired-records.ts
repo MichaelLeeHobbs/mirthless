@@ -1,18 +1,15 @@
-import { errorInfo } from '@galvanigraph/core-util';
-import { tryCatch } from 'stderr-lib';
+import { tryCatch, type Result } from 'stderr-lib';
 import { sql } from 'drizzle-orm';
 import { db } from '../lib/db.js';
+import { emitEvent } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 
 const BATCH_ROWS = 1_000;
 
-export interface ExpiredPrune {
+export interface ExpiredRecords {
   readonly deleted: number;
   /** The number deleted, by collection id. */
   readonly byCollection: Readonly<Record<string, number>>;
-  /** False when the time was up first, or it failed. */
-  readonly complete: boolean;
-  readonly failed: boolean;
 }
 
 /**
@@ -36,10 +33,9 @@ async function deleteBatch(now: string): Promise<readonly string[]> {
   return rows.map((row) => row.collection_id);
 }
 
-/** Never rejects: what was deleted before a failure is in the result. */
-export async function pruneExpiredRecords(budgetMs: number): Promise<ExpiredPrune> {
-  const started = Date.now();
-  const now = new Date(started).toISOString();
+/** What was deleted before a failure is in the event, the failure in the result. */
+export async function deleteExpiredRecords(): Promise<Result<ExpiredRecords>> {
+  const now = new Date().toISOString();
   const byCollection: Record<string, number> = {};
   let deleted = 0;
   const run = await tryCatch(async () => {
@@ -47,12 +43,19 @@ export async function pruneExpiredRecords(budgetMs: number): Promise<ExpiredPrun
       const batch = await deleteBatch(now);
       deleted += batch.length;
       for (const id of batch) byCollection[id] = (byCollection[id] ?? 0) + 1;
-      // As it goes: a server that is stopped meanwhile does not get to the event.
-      if (batch.length > 0) logger.warn({ deleted, byCollection }, 'Data pruner deleted expired collection records');
-      if (batch.length < BATCH_ROWS) return true;
-      if (Date.now() - started >= budgetMs) return false;
+      // As it goes, and at WARN, which production may be cut down to: a server that is stopped meanwhile does not get to the event.
+      if (batch.length > 0) logger.warn({ deleted, byCollection }, 'Deleted expired collection records');
+      if (batch.length < BATCH_ROWS) return { deleted, byCollection };
     }
   });
-  if (!run.ok) logger.error({ ...errorInfo(run.error), deleted }, 'Data pruner could not delete every expired collection record');
-  return { deleted, byCollection, complete: run.ok && run.value, failed: !run.ok };
+  if (deleted > 0) {
+    emitEvent({
+      level: run.ok ? 'INFO' : 'ERROR',
+      name: 'EXPIRED_RECORDS_DELETED',
+      outcome: run.ok ? 'SUCCESS' : 'FAILURE',
+      userId: null, channelId: null, serverId: null, ipAddress: null,
+      attributes: { deleted, byCollection },
+    });
+  }
+  return run;
 }

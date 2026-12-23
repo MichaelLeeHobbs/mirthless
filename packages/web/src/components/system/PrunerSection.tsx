@@ -18,25 +18,20 @@ import { PERMISSION } from '../../lib/permissions.js';
 interface PrunedCounts {
   readonly channelsPruned: number;
   readonly totalDeleted: number;
-  readonly expiredRecordsDeleted: number;
 }
 
-function countsText({ channelsPruned, totalDeleted, expiredRecordsDeleted }: PrunedCounts): string {
-  return `${String(channelsPruned)} channels pruned, ${String(totalDeleted)} messages and ${String(expiredRecordsDeleted)} expired collection records deleted`;
+function countsText({ channelsPruned, totalDeleted }: PrunedCounts): string {
+  return `${String(channelsPruned)} channels pruned, ${String(totalDeleted)} messages deleted`;
 }
 
 type RunResult = NonNullable<ReturnType<typeof useRunPrunerNow>['data']>;
 
-function leftText({ failedChannelIds, expiredRecordsFailed, expiredRecordsComplete }: RunResult): string {
-  const sentences: string[] = [];
-  if (failedChannelIds.length > 0) sentences.push(`Pruning failed for ${String(failedChannelIds.length)} channels; see the server log.`);
-  if (expiredRecordsFailed) sentences.push('Not every expired collection record could be deleted; see the server log.');
-  else if (!expiredRecordsComplete) sentences.push('There were more expired collection records than it had time for. The next run goes on with the rest.');
-  return sentences.length === 0 ? '' : `. ${sentences.join(' ')}`;
+function failedText({ failedChannelIds }: RunResult): string {
+  return failedChannelIds.length === 0 ? '' : `. Pruning failed for ${String(failedChannelIds.length)} channels; see the server log.`;
 }
 
 function isFailed(run: RunResult & { readonly failed?: boolean }): boolean {
-  return run.failed === true || run.failedChannelIds.length > 0 || run.expiredRecordsFailed;
+  return run.failed === true || run.failedChannelIds.length > 0;
 }
 
 export function PrunerSection(): ReactNode {
@@ -147,7 +142,7 @@ export function PrunerSection(): ReactNode {
 
       {runNowMutation.isSuccess && (
         <Alert severity={isFailed(runNowMutation.data) ? 'error' : 'info'} sx={{ mb: 2 }}>
-          Pruner run: {countsText(runNowMutation.data)}{leftText(runNowMutation.data)}
+          Pruner run: {countsText(runNowMutation.data)}{failedText(runNowMutation.data)}
         </Alert>
       )}
 
@@ -165,7 +160,7 @@ export function PrunerSection(): ReactNode {
             Last run: {new Date(status.lastRunResult.completedAt).toLocaleString()}
           </Typography>
           <Typography variant="body2" sx={{ color: isFailed(status.lastRunResult) ? 'error.main' : 'text.secondary' }}>
-            {status.lastRunResult.failed ? 'The run failed. See the server log.' : `${countsText(status.lastRunResult)}${leftText(status.lastRunResult)}`}
+            {status.lastRunResult.failed ? 'The run failed. See the server log.' : `${countsText(status.lastRunResult)}${failedText(status.lastRunResult)}`}
           </Typography>
         </Box>
       )}
@@ -173,7 +168,7 @@ export function PrunerSection(): ReactNode {
       <ConfirmDialog
         open={confirming}
         title="Run the data pruner now?"
-        message="It deletes the old messages of every channel that has pruning on, deleted ones too, and the records of every collection that have expired. This cannot be undone."
+        message="It deletes the old messages of every channel that has pruning on, deleted ones too. This cannot be undone."
         confirmLabel="Run pruner"
         severity="error"
         onConfirm={handleRunNow}

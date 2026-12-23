@@ -27,7 +27,7 @@
 
 ## Run Now
 - [ ] POST /api/v1/admin/prune triggers immediate pruning
-- [ ] Returns pruning result (channelsPruned, totalDeleted, expiredRecordsDeleted)
+- [ ] Returns pruning result (channelsPruned, totalDeleted)
 - [ ] Works regardless of schedule enabled/disabled state
 
 ## UI - Pruner Section

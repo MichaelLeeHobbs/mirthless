@@ -27,7 +27,7 @@ export const collectionRecords = pgTable('collection_records', {
   fields: jsonb('fields').notNull().$type<Record<string, string | number | boolean>>(),
   /** Opaque stored value — scripts parse it. */
   payload: text('payload'),
-  /** From then on scripts do not find the record, and the pruner may remove it; null = never. */
+  /** From then on scripts do not find the record, and the daily cleanup deletes it; null = never. */
   expireAt: timestamp('expire_at', { withTimezone: true }),
   /** A script's write raises it too, so that no person saves over that unseen (D-442). */
   revision: integer('revision').notNull().default(1),
@@ -37,7 +37,7 @@ export const collectionRecords = pgTable('collection_records', {
   index('collection_records_fields_idx').using('gin', table.fields),
   // Newest-wins hot path: exact key group then newest first.
   index('collection_records_created_idx').on(table.collectionId, table.createdAt.desc()),
-  // Pruner scan over expiring rows only.
+  // For the daily cleanup: expiring rows only.
   index('collection_records_expire_idx').on(table.expireAt).where(sql`expire_at is not null`),
 ]);
 

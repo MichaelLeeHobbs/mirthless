@@ -841,7 +841,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
                       },
                       startup: {
                         type: 'object',
-                        properties: { failedSteps: { type: 'array', items: { type: 'string', enum: ['queue', 'pruner-scheduler', 'channel-redeploy', 'audit-partitions'] } } },
+                        properties: { failedSteps: { type: 'array', items: { type: 'string', enum: ['queue', 'pruner-scheduler', 'channel-redeploy', 'audit-partitions', 'expired-records'] } } },
                       },
                     },
                   },
@@ -1237,7 +1237,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             engine: { type: 'object', properties: { deployedChannels: { type: 'integer' } } },
             startup: {
               type: 'object',
-              description: 'Startup steps that failed (queue, pruner-scheduler, channel-redeploy). Any failure makes the status degraded.',
+              description: 'Startup steps that failed (queue, pruner-scheduler, channel-redeploy, audit-partitions, expired-records). Any failure makes the status degraded.',
               properties: {
                 failed: {
                   type: 'array',
