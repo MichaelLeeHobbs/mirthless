@@ -6,6 +6,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { isMissing, resolveWithinRoots, type FileRoots } from '../file/file-roots.js';
+import { versionOf } from '../file/file-version.js';
 import { writeWithinRoots } from '../file/file-write.js';
 import { retryWhileInUse } from '../file-in-use.js';
 import { errorInfo, type ConnectorLogger } from '../logger.js';
@@ -97,6 +98,20 @@ export class PendingAssociations {
       mtimeMs: await fs.stat(path.join(dir, name)).then((stat) => stat.mtimeMs, () => 0),
     })));
     return lists.sort((a, b) => a.mtimeMs - b.mtimeMs).map(({ id }) => id);
+  }
+
+  /** Remove the lists last written before then, and say how many. */
+  async forget(before: Date): Promise<number> {
+    const dir = await this.directory();
+    let forgotten = 0;
+    for (const id of await this.ids()) {
+      const list = path.join(dir, `${id}${EXTENSION}`);
+      const old = ((await versionOf(list))?.modifyTime ?? Infinity) < before.getTime();
+      if (!old) continue;
+      await retryWhileInUse(() => fs.rm(list, { force: true }));
+      forgotten += 1;
+    }
+    return forgotten;
   }
 
   /** Take a list in hand and read it. Null when it is in hand already, or gone. */

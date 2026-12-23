@@ -141,6 +141,12 @@ export {
 export {
   DicomReceiver,
   DicomDispatcher,
+  actOnImage,
+  forgetWaitingAssociations,
+  imagesStay,
+  storedImages,
+  type ImageSettings,
+  type WantedImages,
   DICOM_POST_ACTION,
   DICOM_DISPATCH_MODE,
   type DicomReceiverConfig,
