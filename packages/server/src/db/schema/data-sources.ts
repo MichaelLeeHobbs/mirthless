@@ -1,12 +1,13 @@
 // Scripts query these through dbQuery(); see docs/design/11-datasources.md.
 
+import type { DbDriver } from '@galvanigraph/core-models';
 import { pgTable, uuid, varchar, text, integer, boolean, timestamp } from 'drizzle-orm/pg-core';
 
 export const dataSources = pgTable('data_sources', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: varchar('name', { length: 255 }).notNull().unique(),
   description: text('description').notNull().default(''),
-  driver: varchar('driver', { length: 32 }).notNull().default('postgres'),
+  driver: varchar('driver', { length: 32 }).$type<DbDriver>().notNull().default('postgres'),
   host: varchar('host', { length: 255 }).notNull(),
   port: integer('port').notNull().default(5432),
   database: varchar('database', { length: 255 }).notNull(),

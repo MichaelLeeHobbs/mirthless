@@ -10,7 +10,7 @@ import { lightTheme } from '../../styles/theme.js';
 
 let granted: readonly string[] = [];
 let channelDeleted = false;
-const CHANNEL = { name: 'ADT', inboundDataType: 'HL7V2', destinations: [], transformers: [] as readonly unknown[], encryptData: false };
+const CHANNEL = { name: 'ADT', inboundDataType: 'HL7V2', destinations: [], metadataColumns: [], transformers: [] as readonly unknown[], encryptData: false };
 let channel = CHANNEL;
 const idle = (): Record<string, unknown> => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
 const ERRORED = { channelId: 'c1', channelName: 'ADT', messageId: 7, status: 'ERROR', receivedAt: '2026-11-15T10:00:00Z' };
@@ -25,7 +25,7 @@ vi.mock('../../hooks/use-messages.js', async (importOriginal) => ({
 }));
 vi.mock('../../hooks/use-socket.js', () => ({ useSocketEvent: vi.fn(), useSocketRoom: vi.fn(), useThrottledSocketEvent: vi.fn() }));
 vi.mock('../../hooks/use-message-actions.js', () => ({ useReprocessMessage: idle, useBulkDeleteMessages: idle }));
-vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false }) }));
+vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false, cut: null }) }));
 vi.mock('../../hooks/use-cross-channel-search.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/use-cross-channel-search.js')>()),
   useCrossChannelSearch: () => ({ data: { items: [ERRORED], total: 1 }, isLoading: false, isFetching: false, error: null, refetch: vi.fn() }),

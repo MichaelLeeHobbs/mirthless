@@ -67,7 +67,7 @@ describe('MessageExportController.exportMessages', () => {
 
     const body = String(vi.mocked(res.send).mock.calls[0]?.[0]);
     expect(body).toMatch(/^# GalvaniGraph export\r\n/);
-    expect(body).toContain('# audit record: 41\r\n# reason: Quarterly review\r\nCSV_BODY');
+    expect(body).toContain('# audit record: 41\r\n# reason: Quarterly review\r\n# complete: all 1 that matched\r\nCSV_BODY');
   });
 
   it('wraps the JSON rows with the export header', async () => {
@@ -80,6 +80,21 @@ describe('MessageExportController.exportMessages', () => {
     const parsed = JSON.parse(String(vi.mocked(res.send).mock.calls[0]?.[0])) as { export: Record<string, unknown>; messages: unknown[] };
     expect(parsed.export).toMatchObject({ auditRecordId: 41, reason: 'Quarterly review', exportedBy: 'user-5' });
     expect(parsed.messages).toEqual([{ messageId: 1 }]);
+  });
+
+  it('MSG-EXP-02: says in either file, and in the answer, that it holds fewer messages than matched (#842)', async () => {
+    mockService.collect.mockResolvedValue({ ok: true, value: { ...okData, total: 23456, truncated: true }, error: null });
+    mockService.toJson.mockReturnValueOnce('[]');
+    const csv = makeRes();
+    const json = makeRes();
+
+    await MessageExportController.exportMessages(makeReq({ format: 'csv', includeContent: false, reason: 'Review' }), csv);
+    await MessageExportController.exportMessages(makeReq({ format: 'json', includeContent: false, reason: 'Review' }), json);
+
+    expect(String(vi.mocked(csv.send).mock.calls[0]?.[0])).toContain('# INCOMPLETE: the newest 1 of 23456 that matched\r\n');
+    expect(JSON.parse(String(vi.mocked(json.send).mock.calls[0]?.[0]))).toMatchObject({ export: { matched: 23456, exported: 1 } });
+    expect(csv.setHeader).toHaveBeenCalledWith('X-Export-Matched', '23456');
+    expect(csv.setHeader).toHaveBeenCalledWith('X-Export-Truncated', 'true');
   });
 
   it('sends no file when the export cannot be recorded', async () => {

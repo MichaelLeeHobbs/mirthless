@@ -27,7 +27,7 @@ const messageId = (name: string): number => 1000 + rows.indexOf(name);
 
 function answer(path: string): unknown {
   if (path === '/collections/k1') return COLLECTION;
-  if (path === '/channels/c1') return { id: 'c1', name: 'ADT in', destinations: [], encryptData: false };
+  if (path === '/channels/c1') return { id: 'c1', name: 'ADT in', destinations: [], metadataColumns: [], encryptData: false };
   if (path === '/channels/statistics') return [];
   const url = new URL(path, 'http://server.test');
   const number = (name: string): number => Number(url.searchParams.get(name));

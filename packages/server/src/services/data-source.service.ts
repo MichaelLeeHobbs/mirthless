@@ -1,6 +1,6 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { eq, asc } from 'drizzle-orm';
-import { changedLoginFields, type CreateDataSourceInput, type UpdateDataSourceInput } from '@galvanigraph/core-models';
+import { changedLoginFields, DRIVER_VENDOR, type CreateDataSourceInput, type DbDriver, type TestDataSourceInput, type UpdateDataSourceInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
@@ -19,7 +19,7 @@ export interface DataSourceSummary {
   readonly id: string;
   readonly name: string;
   readonly description: string;
-  readonly driver: string;
+  readonly driver: DbDriver;
   readonly host: string;
   readonly port: number;
   readonly database: string;
@@ -31,15 +31,6 @@ export interface DataSourceSummary {
   readonly maxRows: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
-}
-
-export interface TestConnectionInput {
-  readonly host: string;
-  readonly port: number;
-  readonly database: string;
-  readonly user: string;
-  readonly password: string;
-  readonly tls: boolean;
 }
 
 function toSummary(row: typeof dataSources.$inferSelect): DataSourceSummary {
@@ -144,6 +135,7 @@ export class DataSourceService {
         const updates: Record<string, unknown> = { updatedAt: new Date() };
         if (input.name !== undefined) updates['name'] = input.name;
         if (input.description !== undefined) updates['description'] = input.description;
+        if (input.driver !== undefined) updates['driver'] = input.driver;
         if (input.host !== undefined) updates['host'] = input.host;
         if (input.port !== undefined) updates['port'] = input.port;
         if (input.database !== undefined) updates['database'] = input.database;
@@ -183,6 +175,7 @@ export class DataSourceService {
       if (!pw.ok) throw new ServiceError('CONFIG_ERROR', `Failed to decrypt data source credentials: ${pw.error.message}`);
       const resolved: PooledDataSource = {
         id: row.id,
+        driver: row.driver,
         host: row.host,
         port: row.port,
         database: row.database,
@@ -198,10 +191,10 @@ export class DataSourceService {
     });
   }
 
-  static async testConnection(input: TestConnectionInput): Promise<Result<void>> {
-    const { ConnectionPool } = await import('@galvanigraph/connectors');
+  static async testConnection(input: TestDataSourceInput): Promise<Result<void>> {
+    const { createPool } = await import('@galvanigraph/connectors');
     return tryCatch(async () => {
-      const pool = new ConnectionPool();
+      const pool = createPool(DRIVER_VENDOR[input.driver]);
       const created = await pool.create({
         host: input.host,
         port: input.port,

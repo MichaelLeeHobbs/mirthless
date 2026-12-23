@@ -314,11 +314,11 @@ export class ServerBackupService {
 }
 
 /**
- * The host before the password, which changing the host clears (D-332). The pruner is turned off before
+ * The mail server's host and CA before the password, which changing one of them clears (D-332, D-598). The pruner is turned off before
  * its time changes and on after it, so what is stored here stands in the way of neither (D-456).
  */
 function restoreRank({ key, value }: ServerBackup['settings'][number]): number {
-  if (key === 'smtp.host') return 0;
+  if (key === 'smtp.host' || key === 'smtp.ca_cert_id') return 0;
   if (key === PRUNER_ENABLED) return scheduleOf(value, null).enabled ? 2 : 0;
   return 1;
 }
