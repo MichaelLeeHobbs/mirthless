@@ -24,6 +24,19 @@ router.get(
 );
 
 router.get(
+  '/export/files',
+  requirePermission('channels:read'),
+  ChannelExportController.exportAllFiles
+);
+
+router.get(
+  '/:id/export/files',
+  requirePermission('channels:read'),
+  validate({ params: uuidParamsSchema }),
+  ChannelExportController.exportChannelFiles
+);
+
+router.get(
   '/:id/export',
   requirePermission('channels:read'),
   validate({ params: uuidParamsSchema }),

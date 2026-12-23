@@ -9,13 +9,14 @@ import {
 import { caseBytes } from '../channel-test/case-size.js';
 import { importedCases } from '../channel-test/imported-cases.js';
 import { channels, channelTestCases } from '../db/schema/index.js';
-import { db } from '../lib/db.js';
+import { db, type DbReader } from '../lib/db.js';
 import type { AuditContext } from '../lib/event-emitter.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { ServiceError } from '../lib/service-error.js';
 import { AuditService } from './audit.service.js';
 
 type CaseTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type WholeTestCase = ImportedTestCase & { readonly id: string };
 type CaseRow = typeof channelTestCases.$inferSelect;
 
 const SUMMARY = {
@@ -118,8 +119,8 @@ export class ChannelTestCaseService {
   }
 
   /** What a run or an export takes, by name. */
-  static async listWhole(channelId: string): Promise<Result<readonly (ImportedTestCase & { readonly id: string })[]>> {
-    return tryCatch(() => db
+  static async listWhole(channelId: string, reader: DbReader = db): Promise<Result<readonly WholeTestCase[]>> {
+    return tryCatch(() => reader
       .select({ id: channelTestCases.id, name: channelTestCases.name, description: channelTestCases.description, case: channelTestCases.case, expected: channelTestCases.expected })
       .from(channelTestCases).where(eq(channelTestCases.channelId, channelId)).orderBy(asc(channelTestCases.name)));
   }
