@@ -10,6 +10,9 @@ export const AUDIT_ACTION = {
   USER_LOGOUT: 'USER_LOGOUT',
   /** Changing one's own password was refused: a wrong current password, or the account locked, disabled or given another password. */
   PASSWORD_CHANGE_FAILED: 'PASSWORD_CHANGE_FAILED',
+  /** A signed-in person proved again who they are, before a change that gives access (D-631). */
+  REAUTHENTICATED: 'REAUTHENTICATED',
+  REAUTHENTICATION_FAILED: 'REAUTHENTICATION_FAILED',
   /** A guard refused a request, once a minute per caller, route and reason (D-314). */
   ACCESS_DENIED: 'ACCESS_DENIED',
   /** Written before the purge runs. */

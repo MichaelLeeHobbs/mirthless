@@ -6,6 +6,8 @@ export const SERVICE_ERRORS = {
   /** No credential, or one the server does not accept. */
   UNAUTHORIZED: 'UNAUTHORIZED',
   PASSWORD_CHANGE_REQUIRED: 'PASSWORD_CHANGE_REQUIRED',
+  /** Signed in, but the request needs a proof of who it is from the last minutes (D-631). */
+  REAUTH_REQUIRED: 'REAUTH_REQUIRED',
   FORBIDDEN: 'FORBIDDEN',
   SYSTEM_PROTECTED: 'SYSTEM_PROTECTED',
   SELF_ACTION: 'SELF_ACTION',

@@ -281,6 +281,13 @@
       "when": 1798051978095,
       "tag": "0039_jazzy_toxin",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798056278378,
+      "tag": "0040_early_timeslip",
+      "breakpoints": true
     }
   ]
 }

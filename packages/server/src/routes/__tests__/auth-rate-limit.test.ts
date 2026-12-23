@@ -5,6 +5,7 @@ vi.mock('../../controllers/auth.controller.js', () => ({
     login: vi.fn((_req, res) => { res.json({ ok: true }); }),
     refresh: vi.fn((_req, res) => { res.json({ ok: true }); }),
     logout: vi.fn((_req, res) => { res.json({ ok: true }); }),
+    reauthenticate: vi.fn((_req, res) => { res.json({ ok: true }); }),
   },
 }));
 
