@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -6,11 +6,10 @@ import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import Typography from '@mui/material/Typography';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import type { ScriptTestResult } from '@galvanigraph/core-models';
+import { GenerateAdtButton } from './GenerateAdtButton.js';
+import { ResultLines, ResultSection } from './ResultSection.js';
 import { TextEditor, type TextLanguage } from './TextEditor.js';
-import { useGenerateMessages } from '../../hooks/use-message-generator.js';
-import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 
 interface ScriptTestPanelProps {
   readonly dataType: string | undefined;
@@ -36,25 +35,6 @@ function sampleLanguage(dataType: string | undefined): TextLanguage {
   return 'plaintext';
 }
 
-function Section({ title, children }: { readonly title: string; readonly children: ReactNode }): ReactNode {
-  return (
-    <Box sx={{ mt: 1.5 }}>
-      <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary', textTransform: 'uppercase', letterSpacing: 0.4 }}>
-        {title}
-      </Typography>
-      {children}
-    </Box>
-  );
-}
-
-function Lines({ lines }: { readonly lines: readonly string[] }): ReactNode {
-  return (
-    <Box component="ul" sx={{ m: 0, mt: 0.5, p: 0, listStyle: 'none', fontFamily: FONT_FAMILY_MONO, fontSize: 12.5 }}>
-      {lines.map((line, i) => <li key={`${String(i)}-${line}`}>{line}</li>)}
-    </Box>
-  );
-}
-
 function Result({ result, dataType }: { readonly result: ScriptTestResult; readonly dataType: string | undefined }): ReactNode {
   const outcome = OUTCOME[result.outcome];
   const mapLines = Object.entries(result.maps).flatMap(([map, entries]) =>
@@ -74,7 +54,7 @@ function Result({ result, dataType }: { readonly result: ScriptTestResult; reado
       </Box>
       {result.error ? <Alert severity="error" sx={{ mt: 1, py: 0, '& .MuiAlert-message': { overflowWrap: 'anywhere' } }}>{result.error}</Alert> : null}
       {result.skipped.length > 0 ? (
-        <Section title="Not run (a test run has no side effects)"><Lines lines={result.skipped} /></Section>
+        <ResultSection title="Not run (a test run has no side effects)"><ResultLines lines={result.skipped} /></ResultSection>
       ) : null}
       {result.output !== null ? (
         <Box sx={{ mt: 1.5 }}>
@@ -82,20 +62,19 @@ function Result({ result, dataType }: { readonly result: ScriptTestResult; reado
         </Box>
       ) : null}
       {result.logs.length > 0 ? (
-        <Section title="Logger"><Lines lines={result.logs.map((l) => `${l.level.padEnd(5)} ${l.message}`)} /></Section>
+        <ResultSection title="Logger"><ResultLines lines={result.logs.map((l) => `${l.level.padEnd(5)} ${l.message}`)} /></ResultSection>
       ) : null}
-      {mapLines.length > 0 ? <Section title="Maps set"><Lines lines={mapLines} /></Section> : null}
+      {mapLines.length > 0 ? <ResultSection title="Maps set"><ResultLines lines={mapLines} /></ResultSection> : null}
       {result.destinations !== null ? (
-        <Section title="Goes to">
-          <Lines lines={result.destinations.length > 0 ? result.destinations : ['no destination']} />
-        </Section>
+        <ResultSection title="Goes to">
+          <ResultLines lines={result.destinations.length > 0 ? result.destinations : ['no destination']} />
+        </ResultSection>
       ) : null}
     </Box>
   );
 }
 
 export function ScriptTestPanel({ dataType, sample, onSampleChange, onRun, running, result, requestError }: ScriptTestPanelProps): ReactNode {
-  const generate = useGenerateMessages();
   return (
     <Box
       role="region"
@@ -109,18 +88,7 @@ export function ScriptTestPanel({ dataType, sample, onSampleChange, onRun, runni
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1, flexWrap: 'wrap' }}>
           <Typography variant="body2" sx={{ fontWeight: 600, flexGrow: 1 }}>Test run</Typography>
           {dataType === 'HL7V2' ? (
-            <Button
-              size="small"
-              startIcon={generate.isPending ? <CircularProgress size={14} /> : <AutoAwesomeIcon fontSize="small" />}
-              disabled={generate.isPending}
-              onClick={() => {
-                generate.mutate({ messageType: 'ADT_A01', count: 1 }, {
-                  onSuccess: (data) => { onSampleChange(data.messages[0] ?? ''); },
-                });
-              }}
-            >
-              Generate fake ADT
-            </Button>
+            <GenerateAdtButton onGenerated={onSampleChange} />
           ) : null}
           <Button
             size="small"

@@ -1,4 +1,4 @@
-import type { ApiKeyStatus } from '@galvanigraph/core-models';
+import type { ApiKeyStatus, TestVerdict } from '@galvanigraph/core-models';
 import { ROLE_FLAG } from './role-flags.js';
 
 /** Keys of `theme.palette.status`. */
@@ -79,5 +79,19 @@ export function eventOutcomeLevel(outcome: string): StatusLevel {
     case 'SUCCESS': return 'healthy';
     case 'FAILURE': return 'critical';
     default: return 'neutral';
+  }
+}
+
+/** A case that lacks something proves nothing, so it asks for attention as a failed one does not: the channel may be right. */
+export function testVerdictLevel(verdict: TestVerdict): StatusLevel {
+  switch (verdict) {
+    case 'PASSED': return 'healthy';
+    case 'FAILED': return 'critical';
+    case 'INCOMPLETE': return 'warning';
+    case 'NOT_RUN': return 'neutral';
+    default: {
+      const unknown: never = verdict;
+      return unknown;
+    }
   }
 }

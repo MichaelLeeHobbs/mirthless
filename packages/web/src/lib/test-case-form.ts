@@ -179,8 +179,6 @@ export function withMissing(form: TestCaseForm, missing: MissingFromCase): TestC
   };
 }
 
-export const missingCount = ({ calls, answers, configuration }: MissingFromCase): number => calls.length + answers.length + configuration.length;
-
 const isAt = (metaDataId: number | null, what: string) => (check: Pick<TestCheck, 'metaDataId' | 'what'>): boolean => check.metaDataId === metaDataId && check.what === what;
 
 export function withValue(checks: readonly TestCheck[], { metaDataId, what }: Pick<TestCheck, 'metaDataId' | 'what'>, value: unknown): readonly TestCheck[] {
@@ -195,7 +193,8 @@ export function withoutCheck(checks: readonly TestCheck[], { metaDataId, what }:
 
 const PLAIN_LABELS: Readonly<Record<string, string>> = {
   outcome: 'Outcome', 'reply.status': 'Status the sender gets', 'reply.response': 'Answer the sender gets',
-  status: 'Status', content: 'Content', response: 'Answer, after the response transformer',
+  status: 'Status', content: 'Content', response: 'Answer, after the response transformer', variables: 'Variables',
+  destination: 'Not in the channel',
 };
 
 export function checkLabel(what: string): string {
