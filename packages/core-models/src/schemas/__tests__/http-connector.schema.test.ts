@@ -135,6 +135,7 @@ describe('httpDestinationPropertiesSchema', () => {
     [{ url: 'http://lis', responseTimeout: 0 }],
     [{ url: 'http://lis', maxResponseBytes: 0 }],
     [{ url: 'http://lis', maxResponseBytes: 268_435_457 }],
+    [{ url: 'http://lis', responseTimeout: 2_147_483_648 }],
     [{ url: 'http://lis', scheme: 'FTP' }],
     [{ url: 'http://lis', tls: { caCertId: 'ca', serverCertId: 'srv' } }],
     [{ url: 'http://lis', tls: { ca: '-----BEGIN CERTIFICATE-----' } }],

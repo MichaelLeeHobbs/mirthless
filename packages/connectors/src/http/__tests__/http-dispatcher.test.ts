@@ -438,6 +438,17 @@ describe('HttpDispatcher', () => {
   });
 });
 
+it('ends a send to a partner that does not answer within responseTimeout', async () => {
+  const silent = await startPartner(() => undefined);
+  dispatcher = new HttpDispatcher(makeConfig({ url: silent.url, responseTimeout: 100 }));
+  await dispatcher.onStart();
+
+  const result = await dispatcher.send(makeMessage(), new AbortController().signal);
+  await silent.close();
+
+  expect(result.error?.message).toMatch(/timeout/);
+});
+
 describe('HttpDispatcher per-message values, parameters and Basic auth', () => {
   it('fills the URL, parameters and headers from the message variables and sends Basic credentials', async () => {
     mockServer = createMockServer(destPort);
