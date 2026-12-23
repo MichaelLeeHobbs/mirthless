@@ -222,6 +222,17 @@ describeMysql('DATABASE on a real MySQL', () => {
     expect(source.rows.filter((row) => row['id'] === 2)).toHaveLength(1);
   });
 
+  it('sends only the rows that a comment at the end of the query, which MySQL runs, leaves in (#816)', async () => {
+    const source = await start({
+      selectQuery: `SELECT id FROM ${TABLE} WHERE done = 0 /*!80000 AND id > 1 */ -- not the first`,
+      updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}`,
+    });
+
+    await expect.poll(doneIds).toEqual([2, 3]);
+    await stopSource(source);
+    expect(source.rows).toEqual([{ id: 2 }, { id: 3 }]);
+  });
+
   it('claims the rows of a query that asks for a share lock', async () => {
     const release = gate();
     const settings = (ids: string): Parameters<typeof start>[0] => ({

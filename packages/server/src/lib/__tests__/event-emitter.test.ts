@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const create = vi.fn().mockResolvedValue({ ok: true, value: undefined });
 vi.mock('../../services/event.service.js', () => ({ EventService: { create } }));
@@ -45,7 +46,7 @@ describe('emitSuccessEvent', () => {
 describe('emitAuditEvent', () => {
   it('writes the row to the audit log, not the events table', async () => {
     emitAuditEvent({ action: 'USER_LOGIN', outcome: 'SUCCESS', userId: 'user-1' });
-    await vi.waitFor(() => { expect(record).toHaveBeenCalledOnce(); });
+    await vi.waitFor(() => { expect(record).toHaveBeenCalledOnce(); }, UNIT_WAIT);
 
     expect(record).toHaveBeenCalledWith({ action: 'USER_LOGIN', outcome: 'SUCCESS', userId: 'user-1' });
     expect(create).not.toHaveBeenCalled();
@@ -54,12 +55,12 @@ describe('emitAuditEvent', () => {
   it('calls back once the record is written, and never for a lost one', async () => {
     const written = vi.fn();
     emitAuditEvent({ action: 'GLOBAL_MAP_READ', outcome: 'SUCCESS' }, written);
-    await vi.waitFor(() => { expect(written).toHaveBeenCalledOnce(); });
+    await vi.waitFor(() => { expect(written).toHaveBeenCalledOnce(); }, UNIT_WAIT);
 
     const lost = vi.fn();
     record.mockResolvedValueOnce({ ok: false, error: new Error('disk full') });
     emitAuditEvent({ action: 'GLOBAL_MAP_READ', outcome: 'SUCCESS' }, lost);
-    await vi.waitFor(() => { expect(warn).toHaveBeenCalled(); });
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalled(); }, UNIT_WAIT);
     expect(lost).not.toHaveBeenCalled();
   });
 
@@ -71,16 +72,16 @@ describe('emitAuditEvent', () => {
     emitAuditEvent({ action: 'USER_LOGOUT', outcome: 'SUCCESS' });
     emitAuditEvent({ action: 'USER_LOGOUT', outcome: 'SUCCESS' });
 
-    await vi.waitFor(() => { expect(lostAuditRecordCount()).toBe(before + 2); });
+    await vi.waitFor(() => { expect(lostAuditRecordCount()).toBe(before + 2); }, UNIT_WAIT);
   });
 
   it('logs a failed write at WARN and never throws to the caller', async () => {
     record.mockResolvedValueOnce({ ok: false, error: new Error('disk full') });
     expect(() => { emitAuditEvent({ action: 'USER_LOGOUT', outcome: 'SUCCESS' }); }).not.toThrow();
-    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.objectContaining({ errMsg: 'disk full', action: 'USER_LOGOUT' }), 'Failed to write audit record'); });
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.objectContaining({ errMsg: 'disk full', action: 'USER_LOGOUT' }), 'Failed to write audit record'); }, UNIT_WAIT);
 
     record.mockRejectedValueOnce(new Error('pool closed'));
     emitAuditEvent({ action: 'USER_LOGOUT', outcome: 'SUCCESS' });
-    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.objectContaining({ errMsg: 'pool closed', action: 'USER_LOGOUT' }), 'Failed to write audit record'); });
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.objectContaining({ errMsg: 'pool closed', action: 'USER_LOGOUT' }), 'Failed to write audit record'); }, UNIT_WAIT);
   });
 });

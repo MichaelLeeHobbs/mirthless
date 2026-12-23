@@ -4,7 +4,7 @@ export type { BatchConfig, BatchMode, BatchJsOptions } from './batch/index.js';
 export { MessageProcessor, receivedContent } from './pipeline/message-processor.js';
 export { parseForSandbox, type DataTypeOptions } from './pipeline/data-type-handler.js';
 export { diffMap } from './runtime/map-diff.js';
-export { parseStoredMaps, type DestinationMaps } from './pipeline/stored-variables.js';
+export { parseStoredMaps, parseStoredVariables, type DestinationMaps } from './pipeline/stored-variables.js';
 export { reportUnsaved } from './pipeline/report-unsaved.js';
 export type {
   ChannelScripts,
@@ -53,9 +53,10 @@ export type { RunCounter } from './runtime/run-limit.js';
 export type { RecoveryStore, RecoveryResult, UnprocessedMessage, ConnectorMessageRecord, ReprocessSourceFn, RedispatchDestinationFn } from './runtime/recovery-manager.js';
 export { DestinationSet, createDestinationSetProxy } from './pipeline/destination-set.js';
 export { evaluateAlerts } from './alerts/alert-evaluator.js';
-export type { ChannelErrorEvent, LoadedAlert, AlertTrigger, AlertAction } from './alerts/alert-evaluator.js';
+export type { ChannelErrorEvent, LoadedAlert, AlertAction } from './alerts/alert-evaluator.js';
 export { dispatchActions, substituteAlertTemplate } from './alerts/action-dispatcher.js';
 export type { AlertLogger, ChannelSender, EmailSender, ActionDispatcherDeps } from './alerts/action-dispatcher.js';
 export { AlertManager } from './alerts/alert-manager.js';
+export type { QueueReading } from './alerts/alert-conditions.js';
 export { AttachmentHandler, ATTACHMENT_MODE } from './pipeline/attachment-handler.js';
 export type { AttachmentConfig, AttachmentMode, ExtractedAttachment, AttachmentResult } from './pipeline/attachment-handler.js';

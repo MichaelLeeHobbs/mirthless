@@ -1,5 +1,7 @@
 import type { BulkDeleteResult } from '../hooks/use-message-actions.js';
 
+export const DICOM_DELETE_WARNING = 'A stored DICOM image goes too once no other message needs it: it is deleted, or moved with the post action Move. With None it stays, and nothing here removes it.';
+
 export const DELETE_WARNING = 'A message that still waits on a queue is not sent. This cannot be undone.';
 
 const MAX_NAMED = 5;

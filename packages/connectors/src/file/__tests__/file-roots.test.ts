@@ -76,6 +76,50 @@ describe('resolveWithinRoots', () => {
     await expect(resolveWithinRoots(path.join(allowed, 'escape', 'secret.env'), roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
   });
 
+  it('refuses a link to a folder outside the root that does not exist, and accepts one to such a folder inside it', async () => {
+    const out = path.join(allowed, 'to-missing-outside');
+    const within = path.join(allowed, 'to-missing-inside');
+    await fs.symlink(path.join(outside, 'missing'), out, 'junction');
+    await fs.symlink(path.join(allowed, 'missing'), within, 'junction');
+    await expect(resolveWithinRoots(out, roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+    await expect(resolveWithinRoots(path.join(out, 'a.txt'), roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+    expect(await resolveWithinRoots(path.join(within, 'a.txt'), roots())).toBe(path.join(allowed, 'missing', 'a.txt'));
+  });
+
+  it("refuses a link to what does not exist in the server's own directory", async () => {
+    const link = path.join(allowed, 'to-missing-own');
+    await fs.symlink(path.join(install, 'missing'), link, 'junction');
+    await expect(resolveWithinRoots(link, roots())).rejects.toThrow(/server's own/);
+  });
+
+  it.skipIf(process.platform === 'win32')('takes the .. of a link after the links ahead of it, as the system does', async () => {
+    // By its text it leads to allowed/missing.txt.
+    await fs.symlink('escape/../missing.txt', path.join(allowed, 'by-escape'));
+    await expect(resolveWithinRoots(path.join(allowed, 'by-escape'), roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+  });
+
+  it.skipIf(process.platform === 'win32').each([
+    ['a .. after a name that does not exist', 'nothing/../escape', /outside FILE_CONNECTOR_ROOTS/],
+    ['two of them', 'nothing/more/../../escape/made', /outside FILE_CONNECTOR_ROOTS/],
+    ['one that ends in a slash, to a link to what does not exist', 'to-nowhere/', /outside FILE_CONNECTOR_ROOTS/],
+    ["a .. before a link to the server's own directory", 'nothing/../to-own', /server's own/],
+  ])('checks where a link leads that has %s', async (_case, leads, refusal) => {
+    const folder = await fs.mkdtemp(path.join(allowed, 'by-'));
+    await fs.symlink(outside, path.join(folder, 'escape'));
+    await fs.symlink(path.join(outside, 'missing'), path.join(folder, 'to-nowhere'));
+    await fs.symlink(install, path.join(folder, 'to-own'));
+    await fs.symlink(leads, path.join(folder, 'link'));
+    await expect(resolveWithinRoots(path.join(folder, 'link'), roots())).rejects.toThrow(refusal);
+    await expect(resolveWithinRoots(path.join(folder, 'link', 'below'), roots())).rejects.toThrow(refusal);
+  });
+
+  it.skipIf(process.platform === 'win32')('follows a chain of links to what does not exist', async () => {
+    await fs.symlink('chain-2', path.join(allowed, 'chain-1'));
+    await fs.symlink('inbound/chain-3', path.join(allowed, 'chain-2'));
+    await fs.symlink('../missing.txt', path.join(allowed, 'inbound', 'chain-3'));
+    expect(await resolveWithinRoots(path.join(allowed, 'chain-1'), roots())).toBe(path.join(allowed, 'missing.txt'));
+  });
+
   it('refuses a denied directory even inside an allowed root', async () => {
     await expect(resolveWithinRoots(install, roots())).rejects.toThrow(/server's own/);
     await expect(resolveWithinRoots(path.join(install, '.env'), roots())).rejects.toThrow(/server's own/);
@@ -163,6 +207,15 @@ describe('resolveWithinRoots for a folder that is being deleted', () => {
     answers.set(path.join(allowed, 'escape'), deleted());
     await expect(resolveWithinRoots(path.join(allowed, 'escape'), roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
     await expect(resolveWithinRoots(path.join(allowed, 'escape', 'a.txt'), roots())).rejects.toThrow(/outside FILE_CONNECTOR_ROOTS/);
+  });
+
+  it('refuses a link as gone whose folder inside the root is being deleted', async () => {
+    on('win32');
+    const link = path.join(allowed, 'to-inbound');
+    await fs.symlink(path.join(allowed, 'inbound'), link, 'junction');
+    answers.set(link, deleted());
+    answers.set(path.join(allowed, 'inbound'), deleted());
+    await expect(resolveWithinRoots(link, roots())).rejects.toThrow(GONE);
   });
 
   it("refuses the server's own directory as such while it is being deleted", async () => {

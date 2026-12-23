@@ -136,7 +136,7 @@ export function TemplatesSection({ values, onChange }: TemplatesSectionProps): R
             }}
             fullWidth
             size="small"
-            helperText="Minimum time between alerts. Empty means one a minute; 0 sends on every error."
+            helperText="Minimum time between alerts. Empty means one a minute for errors, and one for each silence, full queue or high error rate; 0 sends on every error."
           />
         </Grid>
         <Grid

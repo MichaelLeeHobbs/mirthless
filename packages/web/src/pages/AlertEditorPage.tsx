@@ -22,7 +22,8 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SaveIcon from '@mui/icons-material/Save';
 import { useAddressId } from '../hooks/use-address-id.js';
 import { useAlert, useCreateAlert, useUpdateAlert } from '../hooks/use-alerts.js';
-import { TriggerSection, buildTriggerPayload, type TriggerFormValues } from '../components/alerts/TriggerSection.js';
+import { TriggerSection } from '../components/alerts/TriggerSection.js';
+import { buildTrigger, DEFAULT_TRIGGER, triggerFormValues, type TriggerFormValues } from '../components/alerts/trigger-form.js';
 import { ChannelsSection } from '../components/alerts/ChannelsSection.js';
 import { ActionsSection, type ActionFormValues } from '../components/alerts/ActionsSection.js';
 import { TemplatesSection, type TemplateFormValues } from '../components/alerts/TemplatesSection.js';
@@ -39,13 +40,6 @@ const DEFAULT_FORM: AlertFormData = {
   name: '',
   description: '',
   enabled: true,
-};
-
-const DEFAULT_TRIGGER: TriggerFormValues = {
-  type: 'CHANNEL_ERROR',
-  errorTypes: ['ANY'],
-  regex: '',
-  windowMinutes: 60,
 };
 
 const DEFAULT_TEMPLATES: TemplateFormValues = {
@@ -102,12 +96,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
         enabled: alert.enabled,
       });
 
-      setTrigger({
-        type: alert.trigger.type === 'NO_MESSAGES' ? 'NO_MESSAGES' : 'CHANNEL_ERROR',
-        errorTypes: alert.trigger.errorTypes.length > 0 ? [...alert.trigger.errorTypes] : ['ANY'],
-        regex: alert.trigger.regex ?? '',
-        windowMinutes: alert.trigger.windowMinutes ?? DEFAULT_TRIGGER.windowMinutes,
-      });
+      setTrigger(triggerFormValues(alert.trigger));
 
       setRevision(alert.revision);
       setChannelIds(alert.channelIds.length > 0 ? alert.channelIds : null);
@@ -146,6 +135,8 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
 
   const handleChannelIdsChange = useCallback((updated: readonly string[] | null): void => {
     setChannelIds(updated);
+    // Another channel has other destinations under the same numbers.
+    setTrigger((now) => ({ ...now, queue: { ...now.queue, destination: null } }));
     setExtraDirty(true);
   }, []);
 
@@ -184,7 +175,11 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
       return;
     }
 
-    const triggerPayload = buildTriggerPayload(trigger);
+    const { trigger: triggerPayload, problem } = buildTrigger(trigger);
+    if (triggerPayload === null) {
+      setSaveError(problem);
+      return;
+    }
 
     try {
       if (isEditMode) {
@@ -330,7 +325,7 @@ function AlertEditor({ id }: { readonly id: string | undefined }): ReactNode {
         />
 
         <Divider sx={{ my: 3 }} />
-        <TriggerSection values={trigger} onChange={handleTriggerChange} />
+        <TriggerSection values={trigger} onChange={handleTriggerChange} channelIds={channelIds} />
 
         <Divider sx={{ my: 3 }} />
         <ChannelsSection channelIds={channelIds} onChange={handleChannelIdsChange} />
