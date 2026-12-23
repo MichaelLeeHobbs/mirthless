@@ -137,6 +137,7 @@ function hl7Op(state: HostBridgeState, op: string, args: readonly unknown[]): un
     case 'hl7.messageType': return proxy.messageType;
     case 'hl7.controlId': return proxy.messageControlId;
     case 'hl7.segCount': return proxy.getSegmentCount(str(args[1]));
+    case 'hl7.repCount': return proxy.getRepetitionCount(str(args[1]));
     case 'hl7.segString': return proxy.getSegmentString(str(args[1]), typeof args[2] === 'number' ? args[2] : undefined);
     default: return undefined;
   }
@@ -581,6 +582,7 @@ globalThis.__build = function (hostDispatch, payload) {
       get messageType() { return dispatch('hl7.messageType', handle); },
       get messageControlId() { return dispatch('hl7.controlId', handle); },
       getSegmentCount: function (n) { return dispatch('hl7.segCount', handle, text(n)); },
+      getRepetitionCount: function (p) { return dispatch('hl7.repCount', handle, text(p)); },
       getSegmentString: function (n, i) { return dispatch('hl7.segString', handle, text(n), i == null ? undefined : N(i)); }
     };
   }

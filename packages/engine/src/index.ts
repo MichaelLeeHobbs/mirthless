@@ -5,7 +5,7 @@ export { MessageProcessor, receivedContent } from './pipeline/message-processor.
 export { parseForSandbox, type DataTypeOptions, type TypedText } from './pipeline/data-type-handler.js';
 export { parseFailureReason } from './pipeline/parse-failure.js';
 export { diffMap } from './runtime/map-diff.js';
-export { parseStoredMaps, type DestinationMaps } from './pipeline/stored-variables.js';
+export { parseStoredMaps, parseStoredVariables, type DestinationMaps } from './pipeline/stored-variables.js';
 export { reportUnsaved } from './pipeline/report-unsaved.js';
 export type {
   ChannelScripts,

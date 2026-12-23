@@ -117,6 +117,33 @@ describe('a Mirth Message Builder step of one field', () => {
     expect(await sent(step)).toBe(expected);
   });
 
+  it('counts a repetition over all the segments when none is named by its number', async () => {
+    const message = `${MSH}\rOBX|1|NM|A|||x\rOBX|2|NM|B||a~b`;
+    const value = (index: number): Promise<unknown> => sent({ segment: TO_NAME, mapping: `msg['OBX']['OBX.5'][${String(index)}]['OBX.5.1'].toString()`, defaultValue: "'none'" }, { template: TEMPLATE, message });
+    expect([await value(0), await value(1), await value(2)]).toEqual([`${TEMPLATE}||||none`, `${TEMPLATE}||||a`, `${TEMPLATE}||||b`]);
+  });
+
+  it('takes the default for a first repetition that is empty', async () => {
+    expect(await sent({ segment: TO_NAME, mapping: "msg['PID']['PID.2'][0]['PID.2.1'].toString()", defaultValue: "'none'" })).toBe(`${TEMPLATE}||||none`);
+  });
+
+  it('keeps the spaces around a name of a JSON message', async () => {
+    const json = { types: ['JSON', 'JSON'] as const, template: '{" b ":0}', message: '{" a":7}' };
+    expect(await sent({ segment: "tmp[' b ']", mapping: "msg[' a']" }, json)).toEqual({ ' b ': 7 });
+  });
+
+  it('keeps the attributes of an XML element it names by number', async () => {
+    const xml = { types: ['HL7V2', 'XML'] as const, template: '<o><v u="mg">0</v></o>' };
+    expect(await sent({ segment: "tmp['v'][0]", mapping: LAST_NAME }, xml)).toEqual({ o: { v: { '@_u': 'mg', '#text': 'DOE' } } });
+    expect(await sent({ segment: "tmp['v']", mapping: LAST_NAME }, xml)).toEqual({ o: { v: 'DOE' } });
+  });
+
+  it('reads an XML element by its number, and fails for one that is not there', async () => {
+    const xml = { types: ['XML', 'XML'] as const, message: '<o><a>0</a><b>1</b><b>2</b></o>' };
+    expect(await sent({ segment: "msg['a']", mapping: "msg['b'][1].toString()" }, xml)).toEqual({ o: { a: '2', b: ['1', '2'] } });
+    await expect(sent({ segment: "msg['a']", mapping: "msg['b'][2].toString()" }, xml)).rejects.toThrow('The message has not all that');
+  });
+
   it('empties a field that the template fills', async () => {
     expect(await sent({ segment: TO_NAME }, { template: `${MSH}\rPID|1||||DOE` })).toBe(`${TEMPLATE}||||`);
   });
@@ -143,9 +170,14 @@ describe('a Mirth Message Builder step that fails the message in Mirth', () => {
     ['sets a field of a segment that repeats without its index', "tmp['OBX']['OBX.5']['OBX.5.1']", "'x'", 'the message has more than one OBX'],
     ['sets a segment by an index that is not there', "tmp['OBX'][2]['OBX.5']['OBX.5.1']", "'x'", 'the message has no OBX[3]'],
     ['reads a segment by an index that is not there', TO_NAME, "msg['OBX'][7]['OBX.5']['OBX.5.1'].toString()", 'The message has not all that'],
+    ['reads the first repetition of a field past the end of its segment', TO_NAME, "msg['PID']['PID.30'][0]['PID.30.1'].toString()", 'The message has not all that'],
     ['reads a repetition that is not there in an expression', TO_NAME, "'x' + msg['PID']['PID.3'][5]['PID.3.1'].toString()", 'The message has not all that'],
   ])('fails here when it %s, and takes no default', async (_what, segment, mapping, why) => {
     await expect(sent({ segment, mapping, defaultValue: "'none'" }, { template: HL7 })).rejects.toThrow(why);
+  });
+
+  it('fails here when its default value fails, also when it is not needed', async () => {
+    await expect(sent({ segment: TO_NAME, mapping: LAST_NAME, defaultValue: "msg['OBX'][7]['OBX.5']['OBX.5.1'].toString()" })).rejects.toThrow('The message has not all that');
   });
 
   it('fails here when it reads or sets below a name that is not there in JSON', async () => {
@@ -163,10 +195,12 @@ describe('a Mirth Message Builder step that GalvaniGraph cannot run', () => {
     ['sets a variable', { segment: "channelMap['x']", mapping: "'x'" }, {}, "its target is channelMap['x'], which is no field of msg or tmp"],
     ['sets a whole segment', { segment: "msg['PID']", mapping: "'x'" }, {}, "its target is msg['PID'], which is not one field of the message here"],
     ['sets the whole message', { segment: 'msg', mapping: "'x'" }, {}, 'its target is the whole message'],
+    ['sets the delimiters', { segment: "msg['MSH']['MSH.2']", mapping: "'x'" }, {}, 'its target field "MSH.2" holds the delimiters of the message, which a step cannot change'],
+    ['sets a name that is none in XML', { segment: "tmp['b c']", mapping: "'x'" }, { types: ['HL7V2', 'XML'], template: '<a/>' }, 'its target field "*.b c" is not an XML path'],
+    ['sets a name that JavaScript keeps', { segment: "tmp['__proto__']", mapping: "'x'" }, { types: ['HL7V2', 'JSON'], template: '{}' }, 'ends in a name that JavaScript keeps for itself'],
     ['sets a field by a variable', { segment: "msg['OBX'][i]['OBX.5']", mapping: "'x'" }, {}, 'which is not only a field'],
     ['calls a function', { segment: "msg['PID']['PID.7']['PID.7.1']", mapping: "DateUtil.getCurrentDate('yyyyMMdd')" }, {}, 'its mapping uses DateUtil'],
     ['sets a field of X12', { segment: "tmp['ST']['ST.01']", mapping: "'x'" }, { types: ['HL7V2', 'EDI/X12'], template: 'x' }, 'its target reads a field of a X12 message, whose fields have other names here'],
-    ['reads an XML element by its number', { segment: "msg['a']", mapping: "msg['b'][1].toString()" }, { types: ['XML', 'XML'] }, 'its mapping reads an XML element by its number'],
   ] as const)('holds the channel when it %s, and keeps its settings', (_what, step, spec, why) => {
     const result = convert({ ...spec, steps: stepXml(step) });
     expect(reasons(result)).toContainEqual(expect.stringContaining('its source transformer has the step "Set it" (Message Builder), which GalvaniGraph cannot run'));

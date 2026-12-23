@@ -3,7 +3,7 @@
 
 import { fieldWrite } from '@galvanigraph/engine';
 import { convertTarget, type MessageTarget, type MessageViews } from './mirth-expression.js';
-import { convertExpressions, noFields, stepFields, stepScript, stepSettings, type ConvertedValue, type StepFields } from './mirth-mapper.js';
+import { convertExpressions, isTyped, noFields, stepFields, stepScript, stepSettings, type ConvertedValue, type StepFields } from './mirth-mapper.js';
 import { iteratedWrite } from './mirth-iterated-write.js';
 import { dataTypes, templateText } from './mirth-outbound.js';
 
@@ -44,14 +44,9 @@ function storeScript(target: MessageTarget, { transformer, views, dataType, name
 /** Null when a step with fields does not say the same. */
 function asFields(target: MessageTarget, value: ConvertedValue, { transformer, views, asScript }: BuilderContext): StepFields | null {
   const isSent = target.message === (templateText(transformer, 'outboundTemplate') === null ? 'msg' : 'tmp');
-  if (target.path === null || target.loopParts !== null || asScript || !isSent || target.isOnlyRow || canFail(value, views)) return null;
+  if (target.path === null || !isTyped(target.path) || asScript || !isSent || target.isOnlyRow || canFail(value, views)) return null;
   const fields = stepFields(value);
   return fields === null ? null : { ...noFields, type: 'MESSAGE_BUILDER', targetField: target.path, ...fields };
-}
-
-function asJavaScript(target: MessageTarget, value: ConvertedValue, context: BuilderContext, source: string): StepFields | string {
-  const stored = storeScript(target, context, source);
-  return typeof stored === 'string' ? stored : { ...noFields, type: 'JAVASCRIPT', script: stepScript(value, stored.store, 'throw') };
 }
 
 /** The step as GalvaniGraph runs it, or why it cannot. */
@@ -61,6 +56,9 @@ export function convertMessageBuilder(node: Record<string, unknown>, context: Bu
   if (settings.target.trim() === '') return 'it names no field to set';
   const target = convertTarget(settings.target, views);
   if (typeof target === 'string') return `its target ${target}`;
+  const stored = storeScript(target, context, settings.target.trim());
+  if (typeof stored === 'string') return stored;
   const converted = convertExpressions(settings, views, 'throw');
-  return typeof converted === 'string' ? converted : asFields(target, converted, context) ?? asJavaScript(target, converted, context, settings.target.trim());
+  if (typeof converted === 'string') return converted;
+  return asFields(target, converted, context) ?? { ...noFields, type: 'JAVASCRIPT', script: stepScript(converted, stored.store, 'throw') };
 }

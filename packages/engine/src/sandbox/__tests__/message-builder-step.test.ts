@@ -78,9 +78,26 @@ describe('a Message Builder step', () => {
     [{ targetField: 'PID', defaultValue: 'x' }, 'its target field "PID" names a whole segment, not a field'],
     [{ targetField: 'name', defaultValue: 'x' }, 'its target field "name" is not an HL7 path such as PID.5.1'],
     [{ targetField: 'PID.8', sourceField: 'sex' }, 'its source field "sex" is not an HL7 path such as PID.5.1'],
+    [{ targetField: 'PID.8', sourceField: 'PID.5.0' }, 'its source field "PID.5.0" has the number 0, and they start at 1'],
   ])('refuses to deploy: %j', (step, why) => {
     expect(refusal(step)).toContain(`Transformer step 1 (Message Builder)`);
     expect(refusal(step)).toContain(why);
+  });
+
+  it.each<[string, string, string]>([
+    ...['OBX[0].5.1', 'PID.5.0', 'PID.0', 'PID.3[0]', 'PID.5.1.0'].map((path) => ['HL7V2', path, 'has the number 0, and they start at 1'] as [string, string, string]),
+    ...['MSH.1', 'MSH.2', 'MSH.2.1'].map((path) => ['HL7V2', path, 'holds the delimiters of the message, which a step cannot change'] as [string, string, string]),
+    ['JSON', 'k.', 'has an empty name in it'], ['JSON', 'x..y', 'has an empty name in it'],
+    ['JSON', '__proto__', 'ends in a name that JavaScript keeps for itself'], ['JSON', 'k.__proto__', 'ends in a name that JavaScript keeps for itself'],
+    ['DELIMITED', 'column2', 'is not a row and a column such as 0.column1'], ['DELIMITED', '0', 'is not a row and a column such as 0.column1'],
+    ['X12', 'foo', 'is not an X12 path such as NM1.3 or NM1[2].3'], ['X12', 'NM1.0', 'has the number 0, and they start at 1'], ['X12', 'NM1[0].3', 'has the number 0, and they start at 1'],
+    ['X12', 'NM1', 'names a whole segment, not a field'],
+  ])('refuses to deploy a path of a %s message that names no field: %s', (dataType, targetField, why) => {
+    expect(refusal({ targetField, defaultValue: 'x' }, dataType)).toContain(`its target field "${targetField}" ${why}`);
+  });
+
+  it.each([['X12', 'foo', 'is not an X12 path'], ['DELIMITED', 'column2', 'is not a row and a column']])('refuses to deploy a source path of a %s message that names no field: %s', (dataType, sourceField, why) => {
+    expect(refusal({ targetField: dataType === 'X12' ? 'NM1.3' : '0.column1', sourceField }, dataType)).toContain(`its source field "${sourceField}" ${why}`);
   });
 
   it('refuses a message that is text', () => {
@@ -107,6 +124,7 @@ describe('a Message Builder step that sets an HL7 field', () => {
 
   it('adds the repetition after the last', async () => {
     expect(await to('PID.3[3]', '5')).toBe(HL7.replace('^^^SSN', '^^^SSN~5'));
+    expect(await to('PID.4[2]', '5')).toContain('^^^SSN|~5|DOE');
   });
 
   it.each([
@@ -133,6 +151,18 @@ describe('a Message Builder step that sets a field of an object', () => {
     await expect(json('id.y')).rejects.toThrow('cannot set id.y: the message has no id');
   });
 
+  it('fails the message when the field would be on a list, by a name', async () => {
+    await expect(json('a.b.c')).rejects.toThrow('cannot set a.b.c: what holds it is a list, and the path has no number for it');
+    await expect(json('name', '0', '[1]')).rejects.toThrow('cannot set name: what holds it is a list, and the path has no number for it');
+    expect(await json('a.b.1')).toBe('{"id":7,"a":{"b":[{"c":1},7]}}');
+  });
+
+  it('does not take what every object has for a part of the message', async () => {
+    await expect(json('constructor.prototype.q')).rejects.toThrow('the message has no constructor.prototype');
+    await expect(json('__proto__.q')).rejects.toThrow('the message has no __proto__');
+    expect(await set({ targetField: 'id', sourceField: '__proto__', defaultValue: 'none' }, { message: '{"id":7}', dataType: 'JSON' })).toBe('{"id":"none"}');
+  });
+
   it('sets a column of a Delimited row as text', async () => {
     const rows = { message: '1,DOE\n2,ROE\n', dataType: 'DELIMITED' };
     expect(await set({ targetField: '1.column2', sourceField: '0.column2' }, rows)).toBe('1,DOE\n2,DOE\n');
@@ -149,6 +179,15 @@ describe('a Message Builder step that sets an XML field', () => {
     expect(await xml('a.b.@_id', '<a><b id="1">t</b></a>')).toBe('<a><b id="X">t</b></a>');
     expect(await xml('a.b.1', '<a><b>1</b><b>2</b></a>')).toBe('<a><b>1</b><b>X</b></a>');
     expect(await xml('a.b.0.c', '<a><b><c>1</c></b></a>')).toBe('<a><b><c>X</c></b></a>');
+  });
+
+  it('keeps the attributes of an element it names by number', async () => {
+    expect(await xml('a.b.0', '<a><b id="1"><c>1</c></b></a>')).toBe('<a><b id="1">X</b></a>');
+    expect(await xml('a.b.1', '<a><b>1</b><b id="2">2</b></a>')).toBe('<a><b>1</b><b id="2">X</b></a>');
+  });
+
+  it('fails the message when its root is not the one in the path', async () => {
+    await expect(xml('r.b', '<a><b>1</b></a>')).rejects.toThrow('cannot set r.b: the message has no root r');
   });
 
   it('makes the elements that are not there', async () => {
@@ -172,7 +211,11 @@ describe('a Message Builder step that sets an XML field', () => {
     await expect(xml(path, '<a><b><c>1</c></b><b><c>2</c></b></a>')).rejects.toThrow(`cannot set ${path}: ${why}`);
   });
 
-  it.each(['a..b', '1.a', 'a.*', 'a.1.2'])('refuses to deploy the path %s', (targetField) => {
+  it('sets an element with a namespace', async () => {
+    expect(await xml('s:a.s:b-1', '<s:a xmlns:s="u"><s:b-1>1</s:b-1></s:a>')).toBe('<s:a xmlns:s="u"><s:b-1>X</s:b-1></s:a>');
+  });
+
+  it.each(['a..b', '1.a', 'a.*', 'a.1.2', 'a.b[1]', 'a.b.@i', '@_x', 'a.@_i.b', 'a.@_i.0', 'a.?x', 'a.#text', 'a.__proto__'])('refuses to deploy the path %s', (targetField) => {
     expect(refusal({ targetField, defaultValue: 'x' }, 'XML')).toContain(`its target field "${targetField}" is not an XML path such as order.id or *.id`);
   });
 });

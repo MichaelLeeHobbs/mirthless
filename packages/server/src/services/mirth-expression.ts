@@ -266,7 +266,8 @@ class ExpressionReader {
     if (whole && name === 'msg') this.field = read.path;
     // An element with elements in it has no text, and here the whole expression would be empty then and say nothing.
     if (!whole && this.onMissing === 'empty' && this.views[name].kind === 'xml') { this.why = `reads ${source} of an XML message inside a larger expression`; return; }
-    this.require(name, this.mustHave(read, whole), source);
+    // A field that is the whole expression is only empty when what it names is not there, unless that fails.
+    if (!whole || this.onMissing === 'throw') this.require(name, read);
     this.emit(count, read.script);
     this.after(read.kind);
   }
@@ -275,18 +276,9 @@ class ExpressionReader {
     return this.loops.some(({ variable }) => variable === name);
   }
 
-  /** A field that is the whole expression is only empty when what it names is not there, unless that fails. */
-  private mustHave({ requires = [] }: FieldRead, whole: boolean): readonly Requirement[] {
-    if (!whole) return requires;
-    return this.onMissing === 'throw' ? requires.filter(({ unclear }) => unclear !== 'first') : [];
-  }
-
-  private require(name: 'msg' | 'tmp', requirements: readonly Requirement[], source: string): void {
-    for (const { part, missing, unclear } of requirements) {
-      if (this.loops.some((loop) => loop.message === name && loop.part === part)) continue;
-      if (unclear === 'first') this.why = `reads ${source} by the index of its first repetition inside a larger expression`;
-      if (unclear === 'loop') this.why = `reads ${source}, which its Iterator does not go through`;
-      this.failsWhen.add(missing);
+  private require(name: 'msg' | 'tmp', { requires = [] }: FieldRead): void {
+    for (const { part, missing } of requires) {
+      if (!this.loops.some((loop) => loop.message === name && loop.part === part)) this.failsWhen.add(missing);
     }
   }
 

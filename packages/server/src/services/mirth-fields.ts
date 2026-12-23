@@ -29,15 +29,10 @@ export interface Requirement {
   readonly part: string;
   /** JavaScript that is true when it is not there. */
   readonly missing: string;
-  /**
-   * An empty first repetition is there in Mirth and a field past the end of its segment is not; here they look the same. `loop` is a repetition that a
-   * variable numbers, which may be the first.
-   */
-  readonly unclear: 'first' | 'loop' | null;
 }
 
 export interface FieldRead {
-  /** For a Mapper step; null when it has no path for the field. */
+  /** For a step with fields; null when it has no path for the field. */
   readonly path: string | null;
   readonly script: string;
   readonly kind: ValueKind;
@@ -99,12 +94,14 @@ export function hl7Path(parts: readonly Part[], shortest: 2 | 3): string | null 
 
 /** The segments and repetitions a path names by a number. */
 function hl7Requirements(name: string, path: string): readonly Requirement[] {
-  return [...path.matchAll(/\]/g)].map((end) => {
-    const part = path.slice(0, end.index + 1);
-    const isRepetition = part.includes('.');
-    const unclear = isRepetition && part.endsWith('}]') ? 'loop' : isRepetition && part.endsWith('[1]') ? 'first' : null;
-    return { part, missing: `${name}.getRaw(${pathLiteral(part)}) === undefined`, unclear };
+  return [...path.matchAll(/\[(?:\$\{)?([^\]}]+)\}?\]/g)].map(({ index, 0: number, 1: least }) => {
+    const numbered = path.slice(0, index);
+    return { part: numbered + number, missing: `${hl7Count(name, numbered)} < ${least!}` };
   });
+}
+
+export function hl7Count(message: string, path: string): string {
+  return `${message}.${path.includes('.') ? 'getRepetitionCount' : 'getSegmentCount'}(${pathLiteral(path)})`;
 }
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -146,7 +143,7 @@ export function xmlRequirements(message: string, names: readonly Part[]): readon
   return names.flatMap((name, at) => {
     if (typeof name === 'string') return [];
     const upTo = names.slice(0, at + 1);
-    return [{ part: xmlPart(upTo), missing: `${xmlElements(message, upTo.map(xmlKey))}.length === 0`, unclear: null }];
+    return [{ part: xmlPart(upTo), missing: `${xmlElements(message, upTo.map(xmlKey))}.length === 0` }];
   });
 }
 
