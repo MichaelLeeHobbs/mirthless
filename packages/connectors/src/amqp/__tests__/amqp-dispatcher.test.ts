@@ -4,6 +4,7 @@ import { AmqpDispatcher, type AmqpDispatcherConfig } from '../amqp-dispatcher.js
 import { connectOptions, socketOptions, type AmqpPublisherFactory } from '../amqp-client.js';
 import { FakeAmqpPublisher } from '../../__fixtures__/fake-amqp.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const config: AmqpDispatcherConfig = {
   host: 'rabbit', port: 5672, vhost: '/', username: 'u', password: 'p',
@@ -126,7 +127,7 @@ describe('send', () => {
     }
     const late = new FakeAmqpPublisher();
     connected(late);
-    await vi.waitFor(() => { expect(late.closed).toBe(true); });
+    await vi.waitFor(() => { expect(late.closed).toBe(true); }, UNIT_WAIT);
     expect(late.published).toEqual([]);
     expect(warnings.map((w) => w.msg)).toEqual(['Error closing AMQP connection']);
   });

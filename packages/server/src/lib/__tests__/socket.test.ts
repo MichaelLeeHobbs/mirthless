@@ -56,6 +56,7 @@ import {
 import { builtInRolePermissions } from '../../db/seeds/roles.js';
 import { SOCKET_ERROR } from '@galvanigraph/core-models';
 import type { Server as SocketIOServer } from 'socket.io';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 function createValidToken(payload: { userId: string; sessionId?: string; type: string }): string {
   return jwt.sign(payload, mockConfig.JWT_SECRET, { expiresIn: '15m' });
@@ -358,7 +359,7 @@ describe('Socket.IO Auth & Room Management', () => {
       const client = connect();
 
       client.send('join:channel', id);
-      await vi.waitFor(() => { expect(client.join).toHaveBeenCalledWith(`channel:${CHANNEL}`); });
+      await vi.waitFor(() => { expect(client.join).toHaveBeenCalledWith(`channel:${CHANNEL}`); }, UNIT_WAIT);
       client.send('leave:channel', id);
 
       expect(client.leave).toHaveBeenCalledWith(`channel:${CHANNEL}`);
@@ -541,7 +542,7 @@ describe('Socket.IO Auth & Room Management', () => {
       _resetIO({ to } as unknown as SocketIOServer);
 
       emitToChannelAudience(CHANNEL, 'channel:state', { channelId: CHANNEL, state: 'STARTED' });
-      await vi.waitFor(() => { expect(emit).toHaveBeenCalled(); });
+      await vi.waitFor(() => { expect(emit).toHaveBeenCalled(); }, UNIT_WAIT);
 
       expect(to).toHaveBeenCalledWith(['scope:all', 'group:g-lab', 'group:g-icu']);
       expect(emit).toHaveBeenCalledWith('channel:state', { channelId: CHANNEL, state: 'STARTED' });
@@ -554,7 +555,7 @@ describe('Socket.IO Auth & Room Management', () => {
 
       emitToChannelAudience(CHANNEL, 'channel:state', { state: 'STARTED' });
       emitToChannelAudience(CHANNEL, 'channel:state', { state: 'PAUSED' });
-      await vi.waitFor(() => { expect(seen).toHaveLength(2); });
+      await vi.waitFor(() => { expect(seen).toHaveLength(2); }, UNIT_WAIT);
 
       expect(seen).toEqual(['STARTED', 'PAUSED']);
     });

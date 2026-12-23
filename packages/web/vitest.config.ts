@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { UNIT_LIMIT_MS, UNIT_WAIT_MS } from '../test-limits.js';
 
 export default defineConfig({
   define: {
@@ -9,6 +10,8 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./test/setup.ts'],
     css: false,
+    testTimeout: UNIT_LIMIT_MS,
+    expect: { poll: { timeout: UNIT_WAIT_MS } },
     include: ['src/**/*.test.{ts,tsx}', 'test/**/*.test.ts'],
     passWithNoTests: true,
     coverage: {

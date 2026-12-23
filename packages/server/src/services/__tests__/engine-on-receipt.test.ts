@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { bundleOf } from '../../../test/deployment-bundle.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const calls = vi.hoisted((): string[] => []);
 const send = vi.hoisted(() => vi.fn());
@@ -129,7 +130,7 @@ describe('messages that cannot be read', () => {
     ms.getConnectorMessages.mockResolvedValue(failed('db down'));
     await started();
 
-    await vi.waitFor(() => { expect(alerts()).toEqual([expect.stringContaining('The messages that the source has taken are not processed')]); });
+    await vi.waitFor(() => { expect(alerts()).toEqual([expect.stringContaining('The messages that the source has taken are not processed')]); }, UNIT_WAIT);
     expect(calls).toEqual([]);
   });
 });
