@@ -125,6 +125,15 @@ describe('DestinationRedispatcher', () => {
       for (const what of whats) expect(onStoreFailure).toHaveBeenCalledWith({ channelId: CHANNEL_ID, messageId: 7, metaDataId: DESTINATION, what, error: new Error('db down') });
     });
 
+    it('that answers with a refusal without content ends in ERROR when the earlier answer cannot be removed, which is reported (#763)', async () => {
+      send.mockResolvedValue(ok({ status: 'ERROR', content: '', errorMessage: 'HTTP 503', answered: true }));
+      store.removeContent.mockResolvedValue(fail('db down'));
+
+      expect(await redispatch()).toMatchObject({ ok: true, value: 'ERROR' });
+
+      expect(onStoreFailure).toHaveBeenCalledExactlyOnceWith({ channelId: CHANNEL_ID, messageId: 7, metaDataId: DESTINATION, what: EARLIER_ANSWER, error: new Error('db down') });
+    });
+
     it('reports its status and its response when neither can be saved', async () => {
       store.updateConnectorMessageStatus.mockResolvedValue(fail('db down'));
       store.storeContent.mockResolvedValue(fail('db down'));

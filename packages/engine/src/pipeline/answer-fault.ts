@@ -2,7 +2,7 @@ import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { charsetFlag, type Result } from '@galvanigraph/core-util';
 import type { DestinationResponse, MessageStore } from './message-processor.js';
 
-/** For the report of a {@link replaceEarlierAnswer} that failed. */
+/** For the report of a {@link replaceEarlierAnswer} or {@link clearEarlierAnswer} that failed. */
 export const EARLIER_ANSWER = 'the flag of a response and the removal of what an earlier one left';
 
 const DONE = { ok: true, value: undefined, error: null } as Result<void>;

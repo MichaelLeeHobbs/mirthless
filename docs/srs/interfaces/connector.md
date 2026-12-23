@@ -229,7 +229,7 @@ interface DestinationConnectorRuntime extends ConnectorLifecycle {
 - CPI-DST-19: source: srs-debate 2026-11-24, finding C14 (Domain).
 - CPI-DST-20: source: srs-debate 2026-11-24, finding C18 (Scope 3). Replaces CPI-DST-07: when this row is accepted, that row becomes Superseded by CPI-DST-20.
 - CPI-DST-21: source: #722, D-514; CPI-SRC-19 is the same for a source. What the engine does with it is CONN-DST-17.
-- CPI-DST-22: source: #763, D-557, which lists the connectors that set it and those that never do. What the engine does with it is CONN-DST-18.
+- CPI-DST-22: source: #763, D-557, which lists the connectors that set it and those that never do. What the engine does with it is CONN-DST-18. Not met yet where a library's error is not told from a lost connection: Database, SFTP, Kafka, SMTP and part of AMQP (#768).
 
 ## Configuration (CFG)
 

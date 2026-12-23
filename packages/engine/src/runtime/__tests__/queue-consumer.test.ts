@@ -404,6 +404,17 @@ describe('QueueConsumer', () => {
         expect(reported()).toEqual(whats.map(failure));
       });
 
+      it('reports an earlier answer that a refusal without content could not remove, and still queues the message (#763)', async () => {
+        const store: MessageStore = { ...makeStore(), removeContent: vi.fn().mockResolvedValue(fail('db down')) };
+        queue(store, 0);
+
+        consumer = new QueueConsumer(makeConfig({ onStoreFailure }), store, makeSendFn({ status: 'ERROR', content: '', errorMessage: 'HTTP 503', answered: true }));
+        await consumer.poll();
+
+        expect(reported()).toEqual([failure(EARLIER_ANSWER)]);
+        expect(store.updateConnectorMessageStatus).toHaveBeenCalledExactlyOnceWith(CH, 12, 1, 'QUEUED');
+      });
+
       it('alerts when a retry could not be re-queued', async () => {
         const store = makeStore();
         (store.updateConnectorMessageStatus as ReturnType<typeof vi.fn>).mockResolvedValue(fail('db down'));

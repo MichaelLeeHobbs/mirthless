@@ -134,9 +134,20 @@ export function isUnsendable(err: unknown): err is Error & { readonly isUnsendab
   return err instanceof Error && 'isUnsendable' in err && err.isUnsendable === true;
 }
 
-/** `tryCatch` for a send: an {@link UnsendableError} is an ERROR that no queue retries. */
+/** The partner answered that it did not take the message. {@link attemptSend} gives it as that answer (D-557). */
+export class RefusedError extends Error {
+  /** As `isUnsendable`. */
+  readonly isRefused = true;
+}
+
+export function isRefused(err: unknown): err is Error & { readonly isRefused: true } {
+  return err instanceof Error && 'isRefused' in err && err.isRefused === true;
+}
+
+/** `tryCatch` for a send: an {@link UnsendableError} is an ERROR that no queue retries, a {@link RefusedError} the partner's answer. */
 export function attemptSend(send: () => Promise<ConnectorResponse>): Promise<Result<ConnectorResponse>> {
   return tryCatch(() => send().catch((err: unknown) => {
+    if (isRefused(err)) return partnerAnswer({ status: 'ERROR', content: '', errorMessage: err.message });
     if (!isUnsendable(err)) throw err;
     return { status: 'ERROR' as const, content: '', errorMessage: err.message, final: true as const };
   }));

@@ -196,10 +196,10 @@ describe('createAmqpPublisher', () => {
     expect(options).toMatchObject({ persistent: true, mandatory: true, messageId: 'c1:7:1', headers: { a: 'b' }, contentType: 'text/plain' });
   });
 
-  it('fails a message the broker returned as unroutable', async () => {
+  it('CPI-DST-22: fails a message the broker returned as unroutable with its refusal (#763)', async () => {
     const publisher = await createAmqpPublisher(config);
     lastModel().channel.confirm = { returned: true };
-    await expect(publisher.publish(outbound)).rejects.toThrow('the broker returned the message');
+    await expect(publisher.publish(outbound)).rejects.toMatchObject({ isRefused: true, message: expect.stringContaining('the broker returned the message') as string });
   });
 
   it('fails a publish with the reason the broker closed the channel for, not "channel closed" (#414)', async () => {

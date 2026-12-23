@@ -468,8 +468,7 @@ describeAmqp('AMQP connectors (real RabbitMQ)', () => {
     await dispatcher.onStart();
     try {
       const result = await dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content: 'x', dataType: 'RAW' }, AbortSignal.timeout(30_000));
-      expect(result.ok).toBe(false);
-      expect(result.error?.message).toContain('returned the message');
+      expect(result.value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining('returned the message') as string });
     } finally {
       await dispatcher.onStop();
     }
