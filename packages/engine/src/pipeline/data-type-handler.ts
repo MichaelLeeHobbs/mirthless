@@ -4,6 +4,7 @@ import { delimitedOptionsSchema, type DelimitedOptions, type Hl7Options } from '
 import { XMLParser } from 'fast-xml-parser';
 import { DOCTYPE_LIMITS, buildXmlInOriginalOrder } from './xml-order.js';
 import { isMessageObject } from '../sandbox/sandbox-value.js';
+import { readableXml } from './xml-doctype.js';
 import type { Hl7MessageProxy } from '../sandbox/bridge-functions.js';
 
 const HL7_PROXY_BRAND = '__hl7Proxy';
@@ -213,7 +214,7 @@ export function parseForSandbox(content: string, dataType: string, options?: Dat
       return JSON.parse(content, keepInexactNumbersAsText) as unknown;
     }
     case 'XML': {
-      return xmlParser.parse(content) as unknown;
+      return xmlParser.parse(readableXml(content)) as unknown;
     }
     default:
       return content;
@@ -223,7 +224,7 @@ export function parseForSandbox(content: string, dataType: string, options?: Dat
 function parseXmlOrUndefined(text: string | undefined): unknown {
   if (text === undefined) return undefined;
   try {
-    return xmlParser.parse(text) as unknown;
+    return xmlParser.parse(readableXml(text)) as unknown;
   } catch {
     return undefined;
   }
