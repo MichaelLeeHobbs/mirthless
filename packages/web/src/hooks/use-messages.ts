@@ -16,6 +16,13 @@ export interface MessageSummary {
   readonly processed: boolean;
   readonly processedAt: string | null;
   readonly connectors: readonly ConnectorSummary[];
+  /** By the name of the channel's metadata column. */
+  readonly metaData: Readonly<Record<string, unknown>>;
+}
+
+export interface MessageSort {
+  readonly by: 'receivedAt' | 'messageId' | { readonly column: string };
+  readonly dir: 'asc' | 'desc';
 }
 
 export interface MessageSearchResult {
@@ -53,8 +60,7 @@ export interface MessageSearchParams extends MessageFilters {
   readonly channelId: string;
   readonly limit: number;
   readonly offset: number;
-  readonly sort: string;
-  readonly sortDir: string;
+  readonly sort: MessageSort;
 }
 
 export const MESSAGE_KEYS = {
@@ -70,8 +76,9 @@ export function buildSearchQuery(params: MessageSearchParams): string {
   const parts = messageFilterParts(params);
   parts.push(`limit=${String(params.limit)}`);
   parts.push(`offset=${String(params.offset)}`);
-  parts.push(`sort=${params.sort}`);
-  parts.push(`sortDir=${params.sortDir}`);
+  const { by, dir } = params.sort;
+  parts.push(typeof by === 'string' ? `sort=${by}` : `sortMetaDataColumn=${encodeURIComponent(by.column)}`);
+  parts.push(`sortDir=${dir}`);
   return parts.join('&');
 }
 

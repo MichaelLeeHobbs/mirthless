@@ -75,6 +75,7 @@ export {
   DATABASE_VENDOR,
   createPool,
   resultColumns,
+  codeOnly,
   skipsLockedRows,
   toPoolConfig,
   unpollable,
@@ -99,6 +100,8 @@ export {
 } from './javascript/index.js';
 export {
   SmtpDispatcher,
+  readRecipients,
+  readSender,
   refusedMail,
   substituteTemplate,
   createNodemailerTransport,

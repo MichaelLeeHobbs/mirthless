@@ -30,6 +30,7 @@ import type { ScriptsFormValues } from '../components/channels/ScriptsTab.js';
 import { refusedOnChannel, useChannelPermissions } from '../hooks/use-channel-permissions.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { PERMISSION } from '../lib/permissions.js';
+import { columnNameProblems } from '../lib/metadata-columns.js';
 import { SummaryTab } from '../components/channels/SummaryTab.js';
 import { SourceTab } from '../components/channels/SourceTab.js';
 import { DestinationsTab } from '../components/channels/DestinationsTab.js';
@@ -85,6 +86,7 @@ type ApiTransformerStep = ChannelDetail['transformers'][number]['steps'][number]
 
 function ruleFromApi(r: ApiFilterRule): FilterRuleFormValues {
   return {
+    key: r.key,
     enabled: r.enabled,
     name: r.name ?? '',
     operator: (r.operator as 'AND' | 'OR') ?? 'AND',
@@ -99,6 +101,7 @@ function ruleFromApi(r: ApiFilterRule): FilterRuleFormValues {
 
 function stepFromApi(s: ApiTransformerStep): TransformerStepFormValues {
   return {
+    key: s.key,
     enabled: s.enabled,
     name: s.name ?? '',
     type: (s.type as 'JAVASCRIPT' | 'MAPPER' | 'MESSAGE_BUILDER') ?? 'JAVASCRIPT',
@@ -140,6 +143,7 @@ function openingTab(state: unknown): number {
   return isPlainObject(state) && typeof state['tab'] === 'number' ? state['tab'] : 0;
 }
 
+const SETTINGS_TAB = 0;
 const SOURCE_TAB = 1;
 
 function writeRefusal(mayWrite: boolean | undefined, isEditMode: boolean, groupsFailed: boolean, action: string): string {
@@ -409,16 +413,15 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     dataType: 'STRING';
     mappingExpression: string | null;
   }> => {
-    return advanced.metadataColumns
-      .filter((c) => c.name.trim() !== '')
-      .map((c) => ({
-        name: c.name,
-        dataType: c.dataType as 'STRING',
-        mappingExpression: c.mappingExpression,
-      }));
+    return advanced.metadataColumns.map((c) => ({
+      name: c.name,
+      dataType: c.dataType as 'STRING',
+      mappingExpression: c.mappingExpression,
+    }));
   };
 
   const mapRulesToPayload = (rules: readonly FilterRuleFormValues[]): Array<{
+    key: string | undefined;
     enabled: boolean;
     name: string | undefined;
     operator: 'AND';
@@ -430,6 +433,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     values: string[] | null;
   }> => {
     return rules.map((r) => ({
+      key: r.key,
       enabled: r.enabled,
       name: r.name || undefined,
       operator: r.operator as 'AND',
@@ -443,6 +447,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   };
 
   const mapStepsToPayload = (steps: readonly TransformerStepFormValues[]): Array<{
+    key: string | undefined;
     enabled: boolean;
     name: string | undefined;
     type: 'JAVASCRIPT';
@@ -455,6 +460,7 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
     replacements: readonly TextReplacement[] | null;
   }> => {
     return steps.map((s) => ({
+      key: s.key,
       enabled: s.enabled,
       name: s.name || undefined,
       type: s.type as 'JAVASCRIPT',
@@ -528,6 +534,11 @@ function ChannelEditor({ id }: { readonly id: string | undefined }): ReactNode {
   const onSubmit = async (data: ChannelFormData): Promise<void> => {
     setSaveError(null);
     setSaveSuccess(false);
+    if (columnNameProblems(advanced.metadataColumns).some((p) => p !== null)) {
+      setActiveTab(SETTINGS_TAB);
+      setSaveError('Not saved: each metadata column needs a name of its own.');
+      return;
+    }
     const { responseDestination: choice } = data;
     // A name that is no destination's is kept: the deploy refuses it, where an answer from another one would go unseen.
     const responseConnectorName = (chosenResponseDestination(choice, destinations) ?? choice).name || null;

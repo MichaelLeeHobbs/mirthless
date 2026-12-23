@@ -14,6 +14,7 @@ import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
 import { ErrorState } from '../common/states/ErrorState.js';
 import { LoadingBlock } from '../common/states/LoadingState.js';
 import { useHistoricalLogs, useLogStream, type LogEntry } from '../../hooks/use-logs.js';
+import { useSettled } from '../../hooks/use-settled.js';
 import { FONT_FAMILY_MONO } from '../../styles/tokens.js';
 import { formatClockTime } from '../../lib/format.js';
 import { saveFile } from '../../lib/download.js';
@@ -42,7 +43,7 @@ function formatLogLine(entry: LogEntry): string {
 export function LogViewer(): ReactNode {
   const [selectedLevels, setSelectedLevels] = useState<readonly number[]>([20, 30, 40, 50]);
   const [searchText, setSearchText] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const debouncedSearch = useSettled(searchText, 300);
   const logContainerRef = useRef<HTMLDivElement>(null);
 
   const { data: historicalData, isLoading, error, refetch } = useHistoricalLogs({ limit: 1000 });
@@ -73,11 +74,6 @@ export function LogViewer(): ReactNode {
 
     return combined;
   }, [historicalData, streamEntries]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchText), 300);
-    return () => clearTimeout(timer);
-  }, [searchText]);
 
   const filteredEntries = useMemo(() => {
     let result = allEntries;

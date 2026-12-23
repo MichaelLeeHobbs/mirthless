@@ -5,7 +5,7 @@ import { EventExportService } from '../services/event-export.service.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 import { recordExportOrRefuse } from '../lib/audited-read.js';
-import { csvHeaderLines, exportHeader, wrapJsonExport } from '../lib/export-header.js';
+import { csvHeaderLines, exportHeader, setCountHeaders, wrapJsonExport } from '../lib/export-header.js';
 import { channelScopeOf } from '../lib/channel-scope.js';
 
 export class EventExportController {
@@ -31,16 +31,18 @@ export class EventExportController {
       action: AUDIT_ACTION.EVENTS_EXPORTED, attributes: { reason, filters },
     });
     if (auditRecordId === null) return;
-    const header = exportHeader(req, auditRecordId, reason);
+    const { text, matched, exported } = result.value;
+    const header = { ...exportHeader(req, auditRecordId, reason), matched, exported };
+    setCountHeaders(res, header);
 
     if (query.format === 'csv') {
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="events-export-${timestamp}.csv"`);
-      res.status(200).send(csvHeaderLines(header) + result.value);
+      res.status(200).send(csvHeaderLines(header) + text);
       return;
     }
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', `attachment; filename="events-export-${timestamp}.json"`);
-    res.status(200).send(wrapJsonExport(header, 'events', result.value));
+    res.status(200).send(wrapJsonExport(header, 'events', text));
   }
 }

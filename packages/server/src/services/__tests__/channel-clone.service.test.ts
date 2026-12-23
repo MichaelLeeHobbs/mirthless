@@ -10,15 +10,11 @@ function resetSelectState(): void {
   selectResponses = [];
 }
 
-function pushResponse(value: unknown, opts?: { orderable?: boolean }): void {
-  const orderable = opts?.orderable ?? false;
+function pushResponse(value: unknown): void {
   selectResponses.push(() => {
-    if (orderable) {
-      return Object.assign(Promise.resolve(value), {
-        orderBy: vi.fn().mockResolvedValue(value),
-      });
-    }
-    return value;
+    return Object.assign(Promise.resolve(value), {
+      orderBy: vi.fn().mockResolvedValue(value),
+    });
   });
 }
 
@@ -212,7 +208,7 @@ function setupGetByIdMocks(
 ): void {
   pushResponse([channel]);                                                    // findChannel
   pushResponse(relations?.scripts ?? DEFAULT_SCRIPTS);                        // scripts
-  pushResponse(relations?.destinations ?? [], { orderable: true });           // destinations
+  pushResponse(relations?.destinations ?? []);                                // destinations
   pushResponse(relations?.metadataColumns ?? []);                             // metadataColumns
   pushResponse([]);                                                           // tags
   pushResponse(relations?.filters ?? []);                                     // filters
@@ -226,7 +222,7 @@ function setupCreateMocks(channel: Record<string, unknown>): void {
   pushResponse([]);
   // fetchChannelRelations after create
   pushResponse(DEFAULT_SCRIPTS);
-  pushResponse([], { orderable: true });
+  pushResponse([]);
   pushResponse([]);
   pushResponse([]);
   pushResponse([]);
@@ -537,15 +533,15 @@ describe('ChannelService.clone', () => {
       destinations,
       filters: [{ id: 'f1', connectorId: null }],
       filterRules: [{
-        id: 'r1', filterId: 'f1', sequenceNumber: 0, ...RULE,
+        id: 'r1', key: 'rule-1', filterId: 'f1', sequenceNumber: 0, ...RULE,
       }, {
-        id: 'r2', filterId: 'f1', sequenceNumber: 1, ...SCRIPT_RULE,
+        id: 'r2', key: 'rule-2', filterId: 'f1', sequenceNumber: 1, ...SCRIPT_RULE,
       }],
       transformers: [{
         id: 't1', connectorId: 'd3', ...TRANSFORMER,
       }],
       transformerSteps: [{
-        id: 'st1', transformerId: 't1', sequenceNumber: 0, ...STEP,
+        id: 'st1', key: 'step-1', transformerId: 't1', sequenceNumber: 0, ...STEP,
       }],
     });
     setupCreateMocks(makeClonedChannel());
@@ -572,7 +568,7 @@ describe('ChannelService.clone', () => {
     expect(result.ok).toBe(true);
 
     expect(inserted.get(channelFilters)).toEqual([{ channelId: CLONED_ID, connectorId: null }]);
-    // Every field travels, the language too: a TypeScript rule must stay type-checked on the clone.
+    // Every field but the key travels, the language too: a TypeScript rule must stay type-checked on the clone.
     expect(inserted.get(filterRules)).toEqual([[
       { filterId: 'new-f1', sequenceNumber: 0, ...RULE },
       { filterId: 'new-f1', sequenceNumber: 1, ...SCRIPT_RULE },

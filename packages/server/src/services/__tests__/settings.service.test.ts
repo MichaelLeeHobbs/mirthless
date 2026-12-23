@@ -58,6 +58,7 @@ vi.mock('../../lib/db.js', () => ({
 }));
 
 vi.mock('drizzle-orm', () => ({
+  sql: vi.fn(),
   eq: vi.fn((_col: unknown, val: unknown) => ({ type: 'eq', val })),
   inArray: vi.fn((_col: unknown, vals: unknown) => ({ type: 'inArray', vals })),
 }));
@@ -262,6 +263,14 @@ describe('SettingsService', () => {
     const saved = await SettingsService.upsert({ key: 'alerts.queue_check_seconds', value });
 
     expect(saved.error?.code === 'INVALID_INPUT').toBe(!taken);
+    expect(mockTransaction).toHaveBeenCalledTimes(taken ? 1 : 0);
+  });
+
+  it.each([['our-ca', false], ['-----BEGIN PRIVATE KEY-----', false], ['0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f', true], ['', true]])('takes "%s" as the CA of the mail server: %s, and does not repeat it (#870)', async (value, taken) => {
+    mockTransaction.mockClear();
+    const saved = await SettingsService.upsert({ key: 'smtp.ca_cert_id', value });
+
+    if (!taken) expect(saved.error).toMatchObject({ code: 'INVALID_INPUT', message: 'smtp.ca_cert_id must be the id of a stored certificate' });
     expect(mockTransaction).toHaveBeenCalledTimes(taken ? 1 : 0);
   });
 

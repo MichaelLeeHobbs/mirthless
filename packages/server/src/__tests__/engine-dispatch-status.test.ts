@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { reportedState, toDispatchStatus, toHandOffOutcome, toResponseSource, toSourceOutcome } from '../engine.js';
+import { reportedState, toDispatchStatus, toHandOffOutcome, toResponseSource, toSourceOutcome } from '../lib/message-outcome.js';
 
 const AFTER_SOURCE = ['AUTO_BEFORE', 'AUTO_AFTER_TRANSFORMER'] as const;
 const AFTER_DESTINATIONS = ['AUTO_AFTER_DESTINATIONS', 'POSTPROCESSOR', 'DESTINATION', 'NONE', 'SOMETHING_NEW'] as const;

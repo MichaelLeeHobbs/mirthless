@@ -68,6 +68,7 @@ const PARTS: readonly CorpusMessage[] = [
 
 const DELIMITERS: readonly CorpusMessage[] = [
   { name: 'three characters in MSH-2', why: 'no subcomponent separator, so `&` is text (D-292)', segments: [String.raw`MSH|^~\|OLD|NORTH|||19900105||ADT^A01|1|P|2.1`, 'PID|1||A&B^C~D&E||TESTER^ANNA'] },
+  { name: 'a header without the escape character', why: 'subcomponents that `&` divides, though the header does not say so', known: 'D-617: read, and written once a script changes the message, with the escape character', segments: ['MSH|^~&|OLD|NORTH|||19900105||ADT^A01|1|P|2.3', 'PID|1||123^^^HOSP&1.2.3&ISO|A&T&B', 'MSH|^~&|SECOND'], readAs: [String.raw`MSH|^~\&|OLD|NORTH|||19900105||ADT^A01|1|P|2.3`, 'PID|1||123^^^HOSP&1.2.3&ISO|A&T&B', String.raw`MSH|^~\&|SECOND`] },
   { name: 'other delimiters', why: 'every delimiter another one, so the usual ones are text', segments: ['MSH$%~*@$LAB$NORTH$$$20260105$$ORU%R01$1$P$2.3', 'PID$1$$100200%%%NORTH@1.2~900$$TESTER%ANNA', 'OBX$1$TX$X$$a|b^c&d\\e *F* f'] },
   { name: 'delimiters that are special in a regular expression', why: '`.`, `*`, `+` and `?` as separators', segments: ['MSH*.+?(*LAB*NORTH***20260105**ORU.R01*1*P*2.3', 'PID*1**100200...NORTH(X+900**TESTER.ANNA'] },
   { name: 'a letter as a delimiter', why: 'a separator that also stands in the names of segments', segments: ['MSH|^~X&|LAB|NORTH|||20260105||ORU^R01|1|P|2.3', 'OBX|1|TX|Y||aXFXb'] },

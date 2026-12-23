@@ -13,3 +13,4 @@ export {
   type SmtpAttachment,
   type TransportFactory,
 } from './smtp-dispatcher.js';
+export { readRecipients, readSender } from './recipients.js';

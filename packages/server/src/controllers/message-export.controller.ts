@@ -4,7 +4,7 @@ import { AUDIT_ACTION, type MessageExportQuery } from '@galvanigraph/core-models
 import { MessageExportService } from '../services/message-export.service.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import { recordExportOrRefuse } from '../lib/audited-read.js';
-import { csvHeaderLines, exportHeader, wrapJsonExport } from '../lib/export-header.js';
+import { csvHeaderLines, exportHeader, setCountHeaders, wrapJsonExport } from '../lib/export-header.js';
 import logger from '../lib/logger.js';
 
 export class MessageExportController {
@@ -38,11 +38,11 @@ export class MessageExportController {
       rows: data.rows.length,
     });
     if (auditRecordId === null) return;
-    const header = exportHeader(req, auditRecordId, query.reason);
+    const count = { matched: data.total, exported: data.rows.length };
+    const header = { ...exportHeader(req, auditRecordId, query.reason), ...count };
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    res.setHeader('X-Export-Truncated', String(data.truncated));
-    res.setHeader('X-Export-Count', String(data.rows.length));
+    setCountHeaders(res, count);
 
     if (query.format === 'json') {
       res.setHeader('Content-Type', 'application/json');

@@ -3,6 +3,7 @@ import { dice, type Dice } from '../../../../test-random.js';
 
 export interface RandomMessage {
   readonly text: string;
+  /** As the engine reads them. */
   readonly segments: readonly string[];
 }
 
@@ -31,6 +32,11 @@ function joined({ below }: Dice, separator: string, most: number, make: () => st
   return Array.from({ length: 1 + (below(3) === 0 ? below(most) : 0) }, make).join(separator);
 }
 
+/** Of all headers without an escape character, only this one is read as if it had one (D-617). */
+function withEscape(segment: string): string {
+  return segment.replace(/^MSH\|\^~&(?=\||$)/, () => 'MSH|^~\\&');
+}
+
 /** The message of a seed, with the segments it is made of. */
 export function randomMessage(seed: number): RandomMessage {
   const random = dice(seededRandom(seed));
@@ -47,5 +53,5 @@ export function randomMessage(seed: number): RandomMessage {
   const ending = pick(['\r', '\r', '\n', '\r\n']);
   const name = (): string => (ending !== '\n' && below(12) === 0 ? pick(ODD_NAMES) : pick(NAMES));
   const segments = [`MSH${field}${encoding}${fields(18)}`, ...some(8, () => `${name()}${fields(12)}`)].filter((segment) => segment.trim() !== '');
-  return { text: pick(['', '', '\ufeff', '\n']) + segments.join(ending) + pick(['', ending, ending + ending]), segments };
+  return { text: pick(['', '', '\ufeff', '\n']) + segments.join(ending) + pick(['', ending, ending + ending]), segments: segments.map(withEscape) };
 }

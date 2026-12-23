@@ -16,8 +16,8 @@ Every property below is the key the connector reads from the channel's saved pro
 | [JAVASCRIPT](#javascript) | Yes | Yes | Whatever a sandboxed script can produce or reach through the script bridges | Not applicable (runs in the server) | Not applicable | JavaScript Reader / JavaScript Writer |
 | [CHANNEL](#channel) | Yes | Yes | Another GalvaniGraph channel on the same server | Not applicable (in memory) | Not applicable | Channel Reader / Channel Writer |
 | [DICOM](#dicom) | Yes | Yes | DICOM C-STORE in and out | No TLS | None. The listener accepts any calling and called AE title. Files only under `FILE_CONNECTOR_ROOTS` | DICOM Listener / DICOM Sender |
-| [EMAIL](#email) | Yes | No | Reading an IMAP mailbox. POP3 refuses to deploy | `secure` (IMAP over TLS), on by default | Mailbox username and password | none (Mirth Connect has no email reader connector) |
-| [SMTP](#smtp) | No | Yes | Sending email only | `secure` (implicit TLS) and `requireTLS` (STARTTLS required); both off by default | Optional username and password | SMTP Sender |
+| [EMAIL](#email) | Yes | No | Reading an IMAP mailbox. POP3 refuses to deploy | `secure` (IMAP over TLS), on by default, or `requireTLS` (STARTTLS required); a CA from the certificate store | Mailbox username and password | none (Mirth Connect has no email reader connector) |
+| [SMTP](#smtp) | No | Yes | Sending email only | `secure` (implicit TLS) and `requireTLS` (STARTTLS required); both off by default; a CA from the certificate store | Optional username and password | SMTP Sender |
 | [FHIR](#fhir) | No | Yes | Posting a message that is already a FHIR R4 resource. No HL7 v2 to FHIR mapping | HTTPS when `baseUrl` is https, with the Node trust store | None, Basic, bearer token or API key header | FHIR Sender (commercial extension in Mirth) |
 | [KAFKA](#kafka) | Yes | Yes | Kafka topics | `useTls` with a CA and client certificate from the certificate store | SASL PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512, or client certificate | none |
 | [AMQP](#amqp) | Yes | Yes | AMQP 0-9-1 brokers such as RabbitMQ | `useTls` with a CA and client certificate from the certificate store | Broker username and password, or client certificate | none |
@@ -482,7 +482,7 @@ A column without a name, such as `count(*)`, is `column1`, by its place in the q
 - A second source on the table waits for the first, up to 30 seconds, and then takes the rows after it. It does not skip the locked rows, because SQL Server leaves them out of each table by itself, before it joins them: an order whose patient is locked would come without the patient. For sources that work side by side on one table, write `WITH (UPDLOCK, READPAST, ROWLOCK)` on it yourself.
 - Give the query an index for its `ORDER BY`. Without one, SQL Server reads and locks every row that the condition finds, or the whole table, so writers wait until the poll is done.
 - The deploy logs a WARN when the lock may hold none of the rows: for a query with `NOLOCK`, `READUNCOMMITTED` or `SNAPSHOT`, for one that reads only a function or a table of another server, and for a procedure or several statements, unless it is one statement that writes.
-- When `updateQuery` fails for a row, SQL Server can end the transaction of the whole poll. The rows after it then wait for the next poll. From then on that row is marked after the others, and holds up none of them. If someone corrected it meanwhile it is not marked, and the next poll sends the correction.
+- When `updateQuery` fails for a row, SQL Server can end the transaction of the whole poll. The source then polls again at once, and from then on that row is marked after the others, and holds up none of them. If someone corrected it meanwhile it is not marked, and the next poll sends the correction. A procedure or several statements cannot be asked again for this, so of those the row is marked all the same: let the query be one `SELECT` where rows are corrected while they wait.
 
 **`ONCE`**
 
@@ -557,6 +557,7 @@ A key neither table lists refuses to deploy, naming the key.
 - With `ONCE` the statement has the same time limit as any other. When it needs longer to mark a large backlog, each poll fails and says so; run the statement by hand once.
 - The added lock does not reach the rows of a `WITH` query or, on MySQL, of a subquery in `FROM`, and the database does not say so. Such a query needs a `FOR UPDATE SKIP LOCKED` of its own in there, or two sources can take the same row. A `FOR UPDATE` in a subquery of a condition counts as the query's own. With `ALWAYS` or `ON_SUCCESS`, the deploy (and Test Connection) logs a WARN naming why when the query has a `WITH` query or, on MySQL, a subquery after `FROM`, `JOIN` or a comma without such a lock of its own, has its only `FOR UPDATE` in a subquery of a condition or a column (or only `FOR KEY SHARE`, which other sources hold too), uses `UNION`, `INTERSECT` or `EXCEPT`, or locks with `OF`, which holds only the tables it names; the channel deploys all the same. It reads the text only, so it can warn about a query whose rows are held (a `WITH` query that only filters a table the main query reads, a column subquery on MySQL). It cannot see a view or a function in `FROM`: PostgreSQL locks no rows a function returns, and on MySQL a lock may not reach a view's rows.
 - With `ALWAYS` or `ON_SUCCESS`: when `updateQuery` fails for a row whose message was stored, the row is not sent again: each poll that returns it tries the update again, and logs an ERROR while it fails. A row that comes back with different content is a new row, so a `selectQuery` that returns something new at every poll, such as `now()`, sends it every time. A row that the query stops returning and returns later is sent again: one that a `LIMIT` pushes out, for example. One that is missing because another transaction holds it is not, unless the `selectQuery` itself writes (`UPDATE ... RETURNING`). A restart of the server or a deploy of the channel forgets which rows were sent and sends each such row once more, and a second source on the same table sends it once as well.
+- With `ALWAYS` or `ON_SUCCESS`: when the connection breaks while a poll holds its rows, or the database ends its transaction for a deadlock, the source polls again at once and marks the rows it had sent, but only those that still read the same (D-613). One that somebody corrected meanwhile is sent again with the correction. When that poll fails too, or the database still holds the rows, they wait for the next one, and a second source, a stop or a crash before it sends them again. A `selectQuery` that returns something new each time, such as `now()`, an age or the time at which it took the row, has its rows sent twice then, so leave such a column out. When the channel is stopped or halted at that moment, a query that may mark rows itself has its rows marked without this comparison, and the log has a WARN with the number of rows that were sent and are not marked, which the next start sends again.
 - A stop waits for the row being processed and takes no more rows. A halt does not wait. With `ALWAYS` and `ON_SUCCESS` that row is still marked when its message is done. With `ONCE` none is marked, unless it was the poll's last row.
 - With a query that may mark rows itself a stop waits until the poll has sent all of them, but a server that shuts down waits 30 seconds at most. With `NEVER` the rows that such a query marked and that were not sent by then are lost, as they are when the server crashes: keep the limit low, or let the query only read and mark each row by its key with `ON_SUCCESS`. After a halt with `NEVER` the rows of such a query that were not sent are lost, and the log has an ERROR with their number; with `ALWAYS` and `ON_SUCCESS` what the query wrote is undone, and the next start reads them again.
 - The only row format is JSON.
@@ -756,7 +757,9 @@ A stop or a pause waits for the email in hand, marks, deletes or moves it, and t
 
 ### EMAIL security
 
-`secure` is on by default and connects with IMAP over TLS (port 993). Turning it off sends the mailbox password and the PHI in plaintext.
+`secure` is on by default and connects with IMAP over TLS (port 993). With it off, usually on port 143, the connection is upgraded with STARTTLS before the sign-in if the server offers that. If it does not, or someone on the network removes the offer, the mailbox password and the emails travel in plaintext. Turn `requireTLS` on to prevent that: the source then does not sign in without the upgrade, each poll fails, and the log and the `SOURCE_CONNECTOR` alert say why.
+
+In both cases the server's certificate is checked, and there is no setting that turns the check off. A server whose certificate a private CA signed needs that CA in `tls.caCertId`, from the certificate store. For a self-signed certificate, store the certificate itself as a CA and pick that. The certificate must be for the `host` as you set it, or the connection fails. The CA takes the place of the public ones for this connection. At deploy the server replaces the ID with PEM and refuses to deploy if the certificate is missing.
 
 ### EMAIL as a source
 
@@ -765,6 +768,9 @@ A stop or a pause waits for the email in hand, marks, deletes or moves it, and t
 | `host` | Yes | IMAP server. |
 | `port` | No | IMAP port, 993 by default. |
 | `secure` | No | On by default: IMAP over TLS. |
+| `requireTLS` | No | `true` to require STARTTLS when `secure` is off. Off by default. |
+| `tls` | No | Holds the CA that verifies the server. |
+| `tls.caCertId` | No | CA from the certificate store; the CAs that come with Node when empty. |
 | `username` | Yes | Mailbox user. |
 | `password` | Yes | Mailbox password. |
 | `protocol` | No | `IMAP`. `POP3` refuses to deploy. |
@@ -790,9 +796,15 @@ It sends one email per message. The subject, body and attachment fields may use 
 
 The send is SENT only when the mail server accepted every recipient. When it refused them all, nobody got the email and the send is an ERROR that is retried as any other, if the destination queues. When it refused some, the send is an ERROR that is never sent again, whatever the queue mode, because a resend would mail the recipients who got it a second time (D-398). In both cases the error says how many were refused and names nobody, because it also goes to alerts and the log; the response, which is stored with the message, names the recipients accepted and refused. To reach the refused ones, send them the message yourself, or fix the address and reprocess the message, which mails everybody again.
 
+Commas or semicolons part the recipients in `to`, `cc` and `bcc`. One that cannot be read as an address, such as `lab at example.com`, counts as refused: the others get the email, the send is an ERROR that is never sent again, the error says how many could not be read, and the response names them as `unread`. When none can be read, or a variable leaves no recipient at all, nothing is sent and the send is an ERROR that is not retried. A place left empty between two commas names nobody and is passed over. Put a name that has a comma in it in quotes, `"Doe, Jane" <jane@example.com>`: without them `Doe` is read as a recipient of its own. A place between two commas that may hold more than one recipient, such as two addresses on a line each, or `jane@example.com Bob <bob@example.com>`, also counts as one that cannot be read, and none of it gets the email. So a name with an `@` in it needs quotes too, unless it is the address itself.
+
+`from` must hold exactly one address, with or without a name, after its `${...}` values are filled. The name beside `<address>` may have an `@` in it, but needs quotes for a comma, a semicolon or a colon. Otherwise nothing is sent, the send is an ERROR that is not retried, and the response has the text that could not be read (D-597).
+
 ### SMTP security
 
 `secure` connects with implicit TLS, usually on port 465. `requireTLS` makes the connection upgrade with STARTTLS, usually on port 587, and fails if the server cannot. Both are off by default, and with both off the email can travel in plaintext if the server offers no encryption. For PHI, turn one of them on.
+
+With both off, STARTTLS is still used when the server offers it. The server's certificate is checked however TLS starts, and there is no setting that turns the check off. A server whose certificate a private CA signed needs that CA in `tls.caCertId`, from the certificate store; for a self-signed one, store the certificate itself as a CA. The certificate must be for the `host` as you set it, or the connection fails. The CA takes the place of the public ones for this connection. A missing certificate refuses to deploy.
 
 ### SMTP as a destination
 
@@ -802,9 +814,11 @@ The send is SENT only when the mail server accepted every recipient. When it ref
 | `port` | No | SMTP port, 1 to 65535. Defaults to 587. |
 | `secure` | No | `true` for implicit TLS. Off by default. |
 | `requireTLS` | No | `true` to require STARTTLS. Off by default. |
+| `tls` | No | Holds the CA that verifies the server. |
+| `tls.caCertId` | No | CA from the certificate store; the CAs that come with Node when empty. |
 | `authUser` | No | Username; with none set, the server is used as an anonymous relay. |
 | `authPass` | No | Password for `authUser`. |
-| `from` | Yes | Sender address; may use `${name}`. |
+| `from` | Yes | Sender, one address, with or without a name; may use `${name}`. |
 | `to` | Yes | Recipients; may use `${name}`. |
 | `cc` | No | Copy recipients; may use `${name}`. |
 | `bcc` | No | Blind copy recipients; may use `${name}`. |

@@ -39,6 +39,7 @@ import {
   type RecordListParams,
 } from '../hooks/use-collections.js';
 import { useAddressId } from '../hooks/use-address-id.js';
+import { useSettled } from '../hooks/use-settled.js';
 import { useExistingPage } from '../hooks/use-existing-page.js';
 import { usePermissions } from '../hooks/use-permissions.js';
 import { PERMISSION } from '../lib/permissions.js';
@@ -67,15 +68,6 @@ function collectionSubtitle(collection: CollectionSummary): string {
 }
 
 /** Settles for a moment so each keystroke isn't a request. */
-function useSettled(value: string): string {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => { setSettled(value); }, SEARCH_DELAY_MS);
-    return () => { clearTimeout(timer); };
-  }, [value]);
-  return settled;
-}
-
 export function CollectionRecordsPage(): ReactNode {
   const id = useAddressId() ?? '';
   const { data: collection, error: collectionError, refetch: refetchCollection } = useCollection(id);
@@ -105,7 +97,7 @@ function RecordsGrid({ collection }: { readonly collection: CollectionSummary })
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [search, setSearch] = useState('');
   const [searchIn, setSearchIn] = useState<RecordColumn | ''>('');
-  const q = useSettled(search);
+  const q = useSettled(search, SEARCH_DELAY_MS);
 
   useEffect(() => { setPage(0); }, [q, searchIn]);
 

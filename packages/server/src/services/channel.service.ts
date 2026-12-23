@@ -99,6 +99,7 @@ export interface ChannelTagInfo {
 
 export interface ChannelFilterRuleDetail {
   readonly id: string;
+  readonly key: string;
   readonly sequenceNumber: number;
   readonly enabled: boolean;
   readonly name: string | null;
@@ -119,6 +120,7 @@ export interface ChannelFilterDetail {
 
 export interface ChannelTransformerStepDetail {
   readonly id: string;
+  readonly key: string;
   readonly sequenceNumber: number;
   readonly enabled: boolean;
   readonly name: string | null;
@@ -249,7 +251,8 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
         mappingExpression: channelMetadataColumns.mappingExpression,
       })
       .from(channelMetadataColumns)
-      .where(eq(channelMetadataColumns.channelId, id)),
+      .where(eq(channelMetadataColumns.channelId, id))
+      .orderBy(asc(channelMetadataColumns.name)),
     reader
       .select({ id: channelTags.id, name: channelTags.name, color: channelTags.color })
       .from(channelTagAssignments)
@@ -262,6 +265,7 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
     reader
       .select({
         id: filterRules.id,
+        key: filterRules.key,
         filterId: filterRules.filterId,
         sequenceNumber: filterRules.sequenceNumber,
         enabled: filterRules.enabled,
@@ -293,6 +297,7 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
     reader
       .select({
         id: transformerSteps.id,
+        key: transformerSteps.key,
         transformerId: transformerSteps.transformerId,
         sequenceNumber: transformerSteps.sequenceNumber,
         enabled: transformerSteps.enabled,
@@ -316,6 +321,7 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
     const arr = rulesByFilterId.get(r.filterId) ?? [];
     arr.push({
       id: r.id,
+      key: r.key,
       sequenceNumber: r.sequenceNumber,
       enabled: r.enabled,
       name: r.name,
@@ -341,6 +347,7 @@ async function fetchChannelRelations(id: string, reader: DbReader = db): Promise
     const arr = stepsByTransformerId.get(s.transformerId) ?? [];
     arr.push({
       id: s.id,
+      key: s.key,
       sequenceNumber: s.sequenceNumber,
       enabled: s.enabled,
       name: s.name,
@@ -631,6 +638,7 @@ async function syncFilters(
     if (inserted && filter.rules.length > 0) {
       const ruleValues = filter.rules.map((rule, idx) => ({
         filterId: inserted.id,
+        key: rule.key,
         sequenceNumber: idx,
         enabled: rule.enabled,
         name: rule.name ?? null,
@@ -673,6 +681,7 @@ async function syncTransformers(
     if (inserted && transformer.steps.length > 0) {
       const stepValues = transformer.steps.map((step, idx) => ({
         transformerId: inserted.id,
+        key: step.key,
         sequenceNumber: idx,
         enabled: step.enabled,
         name: step.name ?? null,
@@ -764,6 +773,11 @@ export class ChannelService {
       .from(channels)
       .where(isNull(channels.deletedAt))
       .orderBy(asc(channels.id)));
+  }
+
+  /** Not part of a channel's detail, which a deployment records. */
+  static async nextMetaDataId(id: string, reader: DbReader = db): Promise<Result<number>> {
+    return tryCatch(async () => (await findChannel(id, reader)).nextMetaDataId);
   }
 
   /** A deploy passes its transaction, so the parts are read from one snapshot. */

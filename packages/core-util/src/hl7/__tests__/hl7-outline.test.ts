@@ -41,6 +41,7 @@ describe('MSG-SRCH-09: the path shown for a value is the one a script reads it b
     ['delimiters of its own', 'MSH#:*!@#LAB#NORTH\rPID#1##4711:::NORTH@1.2.3*99##DOE:JANE'],
     ['a fifth encoding character', 'MSH|^~\\&#|LAB\rPID|1||4711^^^NORTH'],
     ['no subcomponent separator', 'MSH|^~\\|LAB\rPID|1||4711^A&B'],
+    ['no escape character', 'MSH|^~&|LAB\rPID|1||4711^A&B'],
     ['two headers', 'MSH|^~\\&|A\rPID|1\rMSH|^~\\&|B\rPID|2'],
   ])('with %s', (_name, text) => {
     expectPathsToRead(text);
