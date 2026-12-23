@@ -10,11 +10,11 @@ const { ImportDialog } = await import('../ImportDialog.js');
 
 afterEach(() => { cleanup(); post.mockReset(); });
 
-async function startImport(onClose = vi.fn()): Promise<void> {
+async function startImport(onClose = vi.fn(), text = '{"channels":[{}]}'): Promise<void> {
   render(<ImportDialog open onClose={onClose} onSuccess={vi.fn()} />);
-  const file = new File(['{"channels":[{}]}'], 'channels.json', { type: 'application/json' });
+  const file = new File([text], 'channels.json', { type: 'application/json' });
   // jsdom's File has no text().
-  Object.defineProperty(file, 'text', { value: () => Promise.resolve('{"channels":[{}]}') });
+  Object.defineProperty(file, 'text', { value: () => Promise.resolve(text) });
   fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
   fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
 }
@@ -43,6 +43,14 @@ it('takes no other file and stays open while an import runs, so its result is sh
   answer({ success: true, data: { created: 1, updated: 0, skipped: 0, errors: [], notices: [] } });
   fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('sends only the channels of a file that holds more, such as a server backup or one with dryRun', async () => {
+  post.mockResolvedValue({ success: true, data: { created: 1, updated: 0, skipped: 0, errors: [], notices: [] } });
+  const file = { version: 1, exportedAt: '2026-01-01T00:00:00Z', channels: [{}] };
+  await startImport(vi.fn(), JSON.stringify({ ...file, dryRun: true, alerts: [] }));
+  await screen.findByText(/^Import complete/);
+  expect(post).toHaveBeenCalledExactlyOnceWith('/channels/import', { ...file, collisionMode: 'SKIP' });
 });
 
 describe('ImportDialog result', () => {

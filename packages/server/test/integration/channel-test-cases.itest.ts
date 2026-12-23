@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import { createChannelSchema, createTestCaseSchema, type TestCaseDetail, type TestCaseSummary, type TestCasesRun } from '@galvanigraph/core-models';
+import { ALL_CHANNELS, createChannelSchema, createTestCaseSchema, type TestCaseDetail, type TestCaseSummary, type TestCasesRun } from '@galvanigraph/core-models';
 import {
   adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, issueKey, listen, loadServerModules, unwrap, userWithRole,
   type ServerModules, type TestActor,
@@ -133,11 +133,16 @@ describeIntegration('The test cases of a channel (real Postgres)', () => {
     await call('POST', `${clone}/test-cases`, fields('Only here'));
     const over = async (testCases: typeof entry.testCases): Promise<readonly string[]> => {
       const { testCases: _own, ...rest } = entry;
-      const file = { ...rest, id: clone, name: `itest-604-over-${randomUUID()}`, ...(testCases === undefined ? {} : { testCases }) };
+      const file = { ...rest, enabled: false, id: clone, name: `itest-604-over-${randomUUID()}`, ...(testCases === undefined ? {} : { testCases }) };
       const { errors, notices } = unwrap(await ChannelImportService.importChannels([file], 'OVERWRITE', actor));
       expect(errors).toEqual([]);
       return notices;
     };
+
+    const { testCases: _own, ...without } = entry;
+    const dry = unwrap(await ChannelImportService.importChannels([{ ...without, enabled: false, id: clone, testCases: [] }], 'OVERWRITE', actor, { dryRun: ALL_CHANNELS }));
+    expect(dry.preview?.changes[0]?.files.filter((f) => /(^|\/)cases\//.test(f.path)).map((f) => f.after)).toEqual([null, null]);
+    expect(await names(clone)).toEqual(['Admit', 'Only here']);
 
     await over(undefined);
     expect(await names(clone)).toEqual(['Admit', 'Only here']);

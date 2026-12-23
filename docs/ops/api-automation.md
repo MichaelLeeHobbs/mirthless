@@ -55,6 +55,8 @@ jq '. + {collisionMode: "OVERWRITE"}' channels/my-channel.json | \
     -H 'Content-Type: application/json' --data-binary @-
 ```
 
+With `"dryRun": true` in the body the server writes nothing, and answers what the import would do: the same counts, `errors` and `notices`, with a notice more for each credential that would change, and in `preview` what would be different in each channel ([how to read it](channels-in-git.md#see-what-an-import-would-change)). The body is refused when it has a field that the server does not know.
+
 ### Its test cases
 
 A file from this version has the channel's [test cases](../user/channel-tests.md). An `OVERWRITE` puts them in place of the stored ones; a file without a `testCases` list leaves those alone, and an empty list removes them. A case that the import cannot read is left out and named in `notices`, and the channel is imported all the same. In an [archive of files](channels-in-git.md#import-from-a-repository) such a case is refused with the archive, as everything there that cannot be read.

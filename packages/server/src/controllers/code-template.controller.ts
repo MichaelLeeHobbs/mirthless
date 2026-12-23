@@ -39,14 +39,15 @@ export class CodeTemplateController {
   }
 
   static async importFiles(req: Request, res: Response): Promise<void> {
-    const { collisionMode } = req.query as unknown as CodeTemplateFilesImportQuery;
-    const result = await CodeTemplateImportService.importFiles(archiveOf(req), collisionMode, { userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
+    const query = req.query as unknown as CodeTemplateFilesImportQuery;
+    const result = await CodeTemplateImportService.importFiles(archiveOf(req), query, { userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
     if (!result.ok) {
       logger.error(errorInfo(result.error), 'Failed to import code templates from files');
       res.status(mapErrorToStatus(result.error)).json({ success: false, error: errorResponse(result.error) });
       return;
     }
-    logger.info({ result: result.value }, 'Code templates imported from files');
+    const { preview, ...counts } = result.value;
+    logger.info({ result: counts }, preview === undefined ? 'Code templates imported from files' : 'Dry run of an import of code templates');
     res.json({ success: true, data: result.value });
   }
 

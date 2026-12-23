@@ -45,12 +45,22 @@ const connection = {
   serverPublicKey: z.string().default(''),
 } as const;
 
+/** The names in `compareColumns`, in their order. */
+export function compareColumnNames(text: string): readonly string[] {
+  return text.split(',').map((name) => name.trim()).filter((name) => name !== '');
+}
+
 /** The source's keys; the docs guard compares them with the connector reference. */
 export const databaseSourceObjectSchema = z.strictObject({
   ...connection,
   selectQuery: trimmedTextSchema,
   updateQuery: z.string().default(''),
   updateMode: z.enum(DATABASE_UPDATE_MODES).default('NEVER'),
+  /**
+   * With commas between them: the row's key, and what changes when someone corrects the row. Empty compares all columns.
+   * For ALWAYS and ON_SUCCESS (D-614).
+   */
+  compareColumns: z.string().default(''),
   /** The receiver refuses to poll more often than every 100 ms. */
   pollingIntervalMs: pollingIntervalSchema(100, 5_000),
   rowFormat: z.enum(DATABASE_ROW_FORMATS).default('JSON'),
@@ -84,6 +94,10 @@ const MIRTH_IMPORT_SOURCE_KEYS: ReadonlySet<string> = new Set([...MIRTH_IMPORT_K
 export const databaseSourcePropertiesSchema = z.preprocess((value) => withoutKeys(value, MIRTH_IMPORT_SOURCE_KEYS), databaseSourceObjectSchema.superRefine((props, ctx) => {
   if (props.updateMode !== 'NEVER' && props.updateQuery.trim() === '') {
     ctx.addIssue({ code: 'custom', path: ['updateQuery'], message: `required when updateMode is ${props.updateMode}` });
+  }
+  const marksEachRow = props.updateMode === 'ALWAYS' || props.updateMode === 'ON_SUCCESS';
+  if (marksEachRow && props.compareColumns.trim() !== '' && new Set(compareColumnNames(props.compareColumns).map((name) => name.toLowerCase())).size < 2) {
+    ctx.addIssue({ code: 'custom', path: ['compareColumns'], message: 'must name the key of the row and at least one column that changes when the row is corrected, such as id, version' });
   }
 }));
 export type DatabaseSourceProperties = z.infer<typeof databaseSourceObjectSchema>;
