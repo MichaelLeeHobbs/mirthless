@@ -1,7 +1,7 @@
 // A Channel Writer's send waits for the target channel's whole pipeline, so a server stop can end it
 // after the target recorded the message. The target records it on the sender's message as well
-// (`CONTENT_TYPE.HAND_OFF`), and the send removes that once it returns: a send that finds one was
-// interrupted, and does not make a second message in the target (D-403).
+// (`CONTENT_TYPE.HAND_OFF`), and the send removes that once the target has answered: a send that
+// finds one follows an interrupted one, and does not make a second message in the target (D-403).
 
 import { setTimeout as pause } from 'node:timers/promises';
 import { z } from 'zod/v4';
@@ -87,7 +87,7 @@ function asSent({ to, outcome }: Earlier): DestinationResponse {
     case 'FAILED':
       return { status: 'ERROR', content: '', errorMessage: `Target channel ${to.channelId} recorded message ${id}, from a send a server stop interrupted, with an ERROR status`, final: true };
     case 'UNFINISHED':
-      return { status: 'ERROR', content: '', errorMessage: `Target channel ${to.channelId} has not finished message ${id}, which an earlier send of this message made there. It is not sent again, because that would make a second one` };
+      return { status: 'ERROR', content: '', errorMessage: `Target channel ${to.channelId} has not finished message ${id}, which an earlier send of this message made there, so it was not sent a second time` };
   }
 }
 

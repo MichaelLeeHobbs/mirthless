@@ -1,6 +1,6 @@
 import type { Result } from '@galvanigraph/core-util';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
-import type { MessageStore, DestinationResponse, SendToDestination, AlertEventHandler, StoreFailure, StoreReadFailure } from '../pipeline/message-processor.js';
+import type { MessageStore, DestinationResponse, SendToDestination, AlertEventHandler, StoreFailure, StoreReadFailure, TransformResponse } from '../pipeline/message-processor.js';
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
 import { sendFailureReason } from '../pipeline/send-failure.js';
 import { parseStoredVariables } from '../pipeline/stored-variables.js';
@@ -31,6 +31,7 @@ export interface QueueConsumerConfig {
   readonly onStoreFailure?: ((failure: StoreFailure) => void) | undefined;
   /** For the log: the queue, or what is stored with a message on it, could not be read. */
   readonly onReadFailure?: ((failure: StoreReadFailure) => void) | undefined;
+  readonly transformResponse?: TransformResponse | undefined;
   /**
    * Called once a delivery leaves the whole message delivered (every connector
    * SENT or FILTERED, per `MessageStore.isFullyDelivered`), with the raw
@@ -315,6 +316,8 @@ export class QueueConsumer {
       ? await this.saved(msg, 'the removal of why an earlier attempt failed',
         this.store.removeContent(channelId, msg.messageId, msg.metaDataId, CONTENT_TYPE.ERROR))
       : undefined;
+    // Before the status: a message that is delivered can be deleted, and what is stored after that outlives it.
+    await this.config.transformResponse?.(msg.messageId, msg.metaDataId, response, this.haltController.signal);
     await this.record(msg, 'SENT', () => this.store.release(channelId, msg.messageId, msg.metaDataId, 'SENT'), async () => {
       // Not before: they would use up the alert that says the message may be sent again.
       if (!stored.ok) {

@@ -147,6 +147,22 @@ describeIntegration('PIPE-RTE-07: a routing loop through a queue (real Postgres)
     await endsAtTheLimit([id]);
   });
 
+  it('ends when the response transformer of a queued destination hands on (#416)', { timeout: 4 * WAIT.timeout }, async () => {
+    const name = `itest-416-response-${randomUUID()}`;
+    const id = await createRouted({
+      name, source: 'JAVASCRIPT',
+      destination: {
+        connectorType: 'JAVASCRIPT', queueMode: 'ALWAYS', properties: { script: 'return 1;' },
+        responseTransformer: `await routeMessage('${name}', rawData);`, responseTransformerLanguage: 'JAVASCRIPT',
+      },
+    });
+    unwrap(await deployment.DeploymentService.deploy(id, actor));
+
+    unwrap(await engineMod.getEngine().sendMessage(id, HL7));
+
+    await endsAtTheLimit([id]);
+  });
+
   it('does not hold the queue of a JavaScript destination that is refused, which gives up at once (#588)', async () => {
     const id = await createRouted({
       name: `itest-588-held-${randomUUID()}`, source: 'JAVASCRIPT',

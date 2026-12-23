@@ -188,7 +188,7 @@ describe('sendOnce', () => {
 
       expect(await sendOnce(send, store)).toEqual(ok({
         status: 'ERROR', content: '',
-        errorMessage: `Target channel ${TARGET} has not finished message 40, which an earlier send of this message made there. It is not sent again, because that would make a second one`,
+        errorMessage: `Target channel ${TARGET} has not finished message 40, which an earlier send of this message made there, so it was not sent a second time`,
       }));
       expect(store.pause).toHaveBeenCalledOnce();
       expect(send.send).not.toHaveBeenCalled();
@@ -213,23 +213,17 @@ describe('sendOnce', () => {
 
     it('ends in an ERROR on both sides when two channels wait for each other', async () => {
       const waitUntil = new AbortController();
-      const ended = new Set<string>();
-      // Each message is finished only once the send of its own channel ends.
       const side = (self: string, other: string): { readonly send: ReturnType<typeof channelSend>; readonly store: HandOffStore } => ({
         send: channelSend({ key: { ...KEY, channelId: self }, target: other, waitUntil: waitUntil.signal }),
         store: storeWith(ok(JSON.stringify({ channelId: other, messageId: 40 })), [], {
-          reported: vi.fn(async () => (ended.has(other) ? ok<State>({ processed: true, status: 'SENT' }) : open)),
+          // Neither message is finished while the other channel's send waits.
+          reported: vi.fn(async () => open),
           pause: async (signal) => { if (!signal.aborted) await new Promise((resolve) => { signal.addEventListener('abort', resolve, { once: true }); }); },
         }),
       });
       const sides = [side(SENDER, TARGET), side(TARGET, SENDER)];
 
-      const results = Promise.all(sides.map(async ({ send, store }) => {
-        const result = await sendOnce(send, store);
-        // Its channel records the outcome after both have looked for the last time.
-        setImmediate(() => { ended.add(send.key.channelId); });
-        return result;
-      }));
+      const results = Promise.all(sides.map(({ send, store }) => sendOnce(send, store)));
       setImmediate(() => { waitUntil.abort(); });
 
       expect(await results).toEqual([TARGET, SENDER].map((other) => ok(expect.objectContaining({ status: 'ERROR', errorMessage: expect.stringContaining(`Target channel ${other} has not finished message 40`) }))));

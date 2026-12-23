@@ -9,6 +9,7 @@ export type {
   DestinationScripts,
   DestinationConfig,
   SendToDestination,
+  TransformResponse,
   VariablesUsed,
   DestinationResponse,
   MessageStore,

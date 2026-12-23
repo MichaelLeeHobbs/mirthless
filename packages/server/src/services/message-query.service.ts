@@ -82,6 +82,7 @@ const CONTENT_TYPE_NAMES: Readonly<Record<number, string>> = {
   [CONTENT_TYPE.PROCESSING_ERROR]: 'processingError',
   [CONTENT_TYPE.SCRIPT_LOG]: 'scriptLog',
   [CONTENT_TYPE.HAND_OFF]: 'handOff',
+  [CONTENT_TYPE.DESTINATION_MAPS]: 'destinationMaps',
 } satisfies Record<ContentType, string>;
 
 export class MessageQueryService {
