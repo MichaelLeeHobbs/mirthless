@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { appendLockClause, unheldRowsReason, withoutLocks } from '../lock-clause.js';
+import { appendLockClause, takesNoLock, unheldRowsReason, withoutLocks } from '../lock-clause.js';
 
 const LOCK = ' FOR UPDATE SKIP LOCKED';
 
@@ -93,6 +93,38 @@ describe('appendLockClause', () => {
 
   it('changes a share lock and not the text beside it', () => {
     expect(appendLockClause("SELECT 'for share' FROM t FOR SHARE")).toBe("SELECT 'for share' FROM t FOR UPDATE");
+  });
+});
+
+describe('takesNoLock', () => {
+  it.each([
+    ['CALL due()', 'CALL'],
+    ['/* orders */ (call due(1))', 'CALL'],
+    ['UPDATE t SET done = true WHERE NOT done RETURNING *', 'UPDATE'],
+    ["DELETE FROM t WHERE note = 'for update' RETURNING *;", 'DELETE'],
+    ['INSERT INTO log (id) SELECT id FROM t RETURNING *', 'INSERT'],
+    ['WITH due AS (SELECT id FROM t) UPDATE t SET done = true FROM due WHERE t.id = due.id RETURNING t.*', 'UPDATE'],
+    ['WITH a AS (SELECT 1), b (id) AS (SELECT (2)) DELETE FROM t USING b RETURNING *', 'DELETE'],
+  ])('names the statement: %s', (query, word) => {
+    expect(takesNoLock(query, 'postgresql')).toBe(word);
+    expect(takesNoLock(query, 'mysql')).toBe(word);
+  });
+
+  it.each([
+    'SELECT id, update FROM t',
+    ' (SELECT id FROM t)',
+    'TABLE t',
+    'WITH done AS (UPDATE t SET done = true RETURNING *) SELECT * FROM done',
+    'WITH a AS (SELECT 1) SELECT count(*) update FROM a',
+    'WITH update AS (SELECT 1) SELECT * FROM update',
+    'UPDATE t SET done = true WHERE id IN (SELECT id FROM t FOR UPDATE SKIP LOCKED) RETURNING *',
+    'UPDATE t SET done = true WHERE id IN (SELECT id FROM t FOR SHARE) RETURNING *',
+    'WITH a AS (SELECT 1',
+    '/*! SELECT id FROM t */',
+    '',
+  ])('is null for a query, a lock of its own, and in doubt: %s', (query) => {
+    expect(takesNoLock(query, 'postgresql')).toBeNull();
+    expect(takesNoLock(query, 'mysql')).toBeNull();
   });
 });
 

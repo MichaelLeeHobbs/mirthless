@@ -117,6 +117,15 @@ describe('DatabaseReceiver', () => {
       expect(!result.ok && result.error.message).toContain('selectQuery has more than one statement');
     });
 
+    it.each([UPDATE_MODE.ALWAYS, UPDATE_MODE.ON_SUCCESS])('refuses a CALL with %s, which adds a lock to it, and names the modes that work (#795)', async (updateMode) => {
+      const result = await new DatabaseReceiver(makeConfig({ selectQuery: 'CALL due()', updateMode, updateQuery: 'UPDATE t SET done = 1' })).onDeploy();
+      expect(!result.ok && result.error.message).toMatch(new RegExp(`begins with CALL, and updateMode ${updateMode} adds a lock.*every poll would fail. Use NEVER .* or ONCE`));
+    });
+
+    it.each([UPDATE_MODE.NEVER, UPDATE_MODE.ONCE])('takes a CALL with %s (#795)', async (updateMode) => {
+      expect((await new DatabaseReceiver(makeConfig({ selectQuery: 'CALL due()', updateMode, updateQuery: 'UPDATE t SET done = 1' })).onDeploy()).ok).toBe(true);
+    });
+
     it('validates host is required', async () => {
       receiver = new DatabaseReceiver(makeConfig({ host: '' }));
       const result = await receiver.onDeploy();

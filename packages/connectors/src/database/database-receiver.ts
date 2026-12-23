@@ -2,7 +2,7 @@ import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure, variableNames } from '../base.js';
 import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
-import { appendLockClause, skipsLockedRows, unheldRowsReason, withoutLocks } from './lock-clause.js';
+import { appendLockClause, skipsLockedRows, takesNoLock, unheldRowsReason, withoutLocks } from './lock-clause.js';
 import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
 import { hasSecondStatement, readsOnly } from './reads-only.js';
@@ -161,9 +161,18 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       if (hasSecondStatement(this.config.selectQuery, this.vendor)) {
         throw new Error('selectQuery has more than one statement, and a poll can read the rows of only one. Leave one, or call a function that does the rest');
       }
+      this.refuseLockless();
       this.refuseLostRows();
       this.warnIfRowsUnheld();
     });
+  }
+
+  private refuseLockless(): void {
+    const { updateMode, selectQuery } = this.config;
+    if (updateMode === UPDATE_MODE.NEVER || updateMode === UPDATE_MODE.ONCE) return;
+    const word = takesNoLock(selectQuery, this.vendor);
+    if (word === null) return;
+    throw new Error(`selectQuery is a statement that begins with ${word}, and updateMode ${updateMode} adds a lock to it which the database refuses there, so every poll would fail. Use NEVER when the statement marks its rows itself, or ONCE to mark all rows of a poll with one updateQuery`);
   }
 
   private refuseLostRows(): void {

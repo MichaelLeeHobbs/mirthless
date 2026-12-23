@@ -74,6 +74,7 @@ export {
   createPool,
   resultColumns,
   skipsLockedRows,
+  takesNoLock,
   toPoolConfig,
   type DatabasePool,
   type DatabaseVendor,

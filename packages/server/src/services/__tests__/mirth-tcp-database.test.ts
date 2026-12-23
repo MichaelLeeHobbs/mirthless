@@ -257,6 +257,11 @@ describe('a Database Reader', () => {
       expect(marking(select, update)).toEqual([]);
     });
 
+    it.each([['CALL due()', 'CALL'], ['UPDATE t SET taken = 1 RETURNING id', 'UPDATE']])('after %s says that the deploy refuses it, and which modes work (#795)', (select, word) => {
+      expect(marking(select, NOTE)).toEqual([expect.stringMatching(new RegExp(`begins with ${word} and marks each row by itself.*the deploy refuses it: set the update mode ONCE.*NEVER`))]);
+      expect(databaseReader({ select, updateMode: '1' }).warnings).toEqual([]);
+    });
+
     it('by a name that is no column names it, and says what the row needs to be marked', () => {
       expect(marking('SELECT id, name FROM t WHERE note IS NULL', NOTE)).toEqual([
         expect.stringMatching(/Database Reader names \$\{note\} in its update statement, which its query does not return.*maps that scripts set.*configuration map.*a filtered one too/),
