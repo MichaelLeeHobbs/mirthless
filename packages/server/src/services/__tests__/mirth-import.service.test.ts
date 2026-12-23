@@ -539,6 +539,17 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     expect(readMirthDraft(channel.scripts.find((s) => s.scriptType === 'POSTPROCESSOR')?.script ?? '')?.original).toBe("return $c('ack');");
   });
 
+  it('keeps a control character in a script, which Mirth exports as a reference that XML does not allow', () => {
+    const channel = convert4x((xml) => xml.replace('MSA|AA', '&#xb;MSA|AA&#x1c;'));
+    const source = channel.transformers.find((t) => (t.metaDataId ?? null) === null);
+    expect(source?.steps[0]?.script).toContain(`"${String.fromCharCode(0xb)}MSA|AA${String.fromCharCode(0x1c)}"`);
+  });
+
+  it('refuses an export with a NUL, which the database cannot hold, rather than leave it out', () => {
+    const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace('MSA|AA', 'MSA&#x0;|AA'));
+    expect(result.ok ? '' : result.error.message).toContain('names a character that XML does not allow');
+  });
+
   it('drops the do-nothing scripts Mirth puts in every channel and keeps real ones', () => {
     expect(convert4x().scripts.map((s) => s.scriptType)).toEqual(['POSTPROCESSOR']);
   });

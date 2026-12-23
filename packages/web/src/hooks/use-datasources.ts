@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { CreateDataSourceInput, UpdateDataSourceInput, TestDataSourceInput } from '@galvanigraph/core-models';
+import type { CreateDataSourceInput, DbDriver, UpdateDataSourceInput, TestDataSourceInput } from '@galvanigraph/core-models';
 import { api } from '../api/client.js';
 
 // The server never returns the password.
@@ -8,7 +8,7 @@ export interface DataSourceSummary {
   readonly id: string;
   readonly name: string;
   readonly description: string;
-  readonly driver: string;
+  readonly driver: DbDriver;
   readonly host: string;
   readonly port: number;
   readonly database: string;

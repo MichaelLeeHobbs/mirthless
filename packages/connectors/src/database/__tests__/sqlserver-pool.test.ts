@@ -15,6 +15,7 @@ interface Reply {
   readonly cursor?: number;
   /** It never answers. */
   readonly hangs?: boolean;
+  readonly afterMs?: number;
 }
 
 class FakeRequest extends EventEmitter {
@@ -66,6 +67,15 @@ class FakeConnection extends EventEmitter {
       this.pending = request.done;
       return;
     }
+    if (reply.afterMs !== undefined) {
+      this.pending = request.done;
+      setTimeout(() => {
+        if (this.pending !== request.done) return;
+        this.pending = null;
+        this.answer(request, reply);
+      }, reply.afterMs);
+      return;
+    }
     queueMicrotask(() => { this.answer(request, reply); });
   }
 
@@ -100,7 +110,7 @@ vi.mock('tedious', async (original) => ({ ...await original<object>(), Connectio
 
 const { SqlServerPool } = await import('../sqlserver-pool.js');
 
-const CONFIG: PoolConfig = { host: 'db', port: 1433, database: 'lab', user: 'u', password: 'p', maxConnections: 2, idleTimeoutMs: 30_000, connectionTimeoutMs: 10_000, statementTimeoutMs: 30_000 };
+const CONFIG: PoolConfig = { host: 'db', port: 1433, database: 'lab', user: 'u', password: 'p', maxConnections: 2, idleTimeoutMs: 30_000, connectionTimeoutMs: 10_000 };
 const READ_COMMITTED = 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED; BEGIN TRANSACTION';
 
 async function created(config: Partial<PoolConfig> = {}): Promise<InstanceType<typeof SqlServerPool>> {
@@ -427,19 +437,46 @@ describe('SqlServerPool', () => {
     beforeEach(() => { vi.useFakeTimers(); });
     afterEach(() => { vi.useRealTimers(); });
 
-    it('stops a statement 5 s before its limit and rolls its transaction back', async () => {
-      const pool = await created();
+    it.each([
+      ['5 s before a send would end', {}, 25],
+      ['at a limit of its own', { statementTimeoutMs: 100 }, 0.1],
+    ])('stops a statement %s and rolls its transaction back', async (_when, config, seconds) => {
+      const pool = await created(config);
       server = (sql) => ({ hangs: sql === 'DELETE t' });
       const running = pool.transaction((tx) => tx.query('DELETE t', []));
-      await vi.advanceTimersByTimeAsync(24_999);
+      await vi.advanceTimersByTimeAsync(seconds * 1_000 - 1);
       expect(asked.at(-1)).toBe('DELETE t');
       await vi.advanceTimersByTimeAsync(1);
 
       const stopped = failureOf(await running);
       expect(stopped).toMatchObject({ code: 'ECANCEL' });
-      expect(stopped.message).toContain('stopped after 25 seconds');
+      expect(stopped.message).toContain(`stopped after ${String(seconds)} seconds`);
       expect(asked.at(-1)).toBe('ROLLBACK TRANSACTION');
       expect(connections[0]?.closed).toBe(false);
+    });
+
+    it('stops a read-only query at its limit, also when each part of its rows comes in time', async () => {
+      const pool = await created({ statementTimeoutMs: 100 });
+      server = (sql) => (/^sp_cursor(?:open|fetch)$/.test(sql) ? { columns: ['id', 'ROWSTAT'], rows: [[1, 1]], cursor: 7, afterMs: 40 } : {});
+      const running = pool.queryReadOnly('SELECT id FROM t', []);
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect(asked.slice(2)).toEqual(['sp_cursoropen', 'sp_cursorfetch', 'sp_cursorfetch', 'sp_cursorclose', 'ROLLBACK TRANSACTION']);
+      expect(failureOf(await running).message).toContain('stopped after 0.1 seconds');
+    });
+
+    it('gives up on a free connection after the time to connect, and then does not run the statement', async () => {
+      const pool = await created({ maxConnections: 1, connectionTimeoutMs: 1_000 });
+      server = (sql) => (sql === 'DELETE t' ? { afterMs: 1_500 } : {});
+      const first = pool.query('DELETE t', []);
+      const second = pool.query('INSERT t DEFAULT VALUES', []);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(failureOf(await second).message).toContain('No connection came free within 1 second');
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect((await first).ok).toBe(true);
+      expect(asked).not.toContain('INSERT t DEFAULT VALUES');
+      expect((await pool.query('SELECT 1', [])).ok).toBe(true);
     });
 
     it('stops no COMMIT, and says that one without an answer may still take effect', async () => {

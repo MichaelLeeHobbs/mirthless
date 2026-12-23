@@ -2,18 +2,19 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 interface MockState {
   rows: Record<string, unknown>[];
-  created: number;
+  created: string[];
   destroyed: number;
   txStatements: string[];
   directStatements: string[];
   readOnlyStatements: string[];
 }
 
-const state: MockState = { rows: [], created: 0, destroyed: 0, txStatements: [], directStatements: [], readOnlyStatements: [] };
+const state: MockState = { rows: [], created: [], destroyed: 0, txStatements: [], directStatements: [], readOnlyStatements: [] };
 
-class MockConnectionPool {
+class MockPool {
+  constructor(private readonly vendor: string) {}
   async create(): Promise<{ ok: true; value: void }> {
-    state.created += 1;
+    state.created.push(this.vendor);
     return { ok: true, value: undefined };
   }
   async transaction<T>(fn: (tx: { query: (sql: string, params: readonly unknown[]) => Promise<{ rows: Record<string, unknown>[]; rowCount: number }> }) => Promise<T>): Promise<{ ok: true; value: T }> {
@@ -39,21 +40,21 @@ class MockConnectionPool {
   }
 }
 
-vi.mock('@galvanigraph/connectors', () => ({ ConnectionPool: MockConnectionPool }));
+vi.mock('@galvanigraph/connectors', () => ({ createPool: (vendor: string) => new MockPool(vendor) }));
 
 const { DataSourcePoolManager } = await import('../data-source-pool-manager.js');
 type PooledDataSource = import('../data-source-pool-manager.js').PooledDataSource;
 
 function makeSource(overrides?: Partial<PooledDataSource>): PooledDataSource {
   return {
-    id: 'ds-1', host: 'db.internal', port: 5432, database: 'reports', user: 'ro', password: 'pw',
+    id: 'ds-1', driver: 'postgres', host: 'db.internal', port: 5432, database: 'reports', user: 'ro', password: 'pw',
     readOnly: true, tls: false, maxConnections: 5, statementTimeoutMs: 30_000, maxRows: 100, ...overrides,
   };
 }
 
 beforeEach(() => {
   state.rows = [];
-  state.created = 0;
+  state.created = [];
   state.destroyed = 0;
   state.txStatements = [];
   state.directStatements = [];
@@ -96,16 +97,19 @@ describe('DataSourcePoolManager', () => {
     await mgr.runQuery(src, 'SELECT 1', []);
     await mgr.runQuery(src, 'SELECT 2', []);
 
-    expect(state.created).toBe(1);
+    expect(state.created).toEqual(['postgresql']);
   });
 
-  it('rebuilds the pool when connection config changes', async () => {
+  it.each([
+    ['host', { host: 'other' }, 'postgresql'],
+    ['database type', { driver: 'sqlserver' as const }, 'sqlserver'],
+  ])('rebuilds the pool when its %s changes', async (_what, change, vendor) => {
     const mgr = new DataSourcePoolManager();
 
-    await mgr.runQuery(makeSource({ host: 'a' }), 'SELECT 1', []);
-    await mgr.runQuery(makeSource({ host: 'b' }), 'SELECT 1', []);
+    await mgr.runQuery(makeSource(), 'SELECT 1', []);
+    await mgr.runQuery(makeSource(change), 'SELECT 1', []);
 
-    expect(state.created).toBe(2);
+    expect(state.created).toEqual(['postgresql', vendor]);
     expect(state.destroyed).toBe(1);
   });
 

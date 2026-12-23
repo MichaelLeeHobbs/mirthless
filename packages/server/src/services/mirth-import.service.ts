@@ -46,7 +46,7 @@ import { withCopies } from '../lib/import-copies.js';
 import { batchRefusal } from '../lib/batch-source.js';
 import { draftRefusal, openDrafts, withScriptsFromHere, type ScriptedChannel } from '../lib/mirth-drafts.js';
 import { storageRefusal } from '../lib/storage-mode.js';
-import { errorInfo, isPlainObject, placeholderNames, plural, unescapeControlChars } from '@galvanigraph/core-util';
+import { errorInfo, isPlainObject, placeholderNames, plural, unescapeControlChars, xmlDecoder } from '@galvanigraph/core-util';
 import { DATABASE_VENDOR, unknownPlaceholders } from '@galvanigraph/connectors';
 
 export interface MirthConvertResult {
@@ -72,11 +72,8 @@ function createParser(): XMLParser {
     // Keep every value a string: "0123" stays "0123" (a password, a code).
     parseTagValue: false,
     trimValues: true,
-    // Mirth escapes scripts with the XML entities (&apos; &lt; ...) and numeric
-    // references (&#xd;), so they must be decoded. convertXml rejects a DOCTYPE,
-    // which is the only way to define a custom entity, so no entity can expand.
-    processEntities: true,
-    htmlEntities: true,
+    // Mirth writes any control character of a script as a reference, also one that XML does not allow.
+    entityDecoder: xmlDecoder({ anyCharacter: true }),
     isArray: (tagName: string) => {
       // fast-xml-parser gives a lone element as an object, not a one-item array.
       const arrayTags = new Set([
