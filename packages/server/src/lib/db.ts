@@ -1,3 +1,4 @@
+import { MAX_TIMER_DELAY_MS } from '@galvanigraph/core-models';
 import { surviveConnectionLoss } from '@galvanigraph/core-util';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
@@ -15,9 +16,19 @@ export function buildDbSslConfig(): false | { rejectUnauthorized: boolean; ca?: 
   };
 }
 
+/** Finds a connection whose network path went silent while it is idle or waits for an answer: no error comes, and it would keep its place in the pool (#704). */
+export const DB_KEEP_ALIVE = { keepAlive: true, keepAliveInitialDelayMillis: 10_000 } as const;
+
+/**
+ * How much longer than Postgres's own limit this side waits. More than a script can hold up the event loop:
+ * an answer that came meanwhile would be taken for none.
+ */
+const NO_ANSWER_MARGIN_MS = 60_000;
+
 /**
  * Without a statement timeout a query stuck behind a lock holds its connection
- * for good, and a pool's worth of those stops the server.
+ * for good, and a pool's worth of those stops the server. Postgres keeps that limit, so one on this side ends
+ * the wait of a statement that was sent into a silent network, which no keepalive finds (D-477).
  */
 export function buildPoolConfig(): pg.PoolConfig {
   return {
@@ -25,11 +36,15 @@ export function buildPoolConfig(): pg.PoolConfig {
     max: 20,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: config.DATABASE_CONNECT_TIMEOUT_MS,
+    ...DB_KEEP_ALIVE,
     ssl: buildDbSslConfig(),
     // JIT goes by the estimated cost, which grows with the number of channel partitions, and compiling
     // took longer than the statement (D-435).
     options: '-c jit=off',
-    ...(config.DATABASE_STATEMENT_TIMEOUT_MS > 0 ? { statement_timeout: config.DATABASE_STATEMENT_TIMEOUT_MS } : {}),
+    ...(config.DATABASE_STATEMENT_TIMEOUT_MS > 0 ? {
+      statement_timeout: config.DATABASE_STATEMENT_TIMEOUT_MS,
+      query_timeout: Math.min(config.DATABASE_STATEMENT_TIMEOUT_MS + NO_ANSWER_MARGIN_MS, MAX_TIMER_DELAY_MS),
+    } : {}),
   };
 }
 

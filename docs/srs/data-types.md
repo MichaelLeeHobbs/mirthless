@@ -12,6 +12,7 @@ How message content in each format is read, shown to scripts, changed, written, 
 | DATA-GEN-04 | The reason or warning the system records, logs or alerts with when it cannot read a message, or tolerates a fault in it, shall name the fault and its position and quote no text from the message. | P1 | Test | Proposed |
 | DATA-GEN-05 | A value that a script or an acknowledgement puts into an HL7 v2 or X12 message shall never add a field, element or segment to it: the delimiters and line breaks that would do so are encoded, or the write is refused with an error where the format has no encoding. | P1 | Test | Proposed |
 | DATA-GEN-06 | The system shall write each destination's content in the outbound data type set for that destination, and shall mark that destination ERROR rather than send content it cannot write in that type. | P2 | Test | Proposed |
+| DATA-GEN-07 | The system shall refuse, with an error that names the path, a script's write to a field, repetition, component or element of an HL7 v2 or X12 message whose number is higher than any such message uses, and shall leave the message as it was. | P2 | Test | Proposed |
 
 - DATA-GEN-01: source: docs/user/scripting-api.md "How a changed message is written back"; D-208; #344 property 1.
 - DATA-GEN-02: source: D-208 ("Message values are never converted because of what they look like"); docs/user/scripting-api.md "How a changed message is written back".
@@ -19,6 +20,7 @@ How message content in each format is read, shown to scripts, changed, written, 
 - DATA-GEN-04: source: #189 ("a stable code and a position, never a field value, because message content is PHI"); D-411 (a message the pipeline cannot read); AGENTS.md "No credential logging". The logging rule for the whole product belongs to the Security area; this row covers the readers of each format.
 - DATA-GEN-05: source: D-218; D-224; D-258 (`set` refuses a value holding a delimiter); docs/user/scripting-api.md `set` and `setText`.
 - DATA-GEN-06: source: docs/user/capabilities.md "Convert to the channel's outbound data type" (No); docs/progress/ROADMAP.md "Apply a channel's outbound data type"; docs/design/04-transformer-sandbox.md (serialize by outbound type).
+- DATA-GEN-07: source: #705; D-478 (the numbers).
 
 ## HL7 v2 (HL7)
 

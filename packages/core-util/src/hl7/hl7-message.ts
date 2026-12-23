@@ -3,6 +3,7 @@ import {
   hexEscapeCharset,
 } from './hl7-encoding.js';
 import { parsePath } from './hl7-path.js';
+import { refuseFarPosition } from '../written-position.js';
 
 /** Nested record: field → repetition → component → subComponent → value */
 type SegmentData = Record<string, unknown>;
@@ -133,12 +134,12 @@ export class Hl7Message {
       this.segmentFor(p)[String(p.field)] = { '1': { '1': { '1': value } } };
       return;
     }
-    this.store(p, escapeStructural(value, this._encoding));
+    this.store(path, p, escapeStructural(value, this._encoding));
   }
 
   /** Replace whatever the path names with free text, encoding every delimiter so it stays one value. */
   setText(path: string, value: string): void {
-    this.store(parsePath(path, false), escapeValue(value, this._encoding));
+    this.store(path, parsePath(path, false), escapeValue(value, this._encoding));
   }
 
   private segmentFor(p: ReturnType<typeof parsePath>): SegmentData {
@@ -150,7 +151,8 @@ export class Hl7Message {
     return segment;
   }
 
-  private store(p: ReturnType<typeof parsePath>, value: string): void {
+  private store(path: string, p: ReturnType<typeof parsePath>, value: string): void {
+    if (p.field !== undefined) refuseFarPosition(path, p.field, [p.fieldRepetition, p.component, p.subComponent]);
     const segment = this.segmentFor(p);
     if (p.field === undefined) return;
     const enc = this._encoding;

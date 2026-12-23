@@ -33,6 +33,16 @@ describe('buildPoolConfig', () => {
     expect(buildPoolConfig().statement_timeout).toBe(120_000);
   });
 
+  it('gives a statement up when Postgres has not answered a minute after its own limit (#704)', () => {
+    expect(buildPoolConfig().query_timeout).toBe(180_000);
+  });
+
+  it('stays below the longest delay of a timer, above which it would end every statement at once', () => {
+    cfg.DATABASE_STATEMENT_TIMEOUT_MS = 2_147_483_647;
+    expect(buildPoolConfig().query_timeout).toBe(2_147_483_647);
+    cfg.DATABASE_STATEMENT_TIMEOUT_MS = 120_000;
+  });
+
   it('turns JIT off (D-435)', () => {
     expect(buildPoolConfig().options).toBe('-c jit=off');
   });
@@ -50,5 +60,6 @@ describe('buildPoolConfig', () => {
   it('sets no limit when the setting is 0', () => {
     cfg.DATABASE_STATEMENT_TIMEOUT_MS = 0;
     expect(buildPoolConfig().statement_timeout).toBeUndefined();
+    expect(buildPoolConfig().query_timeout).toBeUndefined();
   });
 });
