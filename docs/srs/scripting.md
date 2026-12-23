@@ -59,20 +59,22 @@ What people can write inside a channel and what the system promises about it: la
 | SCR-API-11 | When a script gives a NaN, an infinite number or a date that is not valid in the options of an HTTP request, the parameters of a database query, or the fields, conditions, changes or options of a collection, the system shall fail the call with an error that names its place, and shall send, store and change nothing. | P1 | Test | Proposed |
 | SCR-API-12 | When a message or another value that a script returns holds a NaN, an infinite number or a date that is not valid, the system shall write null for it and name the place of the first one in the log of the script. | P2 | Test | Proposed |
 | SCR-API-13 | When the system cannot read the answer to a script's HTTP call as it was sent, the call shall return what could be read together with the reason, which holds none of the answer. | P1 | Test | Proposed |
+| SCR-API-14 | When a script gives a date, encoding or hash helper something it cannot read, or an option it does not have or that is undefined, the call shall fail with an error that says what is wrong and repeats none of the data. | P1 | Test | Proposed |
 
 - SCR-API-01: source: docs/user/scripting-api.md "HL7 helpers"; docs/user/capabilities.md "HL7 v2 messages read and edited by path" (Yes), "X12 messages read and edited by path" (Partial); D-218, D-224, D-244, D-258. Exact parsing rules are in Data types.
 - SCR-API-02: source: docs/user/capabilities.md "Channel, connector, response, global and configuration maps" (Yes); docs/user/scripting-api.md "Maps"; D-191. How long shared maps keep values is in Shared data.
 - SCR-API-03: source: docs/user/capabilities.md "Call HTTP, databases, collections and other channels from scripts" (Yes); D-178, D-177; docs/user/scripting-api.md "Data Sources", "Collections". Which databases, limits and read-only defaults are in Shared data.
 - SCR-API-04: source: the same capability row; the developer's decision of 2026-12-22 on #582, D-480 (it supersedes D-231 and D-432 here); docs/user/scripting-api.md "Optional IO bridges".
-- SCR-API-05: source: docs/user/capabilities.md "Helper functions for dates, attachments and other common jobs" (Partial), "Standard helper library and a page on maps and the message model" (Partial); #343; ROADMAP N9, V8.
-- SCR-API-06: source: #343; ROADMAP V8.
-- SCR-API-07: source: #343; ROADMAP V8; docs/design/18 theme SCR5.
-- SCR-API-08: source: docs/user/capabilities.md "Helper functions for dates, attachments and other common jobs" (Partial); ROADMAP N9. #343 does not list attachments; the capability row and N9 do.
+- SCR-API-05: source: #343, D-530; docs/user/script-helpers.md "Dates".
+- SCR-API-06: source: #343, D-530; docs/user/script-helpers.md "Base64 and Hex", "Hashes", "UUIDs". For URL text the helpers are JavaScript's own `encodeURIComponent` and `decodeURIComponent`.
+- SCR-API-07: source: #343, D-530; docs/design/18 theme SCR5; docs/user/script-helpers.md "Segments, groups and repetitions".
+- SCR-API-08: source: docs/user/capabilities.md "Helpers for the attachments of a message" (No); ROADMAP N9. #343 does not list attachments; the capability row and N9 do.
 - SCR-API-09: source: #724, D-509. A script that fails changes no map.
 - SCR-API-10: source: #724, D-510; D-275 for the names in a filled `${name}`.
 - SCR-API-11: source: #727, D-542.
 - SCR-API-12: source: #727, D-542; null is what `JSON.stringify` writes.
 - SCR-API-13: source: #758, D-555.
+- SCR-API-14: source: #343, D-530.
 
 ## Limits and isolation (ISO)
 

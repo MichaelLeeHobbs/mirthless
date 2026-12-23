@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { config as loadEnv } from 'dotenv';
 import type { SignOptions } from 'jsonwebtoken';
 import { MAX_TIMER_DELAY_MS } from '@galvanigraph/core-models';
+import { runsInZone, serverTimeZone } from '@galvanigraph/core-util';
 import { z } from 'zod/v4';
 
 // quiet: dotenv 17+ otherwise prints an unstructured line into the JSON log stream.
@@ -93,6 +94,9 @@ export const configSchema = z.object({
     .transform((v): ReadonlyArray<string> => v.split(',').map((p) => p.trim()).filter((p) => p.length > 0))
     .refine((roots) => roots.every((p) => path.isAbsolute(p)), 'every FILE_CONNECTOR_ROOTS entry must be an absolute path'),
 
+  // Read by Node itself: the zone of every date a script reads or writes without naming one (D-531).
+  TZ: z.string().optional(),
+
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   LOG_HTTP_HEADERS: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 
@@ -126,6 +130,13 @@ export function isWeakJwtSecret(secret: string): boolean {
   return false;
 }
 
+/** Node runs in UTC for a zone it does not know, and says nothing. */
+function timeZoneProblem(tz: string | undefined): string | null {
+  const otherwise = 'Give a name such as America/Chicago, spelled as there; scripts would otherwise write every local time in UTC.';
+  if (tz === undefined) return serverTimeZone() === null ? `Node does not know the time zone of this computer: set TZ. ${otherwise}` : null;
+  return runsInZone(tz) ? null : `TZ is ${JSON.stringify(tz)}, which is not a time zone Node can run in. ${otherwise}`;
+}
+
 export const validatedConfigSchema = configSchema.superRefine((data, ctx) => {
   // A refresh token that dies before the access token it renews makes every
   // session end at the refresh lifetime with a confusing failed refresh.
@@ -138,6 +149,8 @@ export const validatedConfigSchema = configSchema.superRefine((data, ctx) => {
       message: `JWT_REFRESH_EXPIRES_IN (${String(data.JWT_REFRESH_EXPIRES_IN)}) must be at least JWT_ACCESS_EXPIRES_IN (${String(data.JWT_ACCESS_EXPIRES_IN)}).`,
     });
   }
+  const zoneProblem = timeZoneProblem(data.TZ);
+  if (zoneProblem !== null) ctx.addIssue({ code: 'custom', path: ['TZ'], message: zoneProblem });
   if (data.NODE_ENV === 'production' && isWeakJwtSecret(data.JWT_SECRET)) {
     ctx.addIssue({
       code: 'custom',
