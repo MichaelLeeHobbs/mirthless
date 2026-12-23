@@ -38,7 +38,9 @@ import {
   type QueueConsumerConfig,
   type LoadedAlert,
   type ResponseSource,
+  isRefusedCall,
   parseForSandbox,
+  RefusedCallError,
   reportUnsaved,
   ScriptRunLog,
   type ScriptLogSink,
@@ -46,7 +48,6 @@ import {
   type DestinationResponse,
   type HandOff,
 } from '@galvanigraph/engine';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { errorInfo, isPlainObject, settleWithin, splitHl7Batch } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
 import {
@@ -56,6 +57,11 @@ import {
   JavaScriptDispatcher,
   DISPATCH_STATUS,
   resolveTarget,
+  hopRefusal,
+  hopsIn,
+  onNextHop,
+  SCRIPT_HAND_OFF,
+  UnsendableError,
   withHopsOf,
   type DispatchStatus,
   type ConnectorMessage,
@@ -499,9 +505,10 @@ function storesPlainText(channel: Pick<ChannelDetail, 'encryptData' | 'messageSt
 export function createMessageStoreAdapter(config?: StorageConfig): MessageStore {
   const mode = config?.messageStorageMode ?? MESSAGE_STORAGE_MODE.DEVELOPMENT;
   const encrypt = config?.encryptData ?? false;
-  // Whatever the mode: the hops are counted on from it (#512), and a run again without it can route the
-  // message another way than the send that is not sent again (D-403).
-  const keepsSourceMap = config?.takesFromChannels === true && shouldStoreContent(mode, CONTENT_TYPE.RAW);
+  // Whatever the mode: the hops are counted on from it (#512, #588), and a run again without it can route
+  // the message another way than the send that is not sent again (D-403).
+  const keepsSourceMap = (sourceMap: string): boolean => shouldStoreContent(mode, CONTENT_TYPE.RAW)
+    && (config?.takesFromChannels === true || hopsIn(JSON.parse(sourceMap) as Record<string, unknown>) > 0);
   const removesOnCompletion = Boolean(config?.removeContentOnCompletion) || Boolean(config?.removeAttachmentsOnCompletion);
   const removeContent = async (channelId: string, messageId: number): Promise<Result<void>> => {
     const deletes: Promise<Result<void>>[] = [];
@@ -577,7 +584,7 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
     storeCustomMetadata: (channelId, messageId, metaDataId, metadata) =>
       MessageService.storeCustomMetadata(channelId, messageId, metaDataId, metadata),
     initializeMessage: (channelId, serverId, connectorName, contentRows, correlationId, handOff) => {
-      const filtered = contentRows.filter((r) => shouldStoreContent(mode, r.contentType) || (keepsSourceMap && r.contentType === CONTENT_TYPE.SOURCE_MAP));
+      const filtered = contentRows.filter((r) => shouldStoreContent(mode, r.contentType) || (r.contentType === CONTENT_TYPE.SOURCE_MAP && keepsSourceMap(r.content)));
       if (!encrypt) {
         return MessageService.initializeMessage(channelId, serverId, connectorName, filtered, correlationId, { handOff });
       }
@@ -631,7 +638,7 @@ function forScript<T>(call: string, result: Result<T>): T {
   if (result.ok) return result.value;
   const record = errorInfo(result.error);
   if (record['statement'] !== undefined) logger.error({ ...record, call }, 'A call that a script made failed in the database');
-  throw new Error(result.error.message);
+  throw isRefusedCall(result.error) ? result.error : new Error(result.error.message);
 }
 
 /** Validates script input with Zod; service errors are thrown into the script. */
@@ -675,11 +682,6 @@ function createDbQueryBridge(): NonNullable<BridgeDependencies['dbQuery']> {
 export function createHttpFetchBridge(): NonNullable<BridgeDependencies['httpFetch']> {
   return (url, options) => safeHttpFetch(url, options, config.SCRIPT_HTTP_ALLOWED_HOSTS);
 }
-
-/** Loop guard: routeMessage hops per message chain. */
-const MAX_ROUTE_DEPTH = 25;
-
-const routeDepthStore = new AsyncLocalStorage<number>();
 
 /** Why nothing on the destination's queue is sent, or null. */
 function whyQueueHeld(dest: ChannelDetail['destinations'][number] | undefined): string | null {
@@ -762,25 +764,15 @@ export class EngineManager {
     return undefined;
   }
 
-  /**
-   * Route a raw message into another deployed, STARTED channel by name. Enforces a
-   * hop-depth cap so a routing cycle (A→B→A) fails loud instead of recursing until
-   * timeout on every hop.
-   */
   async routeMessage(channelName: string, rawData: string): Promise<Result<SourceDispatchOutcome>> {
     return tryCatch(async () => {
-      // Depth is tracked per message chain (AsyncLocalStorage follows the awaited
-      // routeMessage -> processMessage -> script -> routeMessage path), so
-      // concurrent unrelated messages never count against each other.
-      const depth = routeDepthStore.getStore() ?? 0;
-      if (depth >= MAX_ROUTE_DEPTH) {
-        throw new Error(`routeMessage exceeded max hop depth (${String(MAX_ROUTE_DEPTH)}) — possible routing loop`);
-      }
+      const refusal = hopRefusal(channelName);
+      if (refusal !== null) throw new RefusedCallError(refusal);
       const targetId = this.resolveChannelIdByName(channelName);
       if (!targetId) {
         throw new Error(`routeMessage: no deployed channel named "${channelName}"`);
       }
-      const result = await routeDepthStore.run(depth + 1, () => this.sendMessage(targetId, rawData));
+      const result = await onNextHop((channelHops) => this.sendMessage(targetId, rawData, { connectorType: SCRIPT_HAND_OFF, channelHops }));
       if (!result.ok) throw new Error(result.error.message, { cause: result.error });
       // The target took the message but could not process it. That is a failed
       // route, not a success: the calling script must be able to see it.
@@ -972,6 +964,7 @@ export class EngineManager {
 
     const channelTargets = new Map(channel.destinations.flatMap((d) =>
       d.connectorType === 'CHANNEL' ? [[d.metaDataId, String(d.properties['targetChannelId'] ?? '')] as const] : []));
+    const runsScript = new Set(channel.destinations.flatMap((d) => (d.connectorType === 'JAVASCRIPT' ? [d.metaDataId] : [])));
     // The pipeline's sends are the first of their destination, so there is no earlier one to ask about.
     const sendVia = (firstSend: boolean): SendToDestination => async (metaDataId, messageId, content, signal, correlationId, variables) => {
       const connector = destinations.get(metaDataId);
@@ -989,19 +982,22 @@ export class EngineManager {
         // One that throws fails this send, not the whole message with its other destinations.
         return called.ok ? called.value : called;
       };
-      const target = channelTargets.get(metaDataId);
-      if (target === undefined) return send();
       const key = { channelId: channel.id, messageId, metaDataId };
+      const countingOn = async (run: typeof send): Promise<Result<DestinationResponse>> => {
+        const sourceMap = await storedSourceMap(store, channel.id, messageId);
+        if (!sourceMap.ok) {
+          // Sent all the same: a message that is not delivered is worse than a loop that is stopped some hops later.
+          logger.error({ ...key, ...errorInfo(sourceMap.error) }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
+        }
+        return withHopsOf(sourceMap.ok ? sourceMap.value : {}, run);
+      };
+      const target = channelTargets.get(metaDataId);
+      if (target === undefined) return firstSend || !runsScript.has(metaDataId) ? send() : countingOn(send);
       const once = (to: string | null): Promise<Result<DestinationResponse>> =>
         sendOnce({ key, target: to, halt: signal, waitUntil: backstop(), send }, this.handOffStore);
       if (firstSend) return once(null);
       const resolved = resolveTarget(target, sent);
-      const sourceMap = await storedSourceMap(store, channel.id, messageId);
-      if (!sourceMap.ok) {
-        // Sent all the same: a message that is not delivered is worse than a loop that is stopped some hops later.
-        logger.error({ ...key, ...errorInfo(sourceMap.error) }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
-      }
-      return withHopsOf(sourceMap.ok ? sourceMap.value : {}, () => once(resolved.includes('${') ? null : resolved));
+      return countingOn(() => once(resolved.includes('${') ? null : resolved));
     };
     const sendFn = sendVia(false);
 
@@ -1339,11 +1335,11 @@ export class EngineManager {
   }
 
   /** Refused as `takingMessages` refuses, with nothing stored. INTERNAL when it failed after that: the message may be stored (D-459). */
-  async sendMessage(channelId: string, content: string): Promise<Result<SourceDispatchOutcome>> {
+  async sendMessage(channelId: string, content: string, sourceMap: Record<string, unknown> = {}): Promise<Result<SourceDispatchOutcome>> {
     return tryCatch(async () => {
       const deployed = this.takingMessages(channelId);
       if (!deployed.ok) throw deployed.error;
-      const result = await deployed.value.processMessage(content);
+      const result = await deployed.value.processMessage(content, sourceMap);
       if (!result.ok) {
         throw new ServiceError('INTERNAL', result.error.message, undefined, { cause: result.error });
       }
@@ -1718,6 +1714,8 @@ export class EngineManager {
         if (run !== null && store.storeScriptLog) {
           await reportUnsaved([store.storeScriptLog(channel.id, messageId, metaDataId, run)], { channelId: channel.id, messageId, metaDataId, what: 'what a script logged' }, logStoreFailure);
         }
+        // Refused again at each retry, it would hold the queue for good (D-468).
+        if (!execResult.ok && isRefusedCall(execResult.error)) return tryCatch(() => { throw new UnsendableError(execResult.error.message); });
         if (!execResult.ok) return execResult;
         return { ok: true as const, value: execResult.value.returnValue, error: null };
       }, reads.value);

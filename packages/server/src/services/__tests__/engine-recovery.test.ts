@@ -19,6 +19,7 @@ vi.mock('@galvanigraph/connectors', () => ({
   createDestinationConnector: vi.fn().mockReturnValue({
     send: (...args: unknown[]) => mockSend(...args),
     variablesUsed: (...args: unknown[]) => mockVariablesUsed(...args),
+    setScriptRunner: vi.fn(),
     onDeploy: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
     onStart: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
     onStop: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
@@ -267,6 +268,18 @@ describe('EngineManager recovery', () => {
       const engine = await deployAndRecover(TO_CHANNEL);
 
       expect(mockWithHopsOf).toHaveBeenCalledExactlyOnceWith(FROM_CHANNEL, expect.any(Function));
+      expect(mockSend).toHaveBeenCalledOnce();
+      await engine.dispose();
+    });
+
+    it('counts on for a JavaScript destination too, whose script can hand the message on (#588)', async () => {
+      const fromScript = { connectorType: 'SCRIPT', channelHops: 3 };
+      unfinished([0, 'TRANSFORMED'], [1, 'RECEIVED']);
+      ms.loadContent.mockImplementation(stored({ [SENT]: 'payload', [SOURCE_MAP]: JSON.stringify(fromScript) }));
+
+      const engine = await deployAndRecover({ ...DEST, connectorType: 'JAVASCRIPT', properties: { script: 'return 1;' } });
+
+      expect(mockWithHopsOf).toHaveBeenCalledExactlyOnceWith(fromScript, expect.any(Function));
       expect(mockSend).toHaveBeenCalledOnce();
       await engine.dispose();
     });

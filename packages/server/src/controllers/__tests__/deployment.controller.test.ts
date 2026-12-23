@@ -57,7 +57,7 @@ describe('DeploymentController.sendMessage', () => {
 
     await DeploymentController.sendMessage(makeReq(), res);
 
-    expect(processMessage).toHaveBeenCalledWith('MSH|raw');
+    expect(processMessage).toHaveBeenCalledWith('MSH|raw', {});
     expect(res.status).not.toHaveBeenCalled();
     expect(res.json).toHaveBeenCalledWith({ success: true, data: outcome });
     expect(recordReadOrRefuse).toHaveBeenCalledWith(expect.anything(), res, { action: 'MESSAGE_SENT', channelId: CHANNEL_ID, attributes: { contentLength: 7 }, rows: 1 });

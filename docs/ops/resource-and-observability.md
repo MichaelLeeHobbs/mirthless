@@ -68,7 +68,7 @@ A CHANNEL destination waits for its target channel's whole pipeline. A stop in b
 - The log has an INFO line, `A send to another channel that a server stop interrupted had been delivered there; it is not sent again`, naming the sending message and destination and the target's message. The destination reads SENT with `messageId=<n>`, or ERROR when the target failed that message: reprocess it in the target.
 - The send waits, at most 5 minutes, while the target channel runs the message. A sender whose target is not started yet sends again, as before: give it a dependency on the target, so the target starts first.
 - An ERROR line, `Could not read or remove what the target channel recorded for a send`, means the database failed that read or delete. The send went ahead, so the target may hold the message twice.
-- An ERROR line, `Could not read how many channels a message has passed through`, means the database failed the read of its source map, or the map is damaged. The send went ahead, and the message's hops are counted from the start, so a routing loop ends that much later (D-433).
+- An ERROR line, `Could not read how many channels a message has passed through`, means the database failed the read of its source map, or the map is damaged. The send went ahead, and the message's hops are counted from the start, so a routing loop ends that much later (D-433). A JavaScript destination's send from the queue or in recovery can log it too, since its script can hand the message on.
 - Not covered: a `routeMessage` call in a script, a target that splits HL7 batches, and a target whose storage mode keeps no raw content. Those are sent again after a stop, as before.
 
 ---
