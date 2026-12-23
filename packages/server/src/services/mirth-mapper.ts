@@ -5,6 +5,7 @@ import { isPlainObject } from '@galvanigraph/core-util';
 import { mappedValueScript, putInMap } from '@galvanigraph/engine';
 import { convertExpression, type ConvertedExpression, type MessageViews } from './mirth-expression.js';
 import type { MessageView } from './mirth-fields.js';
+import { dataTypes, templateText } from './mirth-outbound.js';
 import { convertReplacement } from './mirth-regex.js';
 import { getBoolean, getNestedRecord, getString, stringEntries, stringList, toRecordList } from './mirth-xml.js';
 
@@ -19,9 +20,11 @@ export interface StepReading {
   readonly of: 'source' | 'destination' | 'response';
 }
 
+type Side = 'inbound' | 'outbound';
+
 /** What Mirth's settings make of an HL7 message that these reads of a field do not find here. */
-function hl7View(transformer: Record<string, unknown>): MessageView {
-  const settings = getNestedRecord(getNestedRecord(transformer, 'inboundProperties') ?? {}, 'serializationProperties') ?? {};
+function hl7View(transformer: Record<string, unknown>, side: Side): MessageView {
+  const settings = getNestedRecord(getNestedRecord(transformer, `${side}Properties`) ?? {}, 'serializationProperties') ?? {};
   if (getBoolean(settings, 'useStrictParser', false)) return { kind: 'unreadable', why: 'reads an HL7 message that Mirth\'s strict parser gives other names' };
   if (!getBoolean(settings, 'handleRepetitions', true)) return { kind: 'unreadable', why: 'reads an HL7 message whose repetitions Mirth leaves in one value' };
   return { kind: 'hl7' };
@@ -29,27 +32,31 @@ function hl7View(transformer: Record<string, unknown>): MessageView {
 
 function messageView(transformer: Record<string, unknown>, mirthType: string, reading: StepReading): MessageView {
   if (reading.rows && mirthType === 'XML' && reading.of !== 'response') return { kind: 'row' };
-  return mirthType === reading.dataType ? viewOfType(transformer, mirthType, reading.of)
+  return mirthType === reading.dataType ? viewOfType(transformer, 'inbound', mirthType, reading.of === 'source')
     : { kind: 'unreadable', why: `reads a message that is ${mirthType} in Mirth and ${reading.dataType} here` };
 }
 
-function viewOfType(transformer: Record<string, unknown>, mirthType: string, of: StepReading['of']): MessageView {
+/** `namesColumns`: whether the columns of a Delimited message have the names here that this transformer gives them. */
+function viewOfType(transformer: Record<string, unknown>, side: Side, mirthType: string, namesColumns: boolean): MessageView {
   switch (mirthType) {
-    case 'HL7V2': return hl7View(transformer);
+    case 'HL7V2': return hl7View(transformer, side);
     case 'JSON': return { kind: 'object' };
     case 'RAW': return { kind: 'text' };
     case 'XML': return { kind: 'xml' };
     case 'DELIMITED':
       // Only the source transformer's settings name the columns here.
-      return of === 'source' ? { kind: 'rows' } : { kind: 'unreadable', why: 'reads a Delimited message, whose columns only the source transformer names here' };
+      return namesColumns ? { kind: 'rows' } : { kind: 'unreadable', why: 'reads a Delimited message, whose columns only the source transformer names here' };
     default: return { kind: 'unreadable', why: `reads a field of a ${mirthType} message, whose fields have other names here` };
   }
 }
 
-export function messageViews(transformer: Record<string, unknown>, mirthType: string, reading: StepReading): MessageViews {
+export function messageViews(transformer: Record<string, unknown>, reading: StepReading): MessageViews {
+  const [inbound, outbound] = dataTypes(transformer);
   return {
-    msg: messageView(transformer, mirthType, reading),
-    tmp: { kind: 'unreadable', why: 'reads tmp, the outbound template, which GalvaniGraph does not fill' },
+    msg: messageView(transformer, inbound, reading),
+    tmp: templateText(transformer, 'outboundTemplate') === null
+      ? { kind: 'unreadable', why: 'reads tmp, which is empty in Mirth without an outbound template' }
+      : viewOfType(transformer, 'outbound', outbound, reading.of !== 'response'),
   };
 }
 

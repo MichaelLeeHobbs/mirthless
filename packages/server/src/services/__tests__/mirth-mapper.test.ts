@@ -371,25 +371,6 @@ describe('a Mapper step with no equivalent holds the channel, with the reason, a
   });
 });
 
-describe('an outbound template, which GalvaniGraph does not use,', () => {
-  const template = (text: string): string => `<outboundTemplate encoding="base64">${Buffer.from(text).toString('base64')}</outboundTemplate>`;
-  const hold = (whose: string): string => `Imported disabled from Mirth: ${whose} makes its message from an outbound template in Mirth, which GalvaniGraph does not use.`;
-
-  it.each([
-    ['the source', { source: { more: template('MSH|^~\\&|') } }, 'its source transformer'],
-    ['a destination', { destination: { more: template('MSH|^~\\&|') } }, 'the transformer of "Out"'],
-    ['a response transformer', { response: { more: template('MSH|^~\\&|') } }, 'the response transformer of "Out"'],
-    ['the source of an older Mirth, as plain text', { source: { more: '<outboundTemplate>MSH|</outboundTemplate>' } }, 'its source transformer'],
-  ])('holds the channel for %s, with no step as well', (_what, channel, whose) => {
-    expect(convert(channel).channels[0]).toMatchObject({ enabled: false, description: expect.stringContaining(hold(whose)) });
-  });
-
-  it('holds nothing when it is blank or its destination is disabled', () => {
-    expect(convert({ source: { more: template(' \n') } }).holds).toEqual({});
-    expect(convert({ destinationEnabled: false, destination: { more: template('MSH|') } }).holds).toEqual({});
-  });
-});
-
 describe('a Mapper step of a Mirth before 3.5', () => {
   const entry = (key: string, value: string): string => `<entry><string>${key}</string><string>${esc(value)}</string></entry>`;
   const old = (map: string): string => `<steps><step><sequenceNumber>0</sequenceNumber><name>Map id</name><enabled>true</enabled><type>Mapper</type><script>var mapping;</script><data class="map">${entry('Variable', 'x')}${entry('Mapping', PATIENT)}${entry('DefaultValue', "'none'")}${entry('isGlobal', map)}<entry><string>RegularExpressions</string><list><string-array><string>&apos;O&apos;</string><string>&apos;0&apos;</string></string-array></list></entry></data></step></steps>`;

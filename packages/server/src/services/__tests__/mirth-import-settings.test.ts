@@ -177,12 +177,12 @@ describe('response transformers', () => {
     expectHeld(convert({ destinations: [{ response: { elements: jsStep("if (!msg) { throw new Error('no answer'); }") } }] }), 'the response transformer of "Out" uses throw');
   });
 
-  it('says what else differs: when it runs, what sees its result and that its templates are gone', () => {
+  it('says what else differs: when it runs, what sees its result and that its sample is gone', () => {
     const templates = '<inboundTemplate encoding="base64">TVNI</inboundTemplate>';
     const [warning] = warningsWith(convert({ destinations: [{ response: { elements: jsStep('a();'), more: templates } }] }), 'response transformer');
     expect(warning).toContain('only for an answer that counts as delivered');
     expect(warning).toContain('postprocessor');
-    expect(warning).toContain('templates');
+    expect(warning).toContain('its inbound template, a sample for the editor, is not carried');
     expect(warningsWith(convert({ destinations: [{ response: { elements: jsStep('a();') } }] }), 'templates')).toEqual([]);
   });
 

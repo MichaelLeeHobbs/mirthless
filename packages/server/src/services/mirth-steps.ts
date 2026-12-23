@@ -1,9 +1,10 @@
 // Mirth filter rules and transformer steps, response transformers included.
 
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
-import { isPlainObject } from '@galvanigraph/core-util';
+import { isPlainObject, type Result } from '@galvanigraph/core-util';
 import { compileTransformerStepsToScript } from '@galvanigraph/engine';
 import { convertMapper, mapperSettingsText, messageViews, pairList, type StepReading } from './mirth-mapper.js';
+import { dataTypes, hasOutboundTemplate, responseTemplate, templateText } from './mirth-outbound.js';
 import { getBoolean, getNestedRecord, getNumber, getString, toRecordList } from './mirth-xml.js';
 
 type TransformerStep = ChannelExportEntry['transformers'][number]['steps'][number];
@@ -41,38 +42,11 @@ export function filterOf(connector: Record<string, unknown>): Record<string, unk
   return getNestedRecord(connector, 'filter') ?? getNestedRecord(getNestedRecord(connector, 'transformer') ?? {}, 'filter');
 }
 
-/** GalvaniGraph's name for a Mirth data type: Mirth calls X12 "EDI/X12". */
-export function mirthDataType(name: string | null): string | null {
-  return name === 'EDI/X12' ? 'X12' : name;
-}
-
-function dataTypes(transformer: Record<string, unknown>): readonly [string, string] {
-  const type = (key: string): string => mirthDataType(getString(transformer, key)) ?? 'HL7V2';
-  return [type('inboundDataType'), type('outboundDataType')];
-}
-
-/** The text of a transformer's template, which Mirth's exports write in base64. */
-function templateText(transformer: Record<string, unknown>, key: 'inboundTemplate' | 'outboundTemplate'): string {
-  const node = transformer[key];
-  const text = getString(transformer, key) ?? getString(node, '#text') ?? '';
-  return getString(node, '@_encoding') === 'base64' ? Buffer.from(text, 'base64').toString('utf8') : text;
-}
-
-/** Whether Mirth sends on what its outbound template became, which it does with no step as well. */
-export function hasOutboundTemplate(connector: Record<string, unknown>, key: 'transformer' | 'responseTransformer'): boolean {
-  return templateText(getNestedRecord(connector, key) ?? {}, 'outboundTemplate').trim() !== '';
-}
-
-/** `transformer` says whose, as in `its source transformer`. */
-export function templateHold(transformer: string): string {
-  return `${transformer} makes its message from an outbound template in Mirth, which GalvaniGraph does not use`;
-}
-
 /** Whether a destination's own transformer can make another message of the one it gets. */
 export function transforms(destination: Record<string, unknown>): boolean {
   const transformer = getNestedRecord(destination, 'transformer') ?? {};
   const [inbound, outbound] = dataTypes(transformer);
-  return inbound !== outbound || scriptElements(transformer, 'steps', 'step').some(({ node }) => getBoolean(node, 'enabled', true));
+  return inbound !== outbound || hasOutboundTemplate(destination) || scriptElements(transformer, 'steps', 'step').some(({ node }) => getBoolean(node, 'enabled', true));
 }
 
 function mapTransformerStepType(type: string | null): string {
@@ -124,7 +98,7 @@ export interface ConvertedSteps {
 }
 
 export function transformerSteps(transformer: Record<string, unknown>, reading: StepReading): ConvertedSteps {
-  const views = messageViews(transformer, dataTypes(transformer)[0], reading);
+  const views = messageViews(transformer, reading);
   const refused = new Map<TransformerStep, string>();
   const steps = scriptElements(transformer, 'steps', 'step').map((element) => {
     const step = plainStep(element);
@@ -156,38 +130,59 @@ export interface ResponseTransformer {
   readonly disabledSteps: readonly string[];
   /** Mirth's data types for the answer, in and out. */
   readonly dataTypes: readonly string[];
-  readonly hasTemplates: boolean;
+  /** Its inbound template, which only Mirth's editor uses. */
+  readonly hasSample: boolean;
 }
 
-const NO_RESPONSE_TRANSFORMER: ResponseTransformer = { script: null, holds: [], disabledSteps: [], dataTypes: [], hasTemplates: false };
+const NO_RESPONSE_TRANSFORMER: ResponseTransformer = { script: null, holds: [], disabledSteps: [], dataTypes: [], hasSample: false };
 
 /** What a Mirth response transformer makes an answer an error, or a delivery, with. */
 const DECIDES_DELIVERY = ['responseStatus', 'throw'] as const;
 
-/** A destination has one response transformer script and no steps, so Mirth's enabled steps become one script. */
-export function responseTransformer(destination: Record<string, unknown>, dataType: string): ResponseTransformer {
-  const node = getNestedRecord(destination, 'responseTransformer');
-  const { steps, refused } = node ? transformerSteps(node, { dataType, rows: false, of: 'response' }) : { steps: [], refused: new Map<TransformerStep, string>() };
-  const enabled = steps.filter((s) => s.enabled);
-  const of = `the response transformer of "${getString(destination, 'name') ?? ''}"`;
-  const template = hasOutboundTemplate(destination, 'responseTransformer') ? [templateHold(of)] : [];
-  if (!node || enabled.length === 0) return { ...NO_RESPONSE_TRANSFORMER, holds: template };
-  const holds = [...template, ...[...refused.values()].map((what) => `${of} has ${what}`)];
+/**
+ * The steps of a response transformer that sends `tmp`. A `return` in one ends the steps in Mirth, which sends `tmp` all the same.
+ */
+function filling(expression: string, steps: readonly TransformerStep[], dataType: string): Result<string | null> {
+  const body = compileTransformerStepsToScript(steps, dataType, 'tmp');
+  if (!body.ok || body.value === null) return body;
+  const returns = steps.some((step) => /\breturn\b/.test(step.script ?? ''));
+  const script = returns ? `(function () {\n${body.value}\n})();\nreturn tmp;` : body.value;
+  return { ok: true, value: `tmp = ${expression};\n${script}`, error: null };
+}
+
+/** The enabled steps, each that GalvaniGraph cannot run replaced by one that fails, and why. */
+function answerSteps(converted: ConvertedSteps, dataType: string, of: string): { readonly parts: readonly TransformerStep[]; readonly holds: readonly string[] } {
+  const enabled = converted.steps.filter((s) => s.enabled);
+  const holds = [...converted.refused.values()].map((what) => `${of} has ${what}`);
   const parts = enabled.map((step) => {
     if (runnable(step, dataType)) return step;
     const what = `the step "${step.name ?? ''}" (${step.type})`;
     holds.push(`${of} has ${what}, which GalvaniGraph cannot run`);
     return failing(step, what);
   });
-  const decides = DECIDES_DELIVERY.filter((word) => enabled.some((step) => !refused.has(step) && new RegExp(`\\b${word}\\b`).test(step.script ?? '')));
+  const decides = DECIDES_DELIVERY.filter((word) => enabled.some((step) => !converted.refused.has(step) && new RegExp(`\\b${word}\\b`).test(step.script ?? '')));
   if (decides.length > 0) holds.push(`${of} uses ${decides.join(' and ')}, which decides in Mirth whether the message was delivered and cannot here`);
-  const compiled = compileTransformerStepsToScript(parts, dataType);
+  return { parts, holds };
+}
+
+/** A destination has one response transformer script and no steps, so Mirth's enabled steps become one script, after its outbound template. */
+export function responseTransformer(destination: Record<string, unknown>, dataType: string): ResponseTransformer {
+  const node = getNestedRecord(destination, 'responseTransformer');
+  if (!node) return NO_RESPONSE_TRANSFORMER;
+  const of = `the response transformer of "${getString(destination, 'name') ?? ''}"`;
+  const converted = transformerSteps(node, { dataType, rows: false, of: 'response' });
+  const { parts, holds } = answerSteps(converted, dataType, of);
+  const text = templateText(node, 'outboundTemplate');
+  if (parts.length === 0 && text === null) return NO_RESPONSE_TRANSFORMER;
+  const template = text === null ? null : responseTemplate(node, text, dataType);
+  const templateHolds = template !== null && 'why' in template ? [`${of} makes its answer from an outbound template ${template.why}`] : [];
+  const compiled = template !== null && 'expression' in template ? filling(template.expression, parts, dataType) : compileTransformerStepsToScript(parts, dataType);
   return {
     script: compiled.ok ? compiled.value : null,
-    holds,
-    disabledSteps: steps.filter((s) => !s.enabled).map((s) => s.name ?? ''),
+    holds: [...templateHolds, ...holds],
+    disabledSteps: converted.steps.filter((s) => !s.enabled).map((s) => s.name ?? ''),
     dataTypes: dataTypes(node),
-    hasTemplates: ['inboundTemplate', 'outboundTemplate'].some((key) => (getString(node, key) ?? getString(node[key], '#text') ?? '') !== ''),
+    hasSample: templateText(node, 'inboundTemplate') !== null,
   };
 }
 
@@ -208,7 +203,7 @@ export function responseTransformerWarnings(transformer: ResponseTransformer, co
   ];
   const other = [...new Set(transformer.dataTypes)].filter((type) => type !== context.dataType);
   if (other.length > 0) differences.push(`it gets the answer as the channel's ${context.dataType}, where Mirth used ${other.join(' and ')}`);
-  if (transformer.hasTemplates) differences.push('its message templates are not carried');
+  if (transformer.hasSample) differences.push('its inbound template, a sample for the editor, is not carried');
   return [
     `${prefix} is carried as one script; here ${differences.join(', ')}`,
     ...transformer.disabledSteps.map((name) => `${prefix} has the disabled step "${name}", which is left out`),
