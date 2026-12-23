@@ -296,6 +296,17 @@ async function testHttpsSourceHandshake(resolved: Properties): Promise<Connectio
   });
 }
 
+/** The destination signs in with the user name and password of its URL; fetch refuses such a URL, and its error quotes it. */
+function withLogin(url: string): { readonly target: string; readonly headers: Record<string, string> } {
+  const target = new URL(url);
+  const { username, password } = target;
+  if (username === '' && password === '') return { target: url, headers: {} };
+  target.username = '';
+  target.password = '';
+  const login = `${decodeURIComponent(username)}:${decodeURIComponent(password)}`;
+  return { target: target.href, headers: { Authorization: `Basic ${Buffer.from(login).toString('base64')}` } };
+}
+
 async function testHttpDestination({ url, scheme }: z.output<typeof DEST_SCHEMAS.HTTP>, resolved: Properties): Promise<ConnectionTestResult> {
   await assertHostAllowed(hostnameOf(url, 'url'));
 
@@ -308,8 +319,10 @@ async function testHttpDestination({ url, scheme }: z.output<typeof DEST_SCHEMAS
   const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
 
   try {
-    const response = await fetch(url, {
+    const { target, headers } = withLogin(url);
+    const response = await fetch(target, {
       method: 'HEAD',
+      headers,
       redirect: 'manual',
       signal: controller.signal,
     });

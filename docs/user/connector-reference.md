@@ -172,7 +172,11 @@ The source keeps a body whole or refuses it, and a refused body is never stored 
 
 The source map keeps the request headers as sent, so a `content-encoding` there does not mean the message is still compressed.
 
-The destination sends each message as the request body. A 2xx response is SENT. A 3xx is an ERROR because redirects are not followed, and any other status is an ERROR with the status in the message. The response is read in the charset its Content-Type declares (ISO-8859-1 and US-ASCII as Windows-1252, as in browsers), else as UTF-8; a byte order mark wins over both and is left out. A compressed one (gzip, deflate in the zlib format, or br) is decompressed first. One that is not valid in its charset or declares one the server does not know changes nothing about the status: it is stored as far as it could be read, with U+FFFD for the rest, and a warning in the log names the message. So is one that is still compressed because its coding is another one. With `scheme` `HTTPS` or a TLS setting below, the same holds for one that is not valid in its coding, or is larger than 50 MiB decompressed (D-422). Without them, only what could be decompressed of an answer that is not valid in its coding is stored, which is nothing when it is not compressed at all, with the same warning (D-425). An answer cut short by a dropped connection is an ERROR, whatever its status, because the part that is missing could say that the message was refused; a queue sends the message again, so the partner can get it twice (D-473). An answer with neither a length nor chunks cannot be told from one cut short, and compressed data that ends too early raises no error without `scheme` `HTTPS` or a TLS setting: both are stored as far as they came, without a warning.
+The destination sends each message as the request body. A 2xx response is SENT. A 3xx is an ERROR because redirects are not followed, and any other status is an ERROR with the status in the message. The response is read in the charset its Content-Type declares (ISO-8859-1 and US-ASCII as Windows-1252, as in browsers), else as UTF-8; a byte order mark wins over both and is left out. A compressed one (gzip, deflate, br or zstd, or several of them) is decompressed first. One that is not valid in its charset or declares one the server does not know changes nothing about the status: it is stored as far as it could be read, with U+FFFD for the rest, and a warning in the log names the message. So is one that is still compressed because its coding is another one.
+
+Part of an answer is never stored as if it were all of it (D-474). An answer larger than `maxResponseBytes`, as it arrives or once it is decompressed, is not read further, and none of it is stored. The same goes for one that is not valid in its `Content-Encoding`: plain text sent as gzip, damaged data, data that ends too early, or data with other bytes after its end. So does one that is not valid HTTP, such as one with more data than its `Content-Length`, which is seen only when the rest comes at once. If a partner's server does that, the header `Accept-Encoding: identity` on the destination asks it not to compress. The message is then an ERROR that gives the status and the reason. After a status of success (2xx) no queue sends it again, because the partner received it: look there to see what became of it, and reprocess it if the partner did not take it. After any other status it is retried as any refused message is. An answer cut short by a dropped connection is an ERROR, whatever its status, because the part that is missing could say that the message was refused; a queue sends the message again, so the partner can get it twice (D-473). An answer that is not compressed and has neither a length nor chunks cannot be told from one cut short: it is stored as far as it came, without a warning.
+
+Besides the headers you set, each request has `Accept: */*`, `Accept-Language: *`, `Sec-Fetch-Mode: cors`, `User-Agent: node`, an `Accept-Encoding` and its `Content-Length`. A header of your own with one of these names takes its place, except `Content-Length` and `Transfer-Encoding`, which are always the server's own. An idle connection is used again for up to 4 seconds. The server goes through the proxy in `HTTP_PROXY` and `HTTPS_PROXY` only when it runs with `NODE_USE_ENV_PROXY=1`.
 
 ### HTTP security
 
@@ -209,14 +213,15 @@ The destination verifies the server certificate against `tls.caCertId` or the No
 
 | Property | Required | Notes |
 |---|---|---|
-| `url` | Yes | Target URL. May use `${name}` message variables. Use `basicAuth` for a user name and password: in the URL, they work only with `scheme` HTTPS or custom TLS material, and every other send fails. |
+| `url` | Yes | Target URL. May use `${name}` message variables. A user name and password in it sign in with Basic, unless there is an `Authorization` header; `basicAuth` is the better place for them. |
 | `method` | No | `GET`, `POST` (default), `PUT`, `PATCH` or `DELETE`, in any case. |
 | `headers` | No | Name and value pairs; values may use `${name}`. Text saved by older editors is read as `Name: value` lines. |
 | `parameters` | No | Query parameters added to the URL; values may use `${name}`. API or Mirth import only. |
 | `basicAuth` | No | Object with `username` and `password`; sent only when the username is set. API or Mirth import only. |
 | `contentType` | No | Content-Type of the request body. |
 | `responseTimeout` | No | Milliseconds before the send is an ERROR, from 1 to 2147483647; `30000` by default. |
-| `scheme` | No | `HTTPS` always uses TLS with the certificates below, whatever the URL says. |
+| `maxResponseBytes` | No | Largest answer in bytes, as received and once decompressed: from 1 to 268435456 (256 MiB), `52428800` (50 MiB) by default. A larger one is not stored, and the message is an ERROR. |
+| `scheme` | No | `HTTPS` uses the certificates below, and a send to a URL that is not `https://` is an ERROR. Without it the URL decides, and the certificates are not used. |
 | `tls.caCertId` | No | CA used to verify the server. The Node trust store when empty. |
 | `tls.clientCertId` | No | Client certificate with a private key, for mutual TLS. |
 | `tls.rejectUnauthorized` | No | Verification is on unless this is `false`. |
@@ -666,6 +671,7 @@ An `https://` base URL uses TLS with the Node trust store. There is no certifica
 | `authApiKey` | No | API key value. Required for `API_KEY`. |
 | `format` | No | `json` (default) or `xml`. |
 | `timeout` | No | Milliseconds before the send is an ERROR, a whole number from 1 to 2147483647. Defaults to 30000. |
+| `maxResponseBytes` | No | Largest answer in bytes, as received and once decompressed: from 1 to 268435456 (256 MiB), `52428800` (50 MiB) by default. A larger one is not stored, and the message is an ERROR. |
 | `headers` | No | Extra request headers, as a name-to-value map. Text saved by the old editor is read as `Name: value` lines. Values may name `${name}` message variables. |
 
 ### FHIR limits

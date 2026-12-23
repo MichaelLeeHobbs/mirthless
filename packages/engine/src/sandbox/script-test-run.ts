@@ -7,6 +7,7 @@ import { CODE_TEMPLATE_CONTEXT, templateDeclarations, type ScriptSurface, type S
 import { compileScript, compileFilterRulesToScript, compileTransformerStepsToScript } from './script-compiler.js';
 import { VmSandboxExecutor } from './sandbox-executor.js';
 import { createSandboxContext, type SandboxContext } from './sandbox-context.js';
+import { scriptReturnText } from './sandbox-value.js';
 import { ScriptRunLog } from './script-run-log.js';
 import type { BridgeDependencies, CollectionBridge } from './bridge-functions.js';
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, type DataTypeOptions } from '../pipeline/data-type-handler.js';
@@ -47,13 +48,6 @@ const PREPROCESSORS: ReadonlySet<string> = new Set([CODE_TEMPLATE_CONTEXT.GLOBAL
 /** The pipeline's rule: a returned value replaces the message unless it is nothing or a boolean. */
 function replacement(returnValue: unknown, msg: unknown): unknown {
   return returnValue != null && typeof returnValue !== 'boolean' ? returnValue : msg;
-}
-
-function asText(value: unknown): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value === 'string') return value;
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
 }
 
 function dryBridges(readers: ScriptTestReaders | undefined, skipped: string[]): BridgeDependencies {
@@ -155,7 +149,7 @@ export async function runScriptTest(input: ScriptTestInput): Promise<Result<Scri
       output = output.slice(0, MAX_TEST_OUTPUT_CHARS);
       logLines.push({ level: 'INFO', message: `Output cut to the first ${String(MAX_TEST_OUTPUT_CHARS)} characters` });
     }
-    const returned = returnValue === msg ? null : asText(returnValue);
+    const returned = returnValue === msg ? null : (scriptReturnText(returnValue) ?? null);
     return {
       outcome: filter ? (returnValue === true ? 'accepted' : 'filtered') : 'completed',
       output,

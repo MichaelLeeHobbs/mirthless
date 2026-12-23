@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import * as vm from 'node:vm';
-import { isHostValue, ownString, thrownText } from '../sandbox-value.js';
+import { isHostValue, ownString, scriptReturnText, thrownText } from '../sandbox-value.js';
 
 interface Foreign { readonly value: unknown; readonly touched: () => number }
 
@@ -101,5 +101,29 @@ describe('ownString', () => {
 
     expect(ownString(value, 'message')).toBe(expected);
     expect(touched()).toBe(0);
+  });
+});
+
+describe('scriptReturnText (#559)', () => {
+  it('returns undefined for null and undefined', () => {
+    expect(scriptReturnText(null)).toBeUndefined();
+    expect(scriptReturnText(undefined)).toBeUndefined();
+  });
+
+  it('keeps strings and stringifies primitives', () => {
+    expect(scriptReturnText('hello')).toBe('hello');
+    expect(scriptReturnText('')).toBe('');
+    expect(scriptReturnText(42)).toBe('42');
+    expect(scriptReturnText(false)).toBe('false');
+  });
+
+  it('serializes plain objects and arrays as JSON', () => {
+    expect(scriptReturnText({ status: 'ok', count: 2 })).toBe('{"status":"ok","count":2}');
+    expect(scriptReturnText({ key: 'val', toString: 'data' })).toBe('{"key":"val","toString":"data"}');
+    expect(scriptReturnText(['a', 'b'])).toBe('["a","b"]');
+  });
+
+  it('uses an object\'s own toString for parsed messages', () => {
+    expect(scriptReturnText({ __hl7Proxy: true, toString: () => 'MSH|^~\\&|' })).toBe('MSH|^~\\&|');
   });
 });

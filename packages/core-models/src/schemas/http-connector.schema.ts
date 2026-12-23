@@ -8,9 +8,9 @@
 import { z } from 'zod/v4';
 import {
   connectorPortSchema,
+  MAX_TIMER_DELAY_MS,
   trimmedTextSchema,
   wholeNumberSchema,
-  MAX_TIMER_DELAY_MS,
   optionalTlsSchema,
   withoutKeys,
   sourceCommonProperties,
@@ -27,6 +27,12 @@ export type HttpScheme = (typeof HTTP_SCHEMES)[number];
 
 /** A larger request body, as received or once decompressed, gets 413. */
 export const DEFAULT_MAX_BODY_BYTES = 50 * 1024 * 1024;
+
+/** An answer near 512 MB is no longer one string in Node, least of all encrypted, and it would be lost after the partner took the message. */
+export const MAX_RESPONSE_BYTES_LIMIT = 256 * 1024 * 1024;
+
+/** A larger answer to a message, as received or once decompressed, is not stored, and makes the message an ERROR (D-474). */
+export const maxResponseBytesSchema = wholeNumberSchema(1, MAX_RESPONSE_BYTES_LIMIT).default(DEFAULT_MAX_BODY_BYTES);
 
 export function parseHeaderLines(text: string): Record<string, string> {
   const headers: Record<string, string> = {};
@@ -96,6 +102,7 @@ export const httpDestinationObjectSchema = z.strictObject({
   contentType: z.string().default('text/plain'),
   /** Milliseconds; 0 would abort every send at once. */
   responseTimeout: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
+  maxResponseBytes: maxResponseBytesSchema,
   scheme: z.enum(HTTP_SCHEMES).optional(),
   /** Certificate-store IDs: a CA to trust and a client certificate for mutual TLS. */
   tls: optionalTlsSchema(clientTlsRefSchema.shape),
