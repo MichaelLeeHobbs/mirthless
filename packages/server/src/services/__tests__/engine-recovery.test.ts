@@ -8,6 +8,7 @@ const mockVariablesUsed = vi.hoisted(() => vi.fn());
 const mockWithHopsOf = vi.hoisted(() => vi.fn((_sourceMap: Readonly<Record<string, unknown>>, run: () => unknown) => run()));
 
 vi.mock('@galvanigraph/connectors', () => ({
+  isHandedOn: () => false,
   createSourceConnector: vi.fn().mockReturnValue({
     setDispatcher: vi.fn(),
     onDeploy: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
