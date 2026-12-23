@@ -462,11 +462,39 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect(source.rows).toEqual([{ id: 1, note: null }, { id: 2, note: null }, { id: 1, note: 'right' }]);
     });
 
+    const writesAndSkips = 'UPDATE TOP (100) q WITH (ROWLOCK, READPAST) SET note = NULL OUTPUT inserted.id WHERE done = 0';
+
+    it('does not send rows twice that are still held during the poll at once, for a statement with READPAST that writes (#912)', async () => {
+      const pool = new SqlServerPool();
+      const transaction = pool.transaction.bind(pool);
+      const free = gate();
+      let polls = 0;
+      let holding: Promise<unknown> = Promise.resolve();
+      pool.transaction = async (fn) => {
+        polls += 1;
+        if (polls === 1) {
+          const lost = await transaction(async (tx) => { await fn(tx); throw new Error('Connection terminated unexpectedly'); });
+          await new Promise<void>((held) => {
+            holding = admin.transaction(async (tx) => { await tx.query('UPDATE q SET note = NULL', []); held(); await free.opened; });
+          });
+          return lost;
+        }
+        const result = await transaction(fn);
+        free.open();
+        await holding;
+        return result;
+      };
+      const source = await start({ selectQuery: writesAndSkips, updateQuery: mark }, undefined, pool);
+      await expect.poll(doneIds).toEqual([1, 2, 3]);
+
+      expect(ids(source)).toEqual([1, 2, 3]);
+      expect(polls).toBeGreaterThan(2);
+    });
+
     it('sends a row again that was put back after a commit whose answer was lost, for a statement with READPAST that writes (#849)', async () => {
-      const selectQuery = 'UPDATE TOP (100) q WITH (ROWLOCK, READPAST) SET note = NULL OUTPUT inserted.id WHERE done = 0';
       const pool = losingOneAnswer(new SqlServerPool());
       const nextPoll = pollAfterLoss(pool);
-      const source = await start({ selectQuery, updateQuery: mark }, undefined, pool);
+      const source = await start({ selectQuery: writesAndSkips, updateQuery: mark }, undefined, pool);
       await nextPoll();
       await sql('UPDATE q SET done = 0 WHERE id = 1');
       await expect.poll(doneIds).toEqual([1, 2, 3]);

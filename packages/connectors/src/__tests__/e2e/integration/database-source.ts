@@ -70,6 +70,7 @@ export function losingOneAnswer<T extends DatabasePool>(pool: T): T {
  */
 export function pollAfterLoss(pool: DatabasePool): () => Promise<void> {
   const polls = vi.spyOn(pool, 'transaction');
+  // The lost one, the one at once, the one to wait for, and one that starts only after it.
   return async () => { await expect.poll(() => polls.mock.calls.length).toBeGreaterThan(3); };
 }
 
