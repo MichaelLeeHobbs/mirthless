@@ -18,6 +18,7 @@ const UNKNOWN_VARIABLE = 1193;
 const IN_TRANSACTION = 1;
 /** What sets nothing for the statements after it, unless it sets a variable (@a) or a function takes a lock. */
 const LEAVES_NOTHING = /^\s*(?:select|with|insert|update|delete|replace)\b/i;
+const NAMES_ROLE = /\brole\b/i;
 /** What mysql2 asks for when it connects, which a reset does not bring back. */
 const CHARSET = 'utf8mb4 COLLATE utf8mb4_unicode_ci';
 const ONE_QUERY = 'A read-only data source on MySQL takes one query: a SELECT, which may start with WITH, or TABLE, VALUES, SHOW, DESCRIBE or EXPLAIN, '
@@ -41,6 +42,8 @@ interface Connection {
   stopped: boolean;
   /** Settings, locks or temporary tables of the session may be left. */
   marked: boolean;
+  /** It may have another role, which a reset does not take back. */
+  otherRole: boolean;
 }
 
 /**
@@ -186,12 +189,12 @@ export class MysqlPool implements DatabasePool {
     });
     const underlying = underlyingOf(connection);
     const known = this.sessions.get(underlying);
-    if (known) return { connection, session: known, lost: false, stopped: false, marked: false };
+    if (known) return { connection, session: known, lost: false, stopped: false, marked: false, otherRole: false };
     try {
       await this.prepare(connection);
       const session = await serverSession(connection, this.connectMs);
       this.sessions.set(underlying, session);
-      return { connection, session, lost: false, stopped: false, marked: false };
+      return { connection, session, lost: false, stopped: false, marked: false, otherRole: false };
     } catch (err) {
       connection.destroy();
       throw err;
@@ -219,8 +222,9 @@ export class MysqlPool implements DatabasePool {
 
   /** Hand a connection back, or close it when it may be in mid-statement, or a stop may still reach it. */
   private async finish(on: Connection): Promise<void> {
-    if (on.marked && !on.lost && !on.stopped) await this.reset(on);
-    if (on.lost || on.stopped) on.connection.destroy();
+    const close = on.lost || on.stopped || on.otherRole;
+    if (on.marked && !close) await this.reset(on);
+    if (close || on.lost) on.connection.destroy();
     else on.connection.release();
   }
 
@@ -251,7 +255,9 @@ export class MysqlPool implements DatabasePool {
    * answer, stopped or done, is the result. Without an answer the error says so.
    */
   private async statement(on: Connection, sql: string, params: readonly unknown[]): Promise<QueryResult> {
-    if (!LEAVES_NOTHING.test(sql) || sql.includes('@') || mayCallStoredFunction(sql)) on.marked = true;
+    const mayLeave = !LEAVES_NOTHING.test(sql);
+    if (mayLeave || sql.includes('@') || mayCallStoredFunction(sql)) on.marked = true;
+    if (mayLeave && NAMES_ROLE.test(sql)) on.otherRole = true;
     let ended = false;
     let stopping: Promise<void> = Promise.resolve();
     const timer = setTimeout(() => {

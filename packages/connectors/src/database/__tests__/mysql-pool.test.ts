@@ -363,6 +363,13 @@ describe('MysqlPool', () => {
       expect(connection.reset).not.toHaveBeenCalled();
     });
 
+    it('is a role, which a reset does not take back, so the connection is closed', async () => {
+      const p = await created();
+      expect((await p.query('SET ROLE reporting', [])).ok).toBe(true);
+      expect(connection.reset).not.toHaveBeenCalled();
+      expect(connection.destroy).toHaveBeenCalledTimes(1);
+    });
+
     it('is no reason to lose the answer when the reset fails, but the connection is closed', async () => {
       const p = await created();
       connection.reset.mockRejectedValue(LOST);

@@ -554,12 +554,16 @@ describeMysql('a data source on a real MySQL', () => {
     }
   });
 
-  it('gives the connection to the next statement as a new one', async () => {
-    const HOW = 'SELECT CONNECTION_ID() AS id, DATABASE() AS db, @@character_set_client AS cs, @@collation_connection AS co, @@autocommit AS ac, CURRENT_ROLE() AS role';
+  it('gives the next statement the role of the login, not the one that a statement set', async () => {
     await root.query(`CREATE ROLE IF NOT EXISTS ${ROLE}`);
     await root.query(`GRANT ${ROLE} TO ${requireMysql().user}`);
-    const fresh = await sql(HOW);
     await sql(`SET ROLE ${ROLE}`);
+    expect(await sql('SELECT CURRENT_ROLE() AS role')).toEqual([{ role: 'NONE' }]);
+  });
+
+  it('gives the connection to the next statement as a new one', async () => {
+    const HOW = 'SELECT CONNECTION_ID() AS id, DATABASE() AS db, @@character_set_client AS cs, @@collation_connection AS co, @@autocommit AS ac';
+    const fresh = await sql(HOW);
     await sql('USE information_schema');
     await sql('SET autocommit = 0');
     await sql('SET NAMES latin1');
