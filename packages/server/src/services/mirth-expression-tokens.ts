@@ -29,6 +29,11 @@ function stringValue(literal: string): string {
   });
 }
 
+/** An octal escape such as `'\101'`, which strict code refuses. */
+function isOctal(literal: string): boolean {
+  return /^(?:[^\\]|\\(?![1-9]|0\d)[^])*$/.exec(literal) === null;
+}
+
 export function singleQuoted(text: string): string {
   return `'${JSON.stringify(text).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`;
 }
@@ -44,7 +49,7 @@ function tokenAt(source: string, start: number, previous: Token | undefined): To
   const patterns = startsArgument ? [['regex', REGEX] as const, ...PATTERNS] : PATTERNS;
   for (const [type, pattern] of patterns) {
     const text = match(pattern, source, start);
-    if (text === null) continue;
+    if (text === null || (type === 'string' && isOctal(text))) continue;
     return { type, text, start, end: start + text.length, ...(type === 'string' ? { value: stringValue(text) } : {}) };
   }
   return null;

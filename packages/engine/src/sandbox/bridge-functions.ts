@@ -7,6 +7,7 @@ import { isAllowedHost, isBlockedHostname } from './ssrf.js';
 export interface Hl7MessageProxy {
   get(path: string): string | undefined;
   /** Everything at a path as encoded in the message: the whole field, repetition or component. */
+  find(path: string): string | undefined;
   getRaw(path: string): string | undefined;
   /** The decoded text at a path (escape sequences resolved). */
   getText(path: string): string | undefined;

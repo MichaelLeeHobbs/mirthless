@@ -1,5 +1,6 @@
 // Mirth's Mapper steps after import (#800). The expected values are what Mirth 4.5's own Rhino gives for
 // the same step and message; where GalvaniGraph gives another on purpose, the test's name says so (D-520).
+// A number is a Java Double there, which reads 7.0 as text, and 7 here.
 
 import { describe, expect, it, vi } from 'vitest';
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
@@ -128,6 +129,28 @@ describe('a Mapper step of one field', () => {
     expect(await mapped({ mapping, defaultValue: "'none'" })).toBe(expected);
   });
 
+  it('goes on to the first repetition or segment that has a value, as Mirth does where the others are empty', async () => {
+    const sample = { dataType: 'HL7V2', message: 'MSH|^~\\&|LAB\rPID|1||~99^^^SSN\rOBX|1|TX|N||\rOBX|2|TX|N||text' };
+    expect(await mapped({ mapping: "msg['PID']['PID.3']['PID.3.1'].toString()" }, sample)).toBe('99');
+    expect(await mapped({ mapping: "msg['PID']['PID.3']['PID.3.4'].toString()" }, sample)).toBe('SSN');
+    expect(await mapped({ mapping: "msg['OBX']['OBX.5']['OBX.5.1'].toString()" }, sample)).toBe('text');
+    expect(await mapped({ mapping: "'v' + msg['OBX']['OBX.5']['OBX.5.1'].toString()" }, sample)).toBe('vtext');
+    expect(await mapped({ mapping: "msg['OBX'][0]['OBX.5']['OBX.5.1'].toString()", defaultValue: "'none'" }, sample)).toBe('none');
+  });
+
+  it('takes a component with its subcomponents as they came, where Mirth gives their XML', async () => {
+    const sample = { dataType: 'HL7V2', message: 'MSH|^~\\&|LAB\rOBX|1|TX|N||H&P dictated' };
+    expect(await mapped({ mapping: "msg['OBX']['OBX.5']['OBX.5.1'].toString()" }, sample)).toBe('H&P dictated');
+    expect(await mapped({ mapping: "msg['OBX']['OBX.5']['OBX.5.1']['OBX.5.1.2'].toString()" }, sample)).toBe('P dictated');
+  });
+
+  it.each([
+    ['handleRepetitions', 'false', 'whose repetitions Mirth leaves in one value'], ['useStrictParser', 'true', "that Mirth's strict parser gives other names"],
+  ])('is refused when Mirth reads HL7 with %s %s', (setting, value, reason) => {
+    const more = `<inboundProperties><serializationProperties><${setting}>${value}</${setting}></serializationProperties></inboundProperties>`;
+    expectRefused({ mapping: PATIENT }, reason, { more });
+  });
+
   it('takes the first of a field that repeats, where Mirth gives the XML of all', async () => {
     expect(await mapped({ mapping: "msg['PID']['PID.3']['PID.3.1'].toString()" })).toBe('123-45');
   });
@@ -188,6 +211,10 @@ describe('a Mapper step of an expression becomes a JavaScript step', () => {
     expect(await mapped({ mapping: "msg['PID']['PID.30']['PID.30.1'].toString()", defaultValue })).toBe('JOHN');
   });
 
+  it.each([["$c('gone')", ''], ['null', ''], ["$c('gone') + '!'", 'null!']])('whose default value %s is no text, as Mirth does', async (defaultValue, expected) => {
+    expect(await mapped({ mapping: "msg['PID']['PID.30']['PID.30.1'].toString()", defaultValue })).toBe(expected);
+  });
+
   it('that later steps can run beside, each with names of its own', async () => {
     const steps = [mapperXml({ mapping: "'a' + 'b'", variable: 'y' }), mapperXml({ mapping: "$c('y') + 'c'" })].join('');
     const result = convert({ source: { steps } });
@@ -209,11 +236,19 @@ describe('the replacements of a Mapper step', () => {
     ["'(\\\\w)-(\\\\w)'", "'$2-$1'", 'a.c-b 12'],
     ["'\\\\s'", "'\\\\$'", 'a.b-c$12'],
     ["'b'", "'\\\\\\\\'", 'a.\\-c 12'],
+    ["'[\\\\s.]'", "'_'", 'a_b-c_12'],
+    ["'\\\\S+'", "'x'", 'x x'],
   ])('as Java does: %s with %s', async (from, to, expected) => {
     expect(await replaced(from, to)).toBe(expected);
   });
 
+  it("leaves the no-break space alone, which Java's \\\\s does not match", async () => {
+    expect(await replaced("'\\\\s'", "''", "'a\\u00a0b c'")).toBe('a\u00a0bc');
+    expect(await replaced("'\\\\S'", "'x'", "'\\u00a0 a'")).toBe('x x');
+  });
+
   it.each([
+    ["'\\\\b'", "'|'"], ["'[\\\\S]'", "''"], ["'\\141'", "''"],
     ["'(?i)abc'", "''"], ["'\\\\p{Alpha}'", "''"], ["'a++'", "''"], ["'[a-z&&[^b]]'", "''"], ["'\\\\Qa.b\\\\E'", "''"], ["'(?<n>a)'", "''"],
     ["'['", "''"], ["'a'", "'$1'"], ["'(a)'", "'${n}'"], ["'a'", "'$'"], ["'a'", "'\\\\'"], ['/a/g', "'b'"], ["$c('p')", "''"],
   ])('hold the channel when they mean something else here: %s with %s', (from, to) => {
@@ -245,14 +280,20 @@ describe('a Mapper step of another message', () => {
     expect(await mapped({ mapping: "msg['note'].toString()", defaultValue: "'none'" }, sample)).toBe('none');
   });
 
-  it('reads an XML message once its template says what the root is', async () => {
-    const template = `<inboundTemplate encoding="base64">${Buffer.from('<?xml version="1.0"?>\n<order><id/></order>').toString('base64')}</inboundTemplate>`;
-    const sample = { dataType: 'XML', message: '<order><id> 5 </id><item code="A"><n>x</n></item><item><n>y</n></item></order>', more: template };
+  it('reads an XML message, whatever its root is called', async () => {
+    const sample = { dataType: 'XML', message: '<?xml version="1.0"?>\n<order nr="9"><id> 5 </id><item code="A"><n>x</n></item><item code="B"><n>y</n></item></order>' };
+    expect(imported({ mapping: "msg['id'].toString()" }, { type: 'XML' })).toMatchObject({ type: 'MAPPER', sourceField: '*.id' });
+    expect(await mapped({ mapping: "msg['id'][0].toString()" }, sample)).toBe('5');
+    expect(await mapped({ mapping: "msg['@nr'].toString()" }, sample)).toBe('9');
     expect(await mapped({ mapping: "msg['id'].toString()" }, sample)).toBe('5');
     expect(await mapped({ mapping: "msg['item'][1]['n'].toString()" }, sample)).toBe('y');
     expect(await mapped({ mapping: "msg['item'][0]['@code'].toString()" }, sample)).toBe('A');
-    expectRefused({ mapping: "msg['id'].toString() + 'x'" }, 'of an XML message inside a larger expression', { type: 'XML', more: template });
-    expectRefused({ mapping: "msg['id'].toString()" }, 'no inbound template says what its root element is', { type: 'XML' });
+    expectRefused({ mapping: "msg['id'].toString() + 'x'" }, 'of an XML message inside a larger expression', { type: 'XML' });
+  });
+
+  it('fails for an XML element with elements in it, where Mirth gives their XML', async () => {
+    const sample = { dataType: 'XML', message: '<order><item><n>x</n></item></order>' };
+    await expect(mapped({ mapping: "msg['item'].toString()" }, sample)).rejects.toThrow('the element at *.item has elements in it');
   });
 
   it('reads a raw message as text', async () => {
@@ -294,9 +335,25 @@ describe('a Mapper step with no equivalent holds the channel, with the reason, a
     ["'a' +", 'not a complete expression'],
     ["('a'", 'not a complete expression'],
     ["'a'; 'b'", 'cannot check'],
+    ["'\\101'", 'cannot check'],
     ["x = 'a'", 'cannot check'],
   ])('%s', (mapping, reason) => {
     expectRefused({ mapping }, reason);
+  });
+
+  it('keeps what the step says in Mirth as a comment, each line of it', () => {
+    const [step] = sourceSteps(convert({ source: { steps: mapperXml({ mapping: "f(\n'a')\u2028+ 'b'", defaultValue: "'none'", replacements: [["'x'", "'y'"]], scope: 'GLOBAL' }) } }));
+    expect(step?.script?.split('\n').slice(1)).toEqual([
+      '// In Mirth:', '//   Variable: x', '//   Map: GLOBAL', '//   Mapping: f(', "//   'a')", "//   + 'b'", "//   Default value: 'none'", "//   Replace: 'x' with 'y'",
+    ]);
+  });
+
+  it('with one list of the reasons when there are several, in the description and the warning', () => {
+    const steps = [mapperXml({ mapping: 'msg' }), mapperXml({ mapping: 'new Date()' })].join('');
+    const result = convert({ source: { steps } });
+    const list = '\n- its source transformer has the step "Map id" (Mapper), which GalvaniGraph cannot run: its mapping uses the whole message\n- its source transformer has the step "Map id" (Mapper), which GalvaniGraph cannot run: its mapping uses new, which GalvaniGraph does not have or cannot check\nEnable it once you have decided how it should run here.';
+    expect(result.channels[0]?.description).toBe(`Imported disabled from Mirth:${list}`);
+    expect(result.warnings).toContain(`Channel "C": imported disabled because${list}`);
   });
 
   it('for a variable that is no plain name, or none, or another map', () => {
@@ -311,6 +368,25 @@ describe('a Mapper step with no equivalent holds the channel, with the reason, a
     expect(sourceSteps(step)[0]).toMatchObject({ enabled: false, script: expect.stringContaining('throw new Error') });
     const destination = convert({ destinationEnabled: false, destination: { steps: mapperXml({ mapping: 'msg' }) } });
     expect(destination.holds).toEqual({});
+  });
+});
+
+describe('an outbound template, which GalvaniGraph does not use,', () => {
+  const template = (text: string): string => `<outboundTemplate encoding="base64">${Buffer.from(text).toString('base64')}</outboundTemplate>`;
+  const hold = (whose: string): string => `Imported disabled from Mirth: ${whose} makes its message from an outbound template in Mirth, which GalvaniGraph does not use.`;
+
+  it.each([
+    ['the source', { source: { more: template('MSH|^~\\&|') } }, 'its source transformer'],
+    ['a destination', { destination: { more: template('MSH|^~\\&|') } }, 'the transformer of "Out"'],
+    ['a response transformer', { response: { more: template('MSH|^~\\&|') } }, 'the response transformer of "Out"'],
+    ['the source of an older Mirth, as plain text', { source: { more: '<outboundTemplate>MSH|</outboundTemplate>' } }, 'its source transformer'],
+  ])('holds the channel for %s, with no step as well', (_what, channel, whose) => {
+    expect(convert(channel).channels[0]).toMatchObject({ enabled: false, description: expect.stringContaining(hold(whose)) });
+  });
+
+  it('holds nothing when it is blank or its destination is disabled', () => {
+    expect(convert({ source: { more: template(' \n') } }).holds).toEqual({});
+    expect(convert({ destinationEnabled: false, destination: { more: template('MSH|') } }).holds).toEqual({});
   });
 });
 
@@ -330,7 +406,7 @@ describe('a Mapper step of a response transformer', () => {
     const result = convert({ response: { steps: mapperXml({ mapping: "msg['MSA']['MSA.1']['MSA.1.1'].toString()", scope: 'RESPONSE' }) } });
     expect(result.holds).toEqual({});
     const script = result.channels[0]?.destinations[0]?.responseTransformer;
-    expect(script).toContain("msg.get('MSA.1.1')");
+    expect(script).toContain("msg.find('MSA.1.1')");
     expect(script).toContain('$r("x", value);');
   });
 

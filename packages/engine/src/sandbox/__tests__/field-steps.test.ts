@@ -52,7 +52,7 @@ describe('a Mapper step', () => {
     for (const other of others) expect(other).not.toHaveProperty('x');
   });
 
-  it.each([['a field that is empty', 'OBX.5.1'], ['a field that is not there', 'PID.30.1'], ['a segment that is not there', 'NK1.2.1'], ['no source field', '']])(
+  it.each([['a field that is empty', 'OBX[1].5.1'], ['a field that is not there', 'PID.30.1'], ['a segment that is not there', 'NK1.2.1'], ['no source field', '']])(
     'takes the default for %s', async (_what, sourceField) => {
       expect(await mapped({ sourceField, defaultValue: 'none' })).toBe('none');
     });
@@ -112,6 +112,42 @@ describe('a Mapper step', () => {
     expect(await read('order.note')).toBe('none');
   });
 
+  it('counts the places of an XML element from 0, also of one that is there once, and takes * for any root', async () => {
+    const read = (sourceField: string, xml: string): Promise<unknown> => mapped({ sourceField, defaultValue: 'none' }, xml, 'XML');
+    const xml = '<?xml version="1.0"?><order id="7"><item><length>5</length></item></order>';
+    expect(await read('order.item.0.length', xml)).toBe('5');
+    expect(await read('order.item.1.length', xml)).toBe('none');
+    expect(await read('*.item.length', xml)).toBe('5');
+    expect(await read('*.item.length', '<n:other><item><length>6</length></item></n:other>')).toBe('6');
+    expect(await read('*.@_id', xml)).toBe('7');
+    expect(await read('*.item.length.length', xml)).toBe('none');
+  });
+
+  it('goes on to the first XML element that has a value', async () => {
+    const xml = '<o><r><v/></r><r><v> </v></r><r><v>3</v><v>4</v></r></o>';
+    expect(await mapped({ sourceField: 'o.r.v', defaultValue: 'none' }, xml, 'XML')).toBe('3');
+    expect(await mapped({ sourceField: 'o.r.0.v', defaultValue: 'none' }, xml, 'XML')).toBe('none');
+  });
+
+  it('fails the message for an XML element that has elements where its text belongs, but not for one with only attributes', async () => {
+    const read = (xml: string): Promise<unknown> => mapped({ sourceField: 'o.name', defaultValue: 'none' }, xml, 'XML');
+    await expect(read('<o><name><family>DOE</family></name></o>')).rejects.toThrow('the element at o.name has elements in it and no text of its own');
+    expect(await read('<o><name use="L"/></o>')).toBe('none');
+  });
+
+  it('goes on to the first HL7 repetition or segment that has a value, unless the path numbers it', async () => {
+    const hl7 = 'MSH|^~\\&|LAB\rPID|1||~ ^^^A~99^^^B\rOBX|1|TX|N||\rOBX|2|TX|N||H&P dictated\rOBX|3|TX|N||last';
+    const read = (sourceField: string): Promise<unknown> => mapped({ sourceField, defaultValue: 'none' }, hl7);
+    expect(await read('PID.3.1')).toBe('99');
+    expect(await read('PID.3.4')).toBe('A');
+    expect(await read('PID.3[2].1')).toBe('none');
+    expect(await read('OBX.5.1')).toBe('H&P dictated');
+    expect(await read('OBX.5.1.1')).toBe('H');
+    expect(await read('OBX[1].5.1')).toBe('none');
+    expect(await read('OBX[9].5.1')).toBe('none');
+    expect(await read('MSH.2')).toBe('^~\\&');
+  });
+
   it('reads a column of a Delimited row', async () => {
     expect(await mapped({ sourceField: '1.column2' }, 'a,b\nc,d', 'DELIMITED')).toBe('d');
   });
@@ -119,7 +155,7 @@ describe('a Mapper step', () => {
   it('fails the message when an earlier step made text of it, whose fields would all read as empty', async () => {
     const steps = [{ enabled: true, type: 'JAVASCRIPT', script: "msg = 'text';" }, mapper({ sourceField: 'a', defaultValue: 'none' })];
     await expect(run(steps, '{"a":1}', 'JSON')).rejects.toThrow('Transformer step 2 (Mapper) cannot read a field: the message is text');
-    await expect(run(steps.map((s) => ({ ...s, sourceField: 'PID.5.1' })), HL7)).rejects.toThrow('msg.get is not a function');
+    await expect(run(steps.map((s) => ({ ...s, sourceField: 'PID.5.1' })), HL7)).rejects.toThrow('msg.find is not a function');
   });
 
   it.each<[string, Mapper, string]>([

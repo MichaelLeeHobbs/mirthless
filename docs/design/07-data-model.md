@@ -208,7 +208,7 @@ export const transformerSteps = pgTable('transformer_steps', {
   // Mapper fields (null for other types)
   sourceField: varchar('source_field', { length: 500 }),
   targetField: varchar('target_field', { length: 500 }),
-  targetMap: varchar('target_map', { length: 20 }), // 'CHANNEL' | 'CONNECTOR' | 'GLOBAL_CHANNEL' | 'GLOBAL' | 'RESPONSE' (D-520)
+  targetMap: varchar('target_map', { length: 30 }), // 'CHANNEL' | 'CONNECTOR' | 'GLOBAL_CHANNEL' | 'GLOBAL' | 'RESPONSE' (D-520)
   defaultValue: text('default_value'),
   replacements: jsonb('replacements'), // [{ pattern, replacement }]
 }, (table) => [

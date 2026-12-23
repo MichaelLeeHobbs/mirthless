@@ -76,14 +76,22 @@ function hl7PathError(path: string): string | null {
 }
 
 /**
- * JavaScript that reads a dotted path. Of an XML element that repeats, with no number after its
- * name, it is the first, and the value of an element is its text.
+ * JavaScript that reads a dotted path of an XML message: the first text that is not blank among the
+ * elements it names. A number picks one of them, and `*` at the start is the root, whatever its name.
  */
-function objectRead(path: string, dataType: string): string {
-  const keys = JSON.stringify(path.split('.'));
-  if (dataType !== 'XML') return `${keys}.reduce((at, key) => at?.[key], msg)`;
-  const step = '(at, key) => (Array.isArray(at) && !/^\\d+$/.test(key) ? at[0] : at)?.[key]';
-  return `[${keys}.reduce(${step}, msg)].flat().slice(0, 1).map((at) => (at !== null && typeof at === 'object' ? at['#text'] : at))[0]`;
+function xmlRead(path: string): string {
+  const lists = path.split('.').map((key, at) => {
+    if (/^\d+$/.test(key)) return `.slice(${key}, ${String(Number(key) + 1)})`;
+    if (at === 0 && key === '*') return ".flatMap((e) => Object.keys(e).filter((name) => !/^[?@#]/.test(name)).map((name) => e[name]))";
+    const name = JSON.stringify(key);
+    return `.flatMap((e) => (typeof e === 'object' && Object.hasOwn(e, ${name}) ? e[${name}] : []))`;
+  });
+  return `[msg]${lists.join('')}.reduce((found, e) => {
+    if (found !== undefined) return found;
+    if (typeof e === 'object' && Object.keys(e).some((name) => name !== '#text' && !name.startsWith('@_'))) throw new Error(${JSON.stringify(`the element at ${path} has elements in it and no text of its own`)});
+    const text = String(typeof e === 'object' ? e['#text'] ?? '' : e);
+    return ${path.includes('@_') ? 'text' : 'text.trim()'} === '' ? undefined : text;
+  }, undefined)`;
 }
 
 /** JavaScript that reads a field of `msg`, or why none can. */
@@ -91,14 +99,15 @@ function fieldRead(path: string, dataType: string): Result<string> {
   switch (dataType) {
     case 'HL7V2': {
       const error = hl7PathError(path);
-      return error === null ? script(`msg.get(${JSON.stringify(path)})`) : refused(`its source field ${error}`);
+      return error === null ? script(`msg.find(${JSON.stringify(path)})`) : refused(`its source field ${error}`);
     }
     case 'X12':
       return script(`msg.get(${JSON.stringify(path)})`);
     case 'JSON':
     case 'DELIMITED':
+      return script(`${JSON.stringify(path.split('.'))}.reduce((at, key) => at?.[key], msg)`);
     case 'XML':
-      return script(objectRead(path, dataType));
+      return script(xmlRead(path));
     default:
       return refused(`a ${dataType} message is text and has no fields; use a script step`);
   }
@@ -115,18 +124,38 @@ function textGuard(dataType: string, what: string): string {
   return `if (typeof msg === 'string') throw new Error(${JSON.stringify(`${what} cannot read a field: the message is text`)});\n`;
 }
 
+interface MapperFields {
+  readonly source: string;
+  readonly variable: string;
+  readonly map: string;
+  readonly fallback: string;
+  readonly replacements: ReadonlyArray<TextReplacement>;
+}
+
+function mapperFields(step: FieldStep): MapperFields {
+  return {
+    source: step.sourceField?.trim() ?? '',
+    variable: step.targetField?.trim() ?? '',
+    map: step.targetMap ?? MAPPER_TARGET_MAP.CHANNEL,
+    fallback: step.defaultValue ?? '',
+    replacements: step.replacements ?? [],
+  };
+}
+
+function mapperProblem({ source, variable, fallback, replacements }: MapperFields): string | null {
+  if (variable === '') return 'has no variable to set';
+  if (source === '' && fallback === '') return 'has neither a source field nor a default value';
+  const bad = replacements.find(({ pattern }) => regexError(pattern) !== null);
+  return bad === undefined ? null : `has an invalid regular expression "${bad.pattern}"`;
+}
+
 export function mapperScript(step: FieldStep, dataType: string, position: number): Result<string> {
   const what = `Transformer step ${String(position)} (Mapper)`;
-  const source = step.sourceField?.trim() ?? '';
-  const variable = step.targetField?.trim() ?? '';
-  const fallback = step.defaultValue ?? '';
-  const map = step.targetMap ?? MAPPER_TARGET_MAP.CHANNEL;
-  const replacements = step.replacements ?? [];
-  if (variable === '') return refused(`${what} has no variable to set`);
+  const fields = mapperFields(step);
+  const { source, variable, map, fallback, replacements } = fields;
+  const problem = mapperProblem(fields);
+  if (problem !== null) return refused(`${what} ${problem}`);
   if (!isTargetMap(map)) return refused(`${what} puts its value in an unknown map "${map}"`);
-  if (source === '' && fallback === '') return refused(`${what} has neither a source field nor a default value`);
-  const bad = replacements.find(({ pattern }) => regexError(pattern) !== null);
-  if (bad !== undefined) return refused(`${what} has an invalid regular expression "${bad.pattern}"`);
   const read = source === '' ? script("''") : fieldRead(source, dataType);
   if (!read.ok) return refused(`${what} cannot run: ${read.error.message}`);
   const value = { expression: read.value, failsEmpty: false, trims: trimsField(source, dataType), fallback: JSON.stringify(fallback), replacements };

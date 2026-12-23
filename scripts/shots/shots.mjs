@@ -52,6 +52,8 @@ const PAGES = {
     },
   },
   'channel-editor': '/channels/c1',
+  // Imported from Mirth and held, with the reasons in its description.
+  'channel-held': '/channels/c6',
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
   'channel-access': { url: '/channels/c1', click: 'Access' },
   'destination-queue': { url: '/channels/c1', click: 'Destinations', scrollTo: 'Queue Settings' },

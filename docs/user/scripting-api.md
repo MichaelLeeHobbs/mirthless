@@ -65,12 +65,12 @@ A Mapper step puts one field of the message in a map without a script, for a tem
 
 | Field | What it does |
 |---|---|
-| Source field | The path of the field: `PID.5.1` or `OBX[2].5.1` in HL7, `patient.id` in JSON, `order.id` or `order.@_code` in XML with the root element first, `0.column1` in Delimited, where rows count from 0. Of a field that repeats, with no number, it is the first. Without a source field the value is always the default. |
+| Source field | The path of the field: `PID.5.1` or `OBX[2].5.1` in HL7, `patient.id` in JSON, `order.id` or `order.@_code` in XML with the root element first, or `*.id` for any root, `0.column1` in Delimited. Segments and repetitions in HL7 count from 1; rows, JSON lists and XML elements (`*.item.1.id`) from 0. An HL7 or XML field that repeats, with no number, gives the first that has a value. An HL7 component is read whole, with its subcomponents. Without a source field the value is always the default. |
 | Default value | The value when the field is empty or missing. |
 | Variable, Save in | The name, and the map: channel, connector, global channel, global or response. |
 | Replacements | Regular expressions and the text that replaces each of their matches, run in order. They change the default value too. |
 
-The spaces around a field's text are left out, except in JSON and in an XML attribute. A JSON number or list stays what it is, and replacements change only text. A step without a variable, with a path the data type does not have, or on a message without fields (Raw) does not deploy.
+The spaces around a field's text are left out, except in JSON and in an XML attribute. A JSON number or list stays what it is, and replacements change only text. An XML element that has other elements in it where the path ends has no text, and fails the message. A step without a variable, with a path the data type does not have, or on a message without fields (Raw) does not deploy.
 
 ### How a changed message is written back
 
@@ -229,6 +229,7 @@ The returned object exposes:
 | Member | Description |
 |---|---|
 | `get(path)` | Read the first value at a path, e.g. `msg.get('PID.3.1')`. A path that stops above a single value returns the first value below it: `get('PID.5')` on `DOE^JOHN` is `DOE` and `get('MSH.9')` is the message code. Use `get('MSH.9.2')` for the trigger event. |
+| `find(path)` | Read the first value that is not blank among the segments and repetitions the path does not number, as it is encoded: `find('OBX.5.1')` goes on to the second OBX when the first has no result, where `get('OBX.5.1')` reads only the first. A component comes whole, with its subcomponents: `H&P`. Returns `undefined` when there is none. |
 | `getRaw(path)` | Read everything at a path as it is encoded: `getRaw('PID.5')` is `DOE^JOHN`, `getRaw('PID.3')` includes every repetition (`1^^^MRN~2^^^SSN`), `getRaw('PID.3[2]')` is one repetition. |
 | `getText(path)` | Like `get`, but decodes HL7 escape sequences: `Smith \T\ Sons` is returned as `Smith & Sons`. Use it to read free text. `get` returns the value as it is encoded in the message. |
 | `set(path, value)` | Replace whatever the path names: `set('PID.5', 'SMITH^ANNA')` replaces the whole field with every repetition and component, `set('PID.3[2]', ...)` one repetition, `set('PID.5.2', ...)` one component. Nothing that was there before is left behind, and `set('PID.5', '')` empties the field. `^`, `~` and `&` in the value are kept, so a composite can be set in one call (`msg.set('OBX.3', 'CODE^Text')`). A `|` or a line break is always encoded so it cannot add fields or segments. |

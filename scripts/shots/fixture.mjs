@@ -176,7 +176,7 @@ const sftpDetail = {
 // settings and the database type.
 const billingDetail = {
   ...channelDetail,
-  id: 'c6', name: 'Nightly Billing Export (file drop with a long name)', description: 'Billing rows from the nightly CSV into the partner MySQL.',
+  id: 'c6', name: 'Nightly Billing Export (file drop with a long name)', description: 'Billing rows from the nightly CSV into the partner MySQL.\n\nImported disabled from Mirth:\n- its source polls on a schedule (time of day or cron) and would poll at an interval here\n- its source transformer has the step "Payer" (Mapper), which GalvaniGraph cannot run: its mapping uses lookupPayer, which GalvaniGraph does not have or cannot check\nEnable it once you have decided how it should run here.',
   inboundDataType: 'DELIMITED', outboundDataType: 'XML', sourceConnectorType: 'FILE',
   sourceConnectorProperties: { directory: '/data/billing', fileFilter: '*.csv', pollingIntervalMs: 60000 },
   destinations: [

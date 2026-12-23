@@ -3,7 +3,7 @@
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
 import { isPlainObject } from '@galvanigraph/core-util';
 import { compileTransformerStepsToScript } from '@galvanigraph/engine';
-import { convertMapper, messageViews, pairList, type StepReading } from './mirth-mapper.js';
+import { convertMapper, mapperSettingsText, messageViews, pairList, type StepReading } from './mirth-mapper.js';
 import { getBoolean, getNestedRecord, getNumber, getString, toRecordList } from './mirth-xml.js';
 
 type TransformerStep = ChannelExportEntry['transformers'][number]['steps'][number];
@@ -51,6 +51,23 @@ function dataTypes(transformer: Record<string, unknown>): readonly [string, stri
   return [type('inboundDataType'), type('outboundDataType')];
 }
 
+/** The text of a transformer's template, which Mirth's exports write in base64. */
+function templateText(transformer: Record<string, unknown>, key: 'inboundTemplate' | 'outboundTemplate'): string {
+  const node = transformer[key];
+  const text = getString(transformer, key) ?? getString(node, '#text') ?? '';
+  return getString(node, '@_encoding') === 'base64' ? Buffer.from(text, 'base64').toString('utf8') : text;
+}
+
+/** Whether Mirth sends on what its outbound template became, which it does with no step as well. */
+export function hasOutboundTemplate(connector: Record<string, unknown>, key: 'transformer' | 'responseTransformer'): boolean {
+  return templateText(getNestedRecord(connector, key) ?? {}, 'outboundTemplate').trim() !== '';
+}
+
+/** `transformer` says whose, as in `its source transformer`. */
+export function templateHold(transformer: string): string {
+  return `${transformer} makes its message from an outbound template in Mirth, which GalvaniGraph does not use`;
+}
+
 /** Whether a destination's own transformer can make another message of the one it gets. */
 export function transforms(destination: Record<string, unknown>): boolean {
   const transformer = getNestedRecord(destination, 'transformer') ?? {};
@@ -94,9 +111,10 @@ function plainStep({ className, node }: ScriptElement): TransformerStep {
   };
 }
 
-/** In the place of a step with no equivalent, so that it fails on every message instead of being skipped (D-207). */
-function failing(step: TransformerStep, what: string): TransformerStep {
-  return { ...step, type: 'JAVASCRIPT', script: `throw new Error(${JSON.stringify(`Not imported from Mirth: ${what}. Rewrite it here.`)});` };
+/** In the place of a step with no equivalent, so that it fails on every message instead of being skipped (D-207). `settings` is what someone needs to rewrite it. */
+function failing(step: TransformerStep, what: string, settings = ''): TransformerStep {
+  const comment = settings === '' ? '' : `\n// In Mirth:\n${settings.split(/\r\n|[\n\r\u2028\u2029]/).map((line) => `//   ${line}`).join('\n')}`;
+  return { ...step, type: 'JAVASCRIPT', script: `throw new Error(${JSON.stringify(`Not imported from Mirth: ${what}. Rewrite it here.`)});${comment}` };
 }
 
 export interface ConvertedSteps {
@@ -114,7 +132,7 @@ export function transformerSteps(transformer: Record<string, unknown>, reading: 
     const converted = convertMapper(element.node, views, reading.of === 'response');
     if (typeof converted !== 'string') return { ...step, ...converted };
     const what = `the step "${step.name ?? ''}" (Mapper), which GalvaniGraph cannot run: ${converted}`;
-    const replaced = failing(step, what);
+    const replaced = failing(step, what, mapperSettingsText(element.node));
     if (step.enabled) refused.set(replaced, what);
     return replaced;
   });
@@ -151,9 +169,10 @@ export function responseTransformer(destination: Record<string, unknown>, dataTy
   const node = getNestedRecord(destination, 'responseTransformer');
   const { steps, refused } = node ? transformerSteps(node, { dataType, rows: false, of: 'response' }) : { steps: [], refused: new Map<TransformerStep, string>() };
   const enabled = steps.filter((s) => s.enabled);
-  if (!node || enabled.length === 0) return NO_RESPONSE_TRANSFORMER;
   const of = `the response transformer of "${getString(destination, 'name') ?? ''}"`;
-  const holds = [...refused.values()].map((what) => `${of} has ${what}`);
+  const template = hasOutboundTemplate(destination, 'responseTransformer') ? [templateHold(of)] : [];
+  if (!node || enabled.length === 0) return { ...NO_RESPONSE_TRANSFORMER, holds: template };
+  const holds = [...template, ...[...refused.values()].map((what) => `${of} has ${what}`)];
   const parts = enabled.map((step) => {
     if (runnable(step, dataType)) return step;
     const what = `the step "${step.name ?? ''}" (${step.type})`;

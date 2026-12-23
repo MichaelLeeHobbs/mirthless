@@ -35,7 +35,7 @@ import {
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
 import { RESPONDS_ON_RECEIPT, destinationRunHolds, destinationRunWarnings, queueThreads, runWarnings, splitsBatches, storageHolds, storageSettings } from './mirth-running.js';
 import {
-  filterOf, unrunnableStepWarnings, mirthDataType, responseTransformer, responseTransformerWarnings, scriptElements, transforms, transformerSteps,
+  filterOf, hasOutboundTemplate, templateHold, unrunnableStepWarnings, mirthDataType, responseTransformer, responseTransformerWarnings, scriptElements, transforms, transformerSteps,
 } from './mirth-steps.js';
 import { tcpListenerHold, tcpListenerProperties, tcpListenerWarnings, tcpSenderHold, tcpSenderProperties, tcpSenderWarnings } from './mirth-tcp.js';
 import { destinationGroup, getBoolean, getNestedRecord, getNumber, getString, numberOrReference, sourceGroup, stringList, toRecordList } from './mirth-xml.js';
@@ -301,7 +301,7 @@ function convertChannel(
   // GalvaniGraph's Database Reader hands each row over as a JSON object, where Mirth's
   // hands it over as XML, so such a channel reads JSON.
   const mirthInbound = extractDataType(sourceConnector, 'inbound') ?? 'HL7V2';
-  const inboundDataType = sourceConnectorResult.type === 'DATABASE' ? 'JSON' : mirthInbound;
+  const inboundDataType = dataTypeHere(sourceConnector);
   if (inboundDataType !== mirthInbound) {
     warnings.push(`Channel "${name}": its Database Reader rows arrive as JSON objects here (Mirth: ${mirthInbound}); read columns as msg.column`);
   }
@@ -359,7 +359,7 @@ function convertChannel(
   const scriptWarning = mirthOnlyWarning(`Channel "${name}": its scripts use`, channelScripts(entry));
   if (scriptWarning) warnings.push(scriptWarning);
   if (holds.length > 0) {
-    warnings.push(`Channel "${name}": imported disabled because ${holds.join(' and ')}; enable it once you have decided how it should run here`);
+    warnings.push(`Channel "${name}": imported disabled because${reasonList(holds)}Enable it once you have decided how it should run here.`);
   }
   const images = entry.sourceConnectorType === 'DICOM' ? imageAction(entry) : null;
   if (!images) return { channel: entry, holds: allHolds };
@@ -789,14 +789,20 @@ function disablingSettings(mirthChannel: Record<string, unknown>): string[] {
   // A destination disabled in Mirth never sends, so nothing of it can lose or change data.
   const destinations = destinationConnectorsById(mirthChannel).map(([, dest]) => dest).filter((dest) => getBoolean(dest, 'enabled', true));
   const source = getNestedRecord(mirthChannel, 'sourceConnector');
-  const dataType = connectorType(source ?? {}) === 'DATABASE' ? 'JSON' : extractDataType(source, 'inbound') ?? 'HL7V2';
+  const dataType = dataTypeHere(source);
   return [
+    ...(hasOutboundTemplate(source ?? {}, 'transformer') ? [templateHold(SOURCE_TRANSFORMER)] : []),
     ...sourceHolds(mirthChannel), ...storageHolds(mirthChannel), ...attachmentHolds(mirthChannel, destinations),
     ...destinations.flatMap((dest) => [...destinationHolds(dest), ...responseTransformer(dest, dataType).holds]),
   ];
 }
 
 const SOURCE_TRANSFORMER = 'its source transformer';
+
+/** What the messages of the channel are here. */
+function dataTypeHere(source: Record<string, unknown> | null): string {
+  return connectorType(source ?? {}) === 'DATABASE' ? 'JSON' : extractDataType(source, 'inbound') ?? 'HL7V2';
+}
 
 /** For HL7 only: a batch of any other type is refused as such, whatever splits it. */
 function batchScriptHold(source: Record<string, unknown>): string | null {
@@ -880,14 +886,20 @@ function destinationHolds(dest: Record<string, unknown>): string[] {
   const changed = type === 'SMTP' ? smtpHold(propsNode, name) : type === 'HTTP' ? httpSenderHold(propsNode, name) : null;
   if (changed) reasons.push(changed);
   reasons.push(...templateHolds(dest, propsNode, name), ...dataTypeChanges(dest, `the transformer of "${name}"`));
+  if (hasOutboundTemplate(dest, 'transformer')) reasons.push(templateHold(`the transformer of "${name}"`));
   if (connectorType(dest) === 'DATABASE') reasons.push(...databaseUrlHolds(propsNode, `Database Writer "${name}"`));
   return [...reasons, ...destinationRunHolds(dest)];
+}
+
+/** One reason in the sentence, several as a list with a line for each. */
+function reasonList(holds: readonly string[]): string {
+  return holds.length === 1 ? ` ${holds[0]!}. ` : `\n${holds.map((why) => `- ${why}`).join('\n')}\n`;
 }
 
 /** In the description, so the editor shows why the import disabled the channel and an export carries it. */
 function withHoldNote(description: string | null, holds: readonly string[]): string | null {
   if (holds.length === 0) return description;
-  const note = `Imported disabled from Mirth: ${holds.join('; ')}. Enable it once you have decided how it should run here.`;
+  const note = `Imported disabled from Mirth:${reasonList(holds)}Enable it once you have decided how it should run here.`;
   return description ? `${description}\n\n${note}` : note;
 }
 

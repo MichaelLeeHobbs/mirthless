@@ -1,14 +1,8 @@
 // The JavaScript expressions of Mirth's Mapper steps, in GalvaniGraph's API. An expression is read
 // token by token and refused, with the reason, at the first thing whose meaning here is not certain.
 
-import { singleQuoted, tokenize, type Token } from './mirth-expression-tokens.js';
-
-/** What `msg` or `tmp` is here, where Mirth reads it as E4X XML or a JavaScript object. */
-export type MessageView =
-  | { readonly kind: 'hl7' | 'object' | 'row' | 'rows' | 'text' }
-  /** Mirth's `msg` is the root element, and here it holds the root element. */
-  | { readonly kind: 'xml'; readonly root: string }
-  | { readonly kind: 'unreadable'; readonly why: string };
+import { tokenize, type Token } from './mirth-expression-tokens.js';
+import { fieldRead, type FieldRead, type MessageView, type Part, type ValueKind } from './mirth-fields.js';
 
 export interface MessageViews {
   readonly msg: MessageView;
@@ -21,9 +15,6 @@ export type ConvertedExpression =
   | { readonly kind: 'field'; readonly path: string; readonly script: string | null }
   | { readonly kind: 'script'; readonly script: string; readonly canThrow: boolean }
   | { readonly kind: 'refused'; readonly why: string };
-
-/** `java` is a value from a map, which is a Java string in Mirth and stays one; `js` a value out of a JSON message. */
-type ValueKind = 'text' | 'java' | 'js' | 'list' | 'number' | 'other';
 
 const TEXT_METHODS: Readonly<Record<string, ValueKind>> = {
   toString: 'text' as const, trim: 'text', toUpperCase: 'text', toLowerCase: 'text', substring: 'text', substr: 'text', slice: 'text',
@@ -39,6 +30,7 @@ const METHODS: Readonly<Record<ValueKind, Readonly<Record<string, ValueKind>>>> 
   other: {},
 };
 const HAS_LENGTH: ReadonlySet<ValueKind> = new Set(['text', 'js', 'list']);
+const HAS_INDEX: ReadonlySet<ValueKind> = new Set(['list', 'js']);
 
 const FUNCTIONS: Readonly<Record<string, ValueKind>> = { String: 'text', Number: 'number', parseInt: 'number', parseFloat: 'number', isNaN: 'other' };
 const CONSTANTS: ReadonlySet<string> = new Set(['true', 'false', 'null', 'undefined']);
@@ -62,117 +54,29 @@ const MIRTH_SOURCE_NAMES: ReadonlySet<string> = new Set([
   'contextPath', 'fileDirectory', 'fileLastModified', 'headers', 'localAddress', 'parameters', 'pollComplete', 'pollId', 'pollSequenceId', 'protocol', 'query', 'uri', 'url',
 ]);
 
-type Part = string | number;
-
-interface FieldRead {
-  /** For a Mapper step; null when it has no path for the field. */
-  readonly path: string | null;
-  readonly script: string | null;
-  readonly kind: ValueKind;
-  /** What must be in the message: without it Mirth's whole expression fails, and not only this field is empty. */
-  readonly requires?: readonly string[];
+function isLookup(name: string): boolean {
+  return Object.hasOwn(MAP_SHORTCUTS, name) || Object.hasOwn(MAP_OBJECTS, name);
 }
 
-const HL7_SEGMENT = /^[A-Z][A-Z0-9]{2}$/;
-
-/**
- * The path of `['PID']['PID.3'][1]['PID.3.1']`, whose indexes count from 0 and a path's from 1.
- * Where Mirth's names match several fields it reads all of them, as XML; the path reads the first.
- */
-function hl7Path(parts: readonly Part[]): string | null {
-  const segment = parts[0];
-  if (typeof segment !== 'string' || !HL7_SEGMENT.test(segment)) return null;
-  let path = segment;
-  let name = segment;
-  let depth = 0;
-  let indexed = false;
-  for (const part of parts.slice(1)) {
-    if (typeof part === 'number') {
-      if (indexed || depth > 1) return null;
-      indexed = true;
-      path += `[${String(part + 1)}]`;
-      continue;
-    }
-    if (!part.startsWith(`${name}.`) || !/^[1-9]\d*$/.test(part.slice(name.length + 1))) return null;
-    path += part.slice(name.length);
-    name = part;
-    depth += 1;
-    indexed = false;
-  }
-  // A field holds components, so it is XML in Mirth and not a value; the two that hold the delimiters are.
-  return (depth > 1 && depth < 4) || name === 'MSH.1' || name === 'MSH.2' ? path : null;
+function isMirthSource(shortcut: string, variable: string): boolean {
+  return shortcut === '$s' ? !SHARED_SOURCE_NAMES.has(variable) : shortcut === '$' && MIRTH_SOURCE_NAMES.has(variable);
 }
 
-/** The segments and repetitions a path names by index, as in `OBX[2]` and `PID.3[1]`. */
-function indexedParts(path: string): readonly string[] {
-  return [...path.matchAll(/\]/g)].map((end) => path.slice(0, end.index + 1));
-}
-
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
-
-function memberChain(base: string, parts: readonly Part[]): string {
-  return parts.reduce<string>((chain, part) => {
-    if (typeof part === 'number') return `${chain}[${String(part)}]`;
-    return IDENTIFIER.test(part) ? `${chain}.${part}` : `${chain}[${singleQuoted(part)}]`;
-  }, base);
-}
-
-/** A dotted path, or null where a name of it holds a dot. */
-function dotted(parts: readonly Part[]): string | null {
-  return parts.some((part) => part === '' || String(part).includes('.')) ? null : parts.join('.');
-}
-
-function xmlPath(root: string, parts: readonly Part[]): string | null {
-  const names = parts.map((part) => (typeof part === 'string' && part.startsWith('@') ? `@_${part.slice(1)}` : part));
-  return parts.length === 0 || names.some((name) => /[:*]/.test(String(name))) ? null : dotted([root, ...names]);
-}
-
-/** `['row'][1]['name']` of a Delimited message; without an index, the first row. */
-function rowRead(name: string, parts: readonly Part[]): FieldRead | null {
-  const [row, index, column] = parts.length === 2 ? [parts[0], null, parts[1]] : parts;
-  if (parts.length > 3 || row !== 'row' || typeof index === 'string' || index === undefined || typeof column !== 'string') return null;
-  const read = `[${singleQuoted(column)}]`;
-  // A row that is not there fails the expression in Mirth when it is named by its index.
-  return { path: dotted([index ?? 0, column]), script: `(${name}${index === null ? '[0]?.' : `[${String(index)}]`}${read} ?? '').trim()`, kind: 'text' };
-}
-
-/** Mirth has the names of the columns in lower case, whatever the database calls them. */
-function columnRead(name: string, parts: readonly Part[]): FieldRead | null {
-  const [column] = parts;
-  if (parts.length > 1 || typeof column !== 'string') return null;
-  const found = `Object.entries(${name}).find(([column]) => column.toLowerCase() === ${singleQuoted(column)})`;
-  return { path: null, script: `String(${found}?.[1] ?? '').trim()`, kind: 'text' };
-}
-
-function hl7Read(name: string, parts: readonly Part[]): FieldRead | null {
-  const path = hl7Path(parts);
-  return path === null ? null : { path, script: `(${name}.get('${path}') ?? '').trim()`, kind: 'text', requires: indexedParts(path) };
-}
-
-/** A field as GalvaniGraph reads it, or why it cannot. `source` is the expression as Mirth has it. */
-function fieldRead(name: string, view: MessageView, parts: readonly Part[], source: string): FieldRead | string {
-  if (view.kind === 'unreadable') return view.why;
-  if (view.kind === 'text') return parts.length === 0 ? { path: null, script: name, kind: 'text' } : 'reads a field of a message that is text here';
-  if (parts.length === 0) return 'uses the whole message';
-  switch (view.kind) {
-    case 'object':
-      return { path: dotted(parts), script: memberChain(name, parts), kind: 'js' };
-    case 'hl7':
-      return hl7Read(name, parts) ?? `reads ${source}, which is not one value of an HL7 message`;
-    case 'row':
-      return columnRead(name, parts) ?? `reads ${source}, which is not a column of a row`;
-    case 'rows':
-      return rowRead(name, parts) ?? `reads ${source}, which is not a column of a row`;
-    case 'xml': {
-      const path = xmlPath(view.root, parts);
-      return path === null ? `reads ${source}, which has no path here` : { path, script: null, kind: 'text' };
-    }
-  }
+/** Whether the operator beside an E4X element and quoted text makes text of the element. A missing one is not `==` to empty text. */
+function joinsText(operator: Token | undefined, text: Token | undefined): boolean {
+  if (text?.type !== 'string') return false;
+  return operator?.text === '+' || ((operator?.text === '==' || operator?.text === '!=') && text.value !== '');
 }
 
 interface Frame {
   readonly call: boolean;
   readonly result: ValueKind;
+}
+
+interface NamedField {
+  readonly parts: readonly Part[];
+  /** How many tokens name it, `msg` included. */
+  readonly length: number;
 }
 
 class ExpressionReader {
@@ -188,21 +92,6 @@ class ExpressionReader {
 
   constructor(private readonly tokens: readonly Token[], private readonly source: string, private readonly views: MessageViews) {}
 
-  /** What an operator is refused for, whatever stands beside it. */
-  private operatorProblem(): string | null {
-    const has = (texts: ReadonlySet<string>): string | undefined => this.tokens.find(({ type, text }) => type === 'punctuation' && texts.has(text))?.text;
-    const readsJava = this.tokens.some(({ type, text }) => type === 'name'
-      && (Object.hasOwn(MAP_SHORTCUTS, text) || Object.hasOwn(MAP_OBJECTS, text) || ((text === 'msg' || text === 'tmp') && this.views[text].kind === 'text')));
-    const wrong = readsJava ? has(WRONG_FOR_JAVA) : undefined;
-    if (wrong !== undefined) return `uses ${wrong} with a map variable or a text message, which are objects in Mirth and so always true and never equal to text`;
-    const conditional = this.failsWhen.size > 0 ? has(CONDITIONAL) : undefined;
-    return conditional === undefined ? null : `uses ${conditional} with a segment or repetition named by its index`;
-  }
-
-  private guarded(script: string): string {
-    return this.failsWhen.size === 0 ? script : `${[...this.failsWhen].join(' || ')} ? '' : ${script}`;
-  }
-
   read(): ConvertedExpression {
     while (this.at < this.tokens.length && this.why === null) {
       if (this.wantsValue) this.value();
@@ -210,15 +99,42 @@ class ExpressionReader {
     }
     if (this.why === null && (this.wantsValue || this.frames.length > 0)) this.why = 'is not a complete expression';
     this.why ??= this.operatorProblem();
-    if (this.why !== null) return { kind: 'refused', why: this.why };
+    return this.why === null ? this.result() : { kind: 'refused', why: this.why };
+  }
+
+  private result(): ConvertedExpression {
     const script = this.out.join('').trim();
     if (this.field !== null) return { kind: 'field', path: this.field, script: script === '' ? null : script };
-    return { kind: 'script', script: this.guarded(script), canThrow: this.canThrow };
+    const guarded = this.failsWhen.size === 0 ? script : `${[...this.failsWhen].join(' || ')} ? '' : ${script}`;
+    return { kind: 'script', script: guarded, canThrow: this.canThrow };
+  }
+
+  /** What an operator is refused for, whatever stands beside it. */
+  private operatorProblem(): string | null {
+    const has = (texts: ReadonlySet<string>): string | undefined => this.tokens.find(({ type, text }) => type === 'punctuation' && texts.has(text))?.text;
+    const wrong = this.tokens.some((token) => this.readsJava(token)) ? has(WRONG_FOR_JAVA) : undefined;
+    if (wrong !== undefined) return `uses ${wrong} with a map variable or a text message, which are objects in Mirth and so always true and never equal to text`;
+    const conditional = this.failsWhen.size > 0 ? has(CONDITIONAL) : undefined;
+    return conditional === undefined ? null : `uses ${conditional} with a segment or repetition named by its index`;
+  }
+
+  private readsJava({ type, text }: Token): boolean {
+    if (type !== 'name') return false;
+    return isLookup(text) || ((text === 'msg' || text === 'tmp') && this.views[text].kind === 'text');
+  }
+
+  private refuse(why: string): null {
+    this.why = why;
+    return null;
   }
 
   private is(offset: number, text: string): boolean {
     const token = this.tokens[this.at + offset];
     return token?.type === 'punctuation' && token.text === text;
+  }
+
+  private isName(offset: number, text: string): boolean {
+    return this.tokens[this.at + offset]?.text === text;
   }
 
   /** The next `count` tokens, as written or as `text`, with the space before them. */
@@ -246,7 +162,7 @@ class ExpressionReader {
 
   private name(name: string): void {
     if (name === 'msg' || name === 'tmp') { this.message(name); return; }
-    if (Object.hasOwn(MAP_SHORTCUTS, name) || Object.hasOwn(MAP_OBJECTS, name)) { this.lookup(name); return; }
+    if (isLookup(name)) { this.lookup(name); return; }
     if (CONSTANTS.has(name)) { this.emit(1); this.wantsValue = false; return; }
     if (Object.hasOwn(FUNCTIONS, name) && this.is(1, '(')) {
       this.frames.push({ call: true, result: FUNCTIONS[name]! });
@@ -259,43 +175,43 @@ class ExpressionReader {
   /** `$('x')` is empty text in Mirth for a name in no map, and the map functions and `get` give null. */
   private lookup(name: string): void {
     const isObject = Object.hasOwn(MAP_OBJECTS, name);
-    if (isObject && !(this.is(1, '.') && this.tokens[this.at + 2]?.text === 'get')) { this.why = `uses ${name} for something else than get`; return; }
+    if (isObject && !(this.is(1, '.') && this.isName(2, 'get'))) { this.why = `uses ${name} for something else than get`; return; }
     const open = isObject ? 3 : 1;
-    const key = this.tokens[this.at + open + 1];
-    if (!this.is(open, '(') || key?.type !== 'string' || !this.is(open + 2, ')')) { this.why = `does not look up one name with ${name}`; return; }
+    const key = this.onlyText(open);
+    if (key === null) { this.why = `does not look up one name with ${name}`; return; }
     const shortcut = isObject ? MAP_OBJECTS[name]! : MAP_SHORTCUTS[name]!;
     const variable = key.value ?? '';
-    if ((shortcut === '$s' && !SHARED_SOURCE_NAMES.has(variable)) || (shortcut === '$' && MIRTH_SOURCE_NAMES.has(variable))) {
-      this.why = `reads "${variable}", which GalvaniGraph's source map does not have or means something else by`;
-      return;
-    }
+    if (isMirthSource(shortcut, variable)) { this.why = `reads "${variable}", which GalvaniGraph's source map does not have or means something else by`; return; }
     this.emit(open + 3, `(${shortcut}(${key.text}) ?? ${shortcut === '$' ? "''" : 'null'})`);
     this.after('java');
   }
 
+  /** The quoted text that is all there is in the parentheses at `offset`. */
+  private onlyText(offset: number): Token | null {
+    const key = this.tokens[this.at + offset + 1];
+    return this.is(offset, '(') && key?.type === 'string' && this.is(offset + 2, ')') ? key : null;
+  }
+
   private message(name: 'msg' | 'tmp'): void {
     const view = this.views[name];
-    const start = this.at;
-    const parts: Part[] = [];
-    let length = 1;
-    for (let part = this.part(length); part !== null; part = this.part(length)) {
-      parts.push(part.value);
-      length += part.tokens;
-    }
-    const source = this.source.slice(this.tokens[start]!.start, this.tokens[start + length - 1]!.end);
+    const { parts, length } = this.namedField();
+    const source = this.source.slice(this.tokens[this.at]!.start, this.tokens[this.at + length - 1]!.end);
     const read = fieldRead(name, view, parts, source);
     if (typeof read === 'string') { this.why = read; return; }
-    const asText = this.is(length, '.') && this.tokens[start + length + 1]?.text === 'toString' && this.is(length + 2, '(') && this.is(length + 3, ')');
     // E4X, which without toString() is a list of elements and not its text.
     const isXml = view.kind !== 'object' && view.kind !== 'text';
-    const total = asText && isXml ? length + 4 : length;
+    const asText = isXml && this.callsToString(length);
     if (isXml && !asText && !this.readAsText(length)) { this.why = `uses ${source} as XML; Mirth reads its text only with toString()`; return; }
-    const whole = start === 0 && total === this.tokens.length;
+    this.canThrow ||= view.kind === 'object' || view.kind === 'rows';
+    this.emitField(name, read, { source, count: asText ? length + 4 : length });
+  }
+
+  private emitField(name: 'msg' | 'tmp', read: FieldRead, { source, count }: { readonly source: string; readonly count: number }): void {
+    const whole = this.at === 0 && count === this.tokens.length;
     if (whole && name === 'msg') this.field = read.path;
     if (read.script === null && this.field === null) { this.why = `reads ${source} of an XML message inside a larger expression`; return; }
     if (!whole) this.require(name, read.requires ?? [], source);
-    this.canThrow ||= view.kind === 'object' || view.kind === 'rows';
-    this.emit(total, read.script ?? '');
+    this.emit(count, read.script ?? '');
     this.after(read.kind);
   }
 
@@ -307,54 +223,78 @@ class ExpressionReader {
     }
   }
 
-  /** The name or index at `offset` that goes one level deeper. A name that is called is a method. */
+  private namedField(): NamedField {
+    const parts: Part[] = [];
+    let length = 1;
+    for (let part = this.part(length); part !== null; part = this.part(length)) {
+      parts.push(part.value);
+      length += part.tokens;
+    }
+    return { parts, length };
+  }
+
+  /** The name or index at `offset` that goes one level deeper. */
   private part(offset: number): { readonly value: Part; readonly tokens: number } | null {
     const next = this.tokens[this.at + offset + 1];
-    if (this.is(offset, '[') && this.is(offset + 2, ']')) {
-      if (next?.type === 'string') return { value: next.value ?? '', tokens: 3 };
-      if (next?.type === 'number' && /^\d+$/.test(next.text)) return { value: Number(next.text), tokens: 3 };
-    }
-    if (this.is(offset, '.') && next?.type === 'name' && next.text !== 'length' && !this.is(offset + 2, '(')) return { value: next.text, tokens: 2 };
-    return null;
+    if (next === undefined) return null;
+    if (this.is(offset, '.')) return this.isMember(offset, next) ? { value: next.text, tokens: 2 } : null;
+    if (!this.is(offset, '[') || !this.is(offset + 2, ']')) return null;
+    if (next.type === 'string') return { value: next.value ?? '', tokens: 3 };
+    return next.type === 'number' && /^\d+$/.test(next.text) ? { value: Number(next.text), tokens: 3 } : null;
+  }
+
+  /** A name that is called is a method, and no field. */
+  private isMember(offset: number, { type, text }: Token): boolean {
+    return type === 'name' && text !== 'length' && !this.is(offset + 2, '(');
+  }
+
+  private callsToString(offset: number): boolean {
+    return this.is(offset, '.') && this.isName(offset + 1, 'toString') && this.is(offset + 2, '(') && this.is(offset + 3, ')');
   }
 
   /**
    * Whether E4X makes text of the element at this place: alone, in `String()`, or beside quoted
-   * text. A missing element is not `==` to empty text.
+   * text.
    */
   private readAsText(length: number): boolean {
     const end = this.at + length;
     if (this.at === 0 && end === this.tokens.length) return true;
-    if (this.is(-1, '(') && this.tokens[this.at - 2]?.text === 'String' && this.is(length, ')')) return true;
-    const joins = (operator: Token | undefined, text: Token | undefined): boolean =>
-      text?.type === 'string' && (operator?.text === '+' || ((operator?.text === '==' || operator?.text === '!=') && text.value !== ''));
-    return joins(this.tokens[end], this.tokens[end + 1]) || joins(this.tokens[this.at - 1], this.tokens[this.at - 2]);
+    if (this.is(-1, '(') && this.isName(-2, 'String') && this.is(length, ')')) return true;
+    return joinsText(this.tokens[end], this.tokens[end + 1]) || joinsText(this.tokens[this.at - 1], this.tokens[this.at - 2]);
   }
 
   /** What follows a value: methods, `length` and an index. */
   private after(kind: ValueKind): void {
-    let now = kind;
     this.wantsValue = false;
-    while (this.is(0, '.') || this.is(0, '[')) {
-      const next = this.tokens[this.at + 1];
-      if (this.is(0, '[')) {
-        if ((now !== 'list' && now !== 'js') || next?.type !== 'number' || !this.is(2, ']')) { this.why = 'has an index GalvaniGraph cannot check'; return; }
-        this.emit(3);
-        now = 'text';
-        this.canThrow = true;
-      } else if (next?.text === 'length' && !this.is(2, '(') && HAS_LENGTH.has(now)) {
-        this.emit(2);
-        now = 'number';
-      } else {
-        const result = Object.hasOwn(METHODS[now], next?.text ?? '') ? METHODS[now][next?.text ?? ''] : undefined;
-        if (result === undefined || !this.is(2, '(')) { this.why = `uses .${next?.text ?? ''} on a value where it may not do what it does in Mirth`; return; }
-        this.canThrow = true;
-        const empty = this.is(3, ')');
-        this.emit(empty ? 4 : 3);
-        if (!empty) { this.frames.push({ call: true, result }); this.wantsValue = true; return; }
-        now = result;
-      }
-    }
+    let now: ValueKind | null = kind;
+    while (now !== null && (this.is(0, '.') || this.is(0, '['))) now = this.is(0, '[') ? this.index(now) : this.member(now);
+  }
+
+  private index(kind: ValueKind): ValueKind | null {
+    if (!HAS_INDEX.has(kind) || this.tokens[this.at + 1]?.type !== 'number' || !this.is(2, ']')) return this.refuse('has an index GalvaniGraph cannot check');
+    this.emit(3);
+    this.canThrow = true;
+    return 'text';
+  }
+
+  private member(kind: ValueKind): ValueKind | null {
+    const name = this.tokens[this.at + 1]?.text ?? '';
+    const result = Object.hasOwn(METHODS[kind], name) ? METHODS[kind][name] : undefined;
+    if (result !== undefined && this.is(2, '(')) return this.method(result);
+    if (name !== 'length' || this.is(2, '(') || !HAS_LENGTH.has(kind)) return this.refuse(`uses .${name} on a value where it may not do what it does in Mirth`);
+    this.emit(2);
+    return 'number';
+  }
+
+  /** Null once the arguments of the method are to be read. */
+  private method(result: ValueKind): ValueKind | null {
+    this.canThrow = true;
+    const empty = this.is(3, ')');
+    this.emit(empty ? 4 : 3);
+    if (empty) return result;
+    this.frames.push({ call: true, result });
+    this.wantsValue = true;
+    return null;
   }
 
   private operator(): void {

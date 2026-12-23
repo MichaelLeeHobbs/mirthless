@@ -37,7 +37,7 @@ export function MapperStepFields({ step, onChange }: MapperStepFieldsProps): Rea
           onChange={(e) => { onChange({ sourceField: e.target.value }); }}
           size="small"
           placeholder="e.g. PID.5.1"
-          helperText="A path: PID.5.1 or OBX[2].5.1 in HL7, patient.id in JSON, order.id in XML, 0.column1 in Delimited"
+          helperText="A path: PID.5.1 or OBX[2].5.1 in HL7, patient.id in JSON, order.id or *.id in XML, 0.column1 in Delimited"
           sx={FIELD}
         />
         <TextField
