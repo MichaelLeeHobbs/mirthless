@@ -56,6 +56,17 @@ const bearerSecurity = [{ bearerAuth: [] }];
 
 const noContent: Record<string, unknown> = { description: 'No content' };
 
+const messageFilterParameters = [
+  { name: 'status', in: 'query', schema: { type: 'array', items: { type: 'string' } }, description: 'The status of any connector, repeated for more than one' },
+  { name: 'receivedFrom', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'Received at or after' },
+  { name: 'receivedTo', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'Received at or before' },
+  { name: 'metaDataId', in: 'query', schema: { type: 'integer' }, description: 'The connector: 0 is the source' },
+  { name: 'messageId', in: 'query', schema: { type: 'integer' }, description: 'Message ID' },
+  { name: 'contentSearch', in: 'query', schema: { type: 'string', maxLength: 500 }, description: 'A text in the stored content' },
+  { name: 'metaDataColumn', in: 'query', schema: { type: 'string', maxLength: 255 }, description: 'A custom metadata column that the message has' },
+  { name: 'metaDataValue', in: 'query', schema: { type: 'string', maxLength: 500 }, description: 'The value of metaDataColumn' },
+];
+
 export function generateOpenAPISpec(): OpenAPISpec {
   return {
     openapi: '3.1.0',
@@ -526,23 +537,41 @@ export function generateOpenAPISpec(): OpenAPISpec {
           security: bearerSecurity,
           parameters: [
             { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
-            { name: 'status', in: 'query', schema: { type: 'string' }, description: 'Filter by message status' },
-            { name: 'startDate', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'Start of date range' },
-            { name: 'endDate', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'End of date range' },
-            { name: 'textSearch', in: 'query', schema: { type: 'string' }, description: 'Full-text search in content' },
-            { name: 'limit', in: 'query', schema: { type: 'integer', default: 20 }, description: 'Page size' },
+            ...messageFilterParameters,
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 25, maximum: 100 }, description: 'Page size' },
             { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 }, description: 'Page offset' },
           ],
           responses: {
             '200': successResponse('Message search results', {
               type: 'object',
               properties: {
-                messages: { type: 'array', items: { $ref: '#/components/schemas/Message' } },
+                items: { type: 'array', items: { $ref: '#/components/schemas/Message' } },
                 total: { type: 'integer' },
               },
             }),
             '401': openApiErrorResponse('Not authenticated'),
             '404': openApiErrorResponse('Channel not found'),
+          },
+        },
+      },
+      '/channels/{id}/messages/export': {
+        get: {
+          tags: ['Messages'],
+          summary: 'Export the messages that a search with the same filters lists; an unknown parameter is refused',
+          operationId: 'messageExport',
+          security: bearerSecurity,
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+            { name: 'reason', in: 'query', required: true, schema: { type: 'string' }, description: 'Recorded in the audit log and in the file' },
+            { name: 'format', in: 'query', schema: { type: 'string', enum: ['csv', 'json'], default: 'csv' } },
+            ...messageFilterParameters,
+            { name: 'includeContent', in: 'query', schema: { type: 'boolean', default: false }, description: 'Add the received content' },
+            { name: 'limit', in: 'query', schema: { type: 'integer', default: 10000, maximum: 10000 }, description: 'The newest so many messages' },
+          ],
+          responses: {
+            '200': { description: 'The file' },
+            '400': openApiErrorResponse('A filter is not valid or not known'),
+            '401': openApiErrorResponse('Not authenticated'),
           },
         },
       },
