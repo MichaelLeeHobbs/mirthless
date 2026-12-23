@@ -1,7 +1,7 @@
 import { stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure, variableNames } from '../base.js';
-import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type ReadingTx, type TxQuery } from './connection-pool.js';
+import { SNAPSHOT_CONFLICT, isRefusedByServer, toPoolConfig, type DatabasePool, type ReadingTx, type TxQuery } from './connection-pool.js';
 import { appendLockClause, skipsLockedRows, unheldRowsReason, withSkippedRows } from './lock-clause.js';
 import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
@@ -55,6 +55,11 @@ function isWriteRefused(error: Error): boolean {
   const { code } = error as { readonly code?: unknown };
   return code === '25006' || code === 'ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION';
 }
+
+const CHANGED_AGAIN = 'Rows changed twice while they were sent, so updateQuery marked none, and the next poll sends the changed ones again. If the channel itself writes to these rows, leave the columns it writes out of selectQuery';
+const COMMIT_UNANSWERED = 'The database did not answer the commit after updateQuery, so the rows may be marked or not. The next poll sends those that are not';
+
+const isConflict = (result: Result<void>): boolean => !result.ok && (result.error as { readonly code?: unknown }).code === SNAPSHOT_CONFLICT;
 
 /** For an alert: a database's text can quote a value of a row. */
 function withoutText(error: Error): Error {
@@ -289,28 +294,31 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     }
   }
 
-  /** A row that the partner changed during the poll stops the statement on PostgreSQL. The second try sends only what is new. */
+  /** A row that was changed during the poll stops the statement on PostgreSQL. The second try sends only what is new. */
   private async pollOnce(session: Session): Promise<void> {
     let result = await this.sendAllThenMark(session);
-    if (!result.ok && (result.error as { readonly code?: unknown }).code === SNAPSHOT_CONFLICT) result = await this.sendAllThenMark(session);
-    if (!result.ok) {
-      this.logger.error(
-        { ...errorInfo(result.error), database: this.config.database },
-        'Database poll failed; no row is marked, and the next poll tries again without sending a recorded row',
-      );
+    if (isConflict(result)) result = await this.sendAllThenMark(session);
+    if (result.ok) {
+      this.reportHealth(session, null);
+      return;
     }
-    this.reportHealth(session, result.error);
+    const failure = isConflict(result) ? new Error(CHANGED_AGAIN, { cause: result.error }) : result.error;
+    this.logger.error({ ...errorInfo(failure), database: this.config.database }, 'Database poll failed before its rows were marked');
+    this.reportHealth(session, failure);
   }
 
   private async sendAllThenMark(session: Session): Promise<Result<void>> {
     this.sent.beginPoll();
-    let marks = false;
+    let committing = false;
     const result = await session.pool.readingTransaction(async (tx) => {
-      marks = await this.sendAll(session, tx);
-      if (marks) await tx.query(this.config.updateQuery, []);
+      if (!await this.sendAll(session, tx)) return;
+      await tx.query(this.config.updateQuery, []);
+      committing = true;
     });
-    if (result.ok && marks) this.sent.clear();
-    return result;
+    if (!committing || (!result.ok && isRefusedByServer(result.error))) return result;
+    // Also without an answer to the commit: a marked row that comes back must not count as sent.
+    this.sent.clear();
+    return result.ok ? result : { ok: false, value: null, error: stderr(new Error(COMMIT_UNANSWERED, { cause: result.error })) };
   }
 
   /** Whether there are rows to mark: only when the pipeline has every one the query returned. */

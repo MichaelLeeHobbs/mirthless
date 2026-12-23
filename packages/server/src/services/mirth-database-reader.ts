@@ -1,7 +1,7 @@
 // The settings of a Mirth Database Reader that GalvaniGraph has nothing for (D-421), and the names in its
 // update statement that nothing may fill (D-517), or a statement for all rows at once (D-561).
 
-import { DATABASE_VENDOR, resultColumns, type DatabaseVendor } from '@galvanigraph/connectors';
+import { DATABASE_VENDOR, resultColumns, skipsLockedRows, type DatabaseVendor } from '@galvanigraph/connectors';
 import { isVariableName, referenceNames } from './mirth-references.js';
 import { RESPONDS_ON_RECEIPT } from './mirth-running.js';
 import { getBoolean, getString, sourceGroup } from './mirth-xml.js';
@@ -27,13 +27,18 @@ function vendorOf(propsNode: Record<string, unknown>): DatabaseVendor {
 
 function onceWarnings(propsNode: Record<string, unknown>, prefix: string): string[] {
   const names = [...new Set(referenceNames(getString(propsNode, 'update') ?? ''))];
-  const mysql = vendorOf(propsNode) === DATABASE_VENDOR.MYSQL;
-  const meanwhile = mysql ? ', and so is one that is added or changed while the poll runs' : '';
+  const vendor = vendorOf(propsNode);
+  const mysql = vendor === DATABASE_VENDOR.MYSQL;
+  const meanwhile = mysql ? ', and so is one that is added, changed or falls due while the poll runs' : '';
   return [
     ...(names.length === 0 ? []
       : [`${prefix} names ${named(names)} in an update statement that runs once for all rows of a poll. There is no row or message to take a value from, so the deploy refuses it: write the value or a function of the database in the statement`]),
-    `${prefix} marks all rows of a poll with one statement, as in Mirth: a row that the statement marks and the query did not return is never sent${meanwhile}. The safe choice is to mark each row by its key, with update mode ON_SUCCESS and a statement that ends in one like WHERE id = \${id}`,
-    ...(mysql ? [`${prefix} reads all rows of a poll into memory at once, because it marks them with one statement. When very many rows wait, work them off before you start the channel, or mark each row by its key and put a LIMIT in the query`] : []),
+    ...(skipsLockedRows(getString(propsNode, 'select') ?? '', vendor)
+      ? [`${prefix} has a query with SKIP LOCKED and an update statement that runs once for all rows of a poll, which would mark the rows that the query skips. The deploy refuses it: take SKIP LOCKED out of the query`] : []),
+    `${prefix} marks all rows of a poll with one statement, as in Mirth: a row that the statement marks and the query did not return is never sent${meanwhile}. Unlike in Mirth, the statement does not run when the query returns no row, or when a row could not be stored. The safe choice is to mark each row by its key, with update mode ON_SUCCESS and a statement that ends in one like WHERE id = \${id}`,
+    mysql
+      ? `${prefix} reads all rows of a poll into memory at once, because it marks them with one statement. When very many rows wait, work them off before you start the channel, or mark each row by its key and put a LIMIT in the query`
+      : `${prefix} sends a row again when a column of its query changes while the poll runs. If this channel writes to the rows it reads, leave the columns it writes out of the query, or each poll sends the rows again and marks none`,
   ];
 }
 

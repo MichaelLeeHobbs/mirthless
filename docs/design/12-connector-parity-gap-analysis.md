@@ -55,7 +55,7 @@ Six parallel source-reading passes diffed each connector's full option surface. 
 | JavaScript mode (`useScript`) both R+D | Yes | **Not supported** | 🔴 |
 | SQL mode (receiver + dispatcher) | Yes | Yes | 🟢 |
 | Select-then-update polling | `updateMode` NEVER/ONCE/EACH | NEVER/ONCE/ALWAYS/ON_SUCCESS | 🟢 |
-| Update-**once** (aggregate post-SQL) | Yes (ONCE) | Per-row only | 🟡 |
+| Update-**once** (aggregate post-SQL) | Yes (ONCE) | Yes (ONCE, D-518) | 🟢 |
 | Aggregate results into one message | Yes (`<results>` XML) | **No** (one msg/row) | 🟡 |
 | Cache results | Yes | **No** | 🟡 |
 | Row output format | XML (`resultMapToXml`) | JSON | 🟡 (format change) |

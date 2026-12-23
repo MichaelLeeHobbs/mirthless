@@ -193,7 +193,7 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
     }
   });
 
-describe('that marks once per poll (#775)', () => {
+  describe('that marks once per poll (#775)', () => {
     const once = { selectQuery: `SELECT id, name FROM ${TABLE} WHERE NOT done ORDER BY id`, updateQuery: `UPDATE ${TABLE} SET done = true WHERE NOT done`, updateMode: 'ONCE' as const };
 
     beforeEach(async () => {
@@ -211,6 +211,15 @@ describe('that marks once per poll (#775)', () => {
       await expect.poll(async () => (await doneIds()).length).toBe(1501);
       expect(source.rows).toHaveLength(1502);
       expect(source.rows.slice(1500)).toEqual([{ id: 1, name: 'changed' }, { id: 2000, name: 'new' }]);
+      expect(source.log.errors).toEqual([]);
+    });
+
+    it('sends no row twice when the channel writes a column that the query does not return', async () => {
+      await sql(`ALTER TABLE ${TABLE} ADD COLUMN ack timestamptz`);
+      const source = await start(once, async (row) => { if (Number(row['id']) <= 3) await sql(`UPDATE ${TABLE} SET ack = clock_timestamp() WHERE id = ${String(row['id'])}`); });
+
+      await expect.poll(async () => (await doneIds()).length).toBe(1500);
+      expect(source.rows).toHaveLength(1500);
       expect(source.log.errors).toEqual([]);
     });
 

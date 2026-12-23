@@ -219,7 +219,7 @@ describeMysql('DATABASE on a real MySQL', () => {
     expect(second.rows.map((row) => row['id'])).toEqual([2]);
   });
 
-it('sends all rows before the statement that marks them once per poll, and marks none after a stop in mid-poll (#775)', async () => {
+  it('sends all rows before the statement that marks them once per poll, and marks none after a stop in mid-poll (#775)', async () => {
     await sql(`DELETE FROM ${TABLE}`);
     await sql(`INSERT INTO ${TABLE} (id) WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 900) SELECT id FROM n`);
     await sql(`INSERT INTO ${TABLE} (id) SELECT id + 900 FROM ${TABLE} WHERE id <= 600`);

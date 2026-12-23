@@ -289,11 +289,14 @@ describe('a Database Reader', () => {
       it('imports as the mode that sends every row first, and names the safe one', () => {
         const result = once('UPDATE t SET done = 1 WHERE done = 0');
         expect(result.channels[0]!.sourceConnectorProperties).toMatchObject({ updateMode: 'ONCE', updateQuery: 'UPDATE t SET done = 1 WHERE done = 0' });
-        expect(result).toMatchObject({ holds: {}, warnings: [expect.stringMatching(/marks all rows of a poll with one statement.*query did not return is never sent\. .*ON_SUCCESS/)] });
+        expect(result).toMatchObject({ holds: {}, warnings: [
+          expect.stringMatching(/marks all rows of a poll with one statement.*query did not return is never sent\. Unlike in Mirth.*ON_SUCCESS/),
+          expect.stringMatching(/sends a row again when a column of its query changes.*leave the columns it writes out/),
+        ] });
       });
 
       it('says that MySQL marks a row that changes meanwhile too', () => {
-        expect(once('UPDATE t SET done = 1', { url: 'jdbc:mysql://localhost/d?useSSL=false' }).warnings).toContainEqual(expect.stringContaining('never sent, and so is one that is added or changed while the poll runs.'));
+        expect(once('UPDATE t SET done = 1', { url: 'jdbc:mysql://localhost/d?useSSL=false' }).warnings).toContainEqual(expect.stringContaining('never sent, and so is one that is added, changed or falls due while the poll runs.'));
       });
 
       it('says that MySQL gives all rows at once, and what to do with very many', () => {
@@ -304,6 +307,12 @@ describe('a Database Reader', () => {
 
       it('says that the deploy refuses a name in it, a column too', () => {
         expect(once('UPDATE t SET note = ${note} WHERE id = ${id}').warnings).toContainEqual(expect.stringMatching(/names \$\{note\}, \$\{id\} in an update statement that runs once.*the deploy refuses it/));
+      });
+
+      it('says that the deploy refuses a query that skips locked rows', () => {
+        const refused = expect.stringMatching(/SKIP LOCKED.*the deploy refuses it/i);
+        expect(once('UPDATE t SET done = 1', { select: 'SELECT id FROM t FOR UPDATE SKIP LOCKED' }).warnings).toContainEqual(refused);
+        expect(once('UPDATE t SET done = 1', { select: "SELECT id, 'skip locked' AS note FROM t" }).warnings).not.toContainEqual(refused);
       });
 
       it('does not speak of a row limit, which that mode does not have', () => {
