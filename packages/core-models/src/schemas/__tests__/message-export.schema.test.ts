@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { messageExportQuerySchema } from '../message-export.schema.js';
+import { messageExportQuerySchema, messageSearchQuerySchema } from '../message.schema.js';
 
 describe('messageExportQuerySchema', () => {
   it('defaults format to csv, limit to 10000, includeContent to false', () => {
@@ -51,16 +51,23 @@ describe('messageExportQuerySchema', () => {
     expect(result.data.includeContent).toBe(true);
   });
 
-  it('coerces date strings for startDate and endDate', () => {
-    const result = messageExportQuerySchema.safeParse({
-      reason: 'Review',
-      startDate: '2026-01-01T00:00:00.000Z',
-      endDate: '2026-01-31T23:59:59.999Z',
-    });
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    expect(result.data.startDate).toBeInstanceOf(Date);
-    expect(result.data.endDate).toBeInstanceOf(Date);
+  it('MSG-EXP-01: takes every filter of the message list, and reads each as the list does', () => {
+    const filter = {
+      status: 'ERROR', receivedFrom: '2026-01-01T00:00:00.000Z', receivedTo: '2026-01-31T23:59:59.999Z', metaDataId: '0', messageId: '7',
+      contentSearch: 'DOE', metaDataColumn: 'MRN', metaDataValue: '42',
+    };
+    const { limit: _limit, offset: _offset, sort: _sort, sortDir: _sortDir, ...listed } = messageSearchQuerySchema.parse(filter);
+    expect(messageExportQuerySchema.parse({ ...filter, reason: 'Review' })).toEqual({ ...listed, format: 'csv', limit: 10_000, includeContent: false, reason: 'Review' });
+  });
+
+  it.each(['startDate', 'metadataColumn', 'textSearch'])('MSG-EXP-01: refuses %s, which is no filter, rather than exporting without it', (name) => {
+    const result = messageExportQuerySchema.safeParse({ reason: 'Review', [name]: '2026-01-01' });
+    expect(result.error?.issues.map((i) => i.message)).toEqual([`Unrecognized key: "${name}"`]);
+  });
+
+  it.each([['export', messageExportQuerySchema], ['list', messageSearchQuerySchema]])('the %s refuses the value of a metadata column that is not named', (_name, schema) => {
+    const result = schema.safeParse({ reason: 'Review', metaDataValue: '42' });
+    expect(result.error?.issues.map((i) => i.message)).toEqual(['Say which metadata column has the value']);
   });
 
   it('rejects a limit above the 10000 cap', () => {
