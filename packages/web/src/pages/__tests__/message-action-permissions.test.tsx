@@ -25,7 +25,7 @@ vi.mock('../../hooks/use-messages.js', async (importOriginal) => ({
 }));
 vi.mock('../../hooks/use-socket.js', () => ({ useSocketEvent: vi.fn(), useSocketRoom: vi.fn(), useThrottledSocketEvent: vi.fn() }));
 vi.mock('../../hooks/use-message-actions.js', () => ({ useReprocessMessage: idle, useBulkDeleteMessages: idle }));
-vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false }) }));
+vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false, cut: null }) }));
 vi.mock('../../hooks/use-cross-channel-search.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/use-cross-channel-search.js')>()),
   useCrossChannelSearch: () => ({ data: { items: [ERRORED], total: 1 }, isLoading: false, isFetching: false, error: null, refetch: vi.fn() }),

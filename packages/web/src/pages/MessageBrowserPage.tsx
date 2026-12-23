@@ -88,7 +88,7 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
   const reprocessMutation = useReprocessMessage();
   const bulkDeleteMutation = useBulkDeleteMessages();
   const deleteWarning = useDeleteWarning(channelId);
-  const { exportMessages, isExporting } = useMessageExport();
+  const { exportMessages, isExporting, cut, clearCut } = useMessageExport();
 
   const handleReprocessConfirm = useCallback((): void => {
     if (selectedMessageId === null) return;
@@ -261,6 +261,8 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
       {channelDeleted ? (
         <Alert severity="info" sx={{ mb: 2 }}>This channel is deleted. Its messages are kept; they cannot be reprocessed or sent again.</Alert>
       ) : null}
+
+      {cut !== null ? <Alert severity="warning" onClose={clearCut} sx={{ mb: 2 }}>{cut}</Alert> : null}
 
       {groupsError && (mayDelete === undefined || mayReprocess === undefined) ? (
         <ErrorState title={UNKNOWN_MESSAGE_ACTIONS} error={groupsError} onRetry={retryGroups} sx={{ mb: 2 }} />

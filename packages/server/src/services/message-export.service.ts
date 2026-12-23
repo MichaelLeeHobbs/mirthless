@@ -4,7 +4,7 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { sql } from 'drizzle-orm';
 import { CONTENT_TYPE, type MessageExportQuery } from '@galvanigraph/core-models';
-import { db } from '../lib/db.js';
+import { db, type DbTransaction } from '../lib/db.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { escapeCsvField } from '../lib/csv.js';
 import { messageConditions } from '../lib/message-filter.js';
@@ -31,9 +31,9 @@ function toIso(value: string | Date): string {
   return typeof value === 'string' ? value : value.toISOString();
 }
 
-async function loadStatuses(channelId: string, ids: readonly number[]): Promise<Map<number, string>> {
+async function loadStatuses(tx: DbTransaction, channelId: string, ids: readonly number[]): Promise<Map<number, string>> {
   const idParams = ids.map((id) => sql`${id}`);
-  const rows = await db.execute<{ message_id: number; meta_data_id: number; connector_name: string | null; status: string }>(sql`
+  const rows = await tx.execute<{ message_id: number; meta_data_id: number; connector_name: string | null; status: string }>(sql`
     SELECT message_id, meta_data_id, connector_name, status
     FROM connector_messages
     WHERE channel_id = ${channelId} AND message_id IN (${sql.join(idParams, sql`, `)})
@@ -49,9 +49,9 @@ async function loadStatuses(channelId: string, ids: readonly number[]): Promise<
   return map;
 }
 
-async function loadRawContent(channelId: string, ids: readonly number[]): Promise<Map<number, string>> {
+async function loadRawContent(tx: DbTransaction, channelId: string, ids: readonly number[]): Promise<Map<number, string>> {
   const idParams = ids.map((id) => sql`${id}`);
-  const rows = await db.execute<{ message_id: number; content: string | null }>(sql`
+  const rows = await tx.execute<{ message_id: number; content: string | null }>(sql`
     SELECT message_id, content
     FROM message_content
     WHERE channel_id = ${channelId} AND meta_data_id = 0 AND content_type = ${CONTENT_TYPE.RAW}
@@ -68,13 +68,14 @@ async function loadRawContent(channelId: string, ids: readonly number[]): Promis
 
 export class MessageExportService {
   static async collect(channelId: string, query: MessageExportQuery): Promise<Result<MessageExportData>> {
-    return tryCatch(async () => {
+    // In one snapshot: a message that arrives between the reads would make a cut file count as complete.
+    return tryCatch(db.transaction(async (tx) => {
       const where = messageConditions(channelId, query);
 
-      const countRes = await db.execute<{ count: string }>(sql`SELECT COUNT(*) as count FROM messages WHERE ${where}`);
+      const countRes = await tx.execute<{ count: string }>(sql`SELECT COUNT(*) as count FROM messages WHERE ${where}`);
       const total = Number(countRes.rows[0]?.count ?? 0);
 
-      const dataRes = await db.execute<{ id: number; correlation_id: string; received_at: string; processed: boolean }>(sql`
+      const dataRes = await tx.execute<{ id: number; correlation_id: string; received_at: string; processed: boolean }>(sql`
         SELECT id, correlation_id, received_at, processed
         FROM messages
         WHERE ${where}
@@ -83,8 +84,8 @@ export class MessageExportService {
       `);
 
       const ids = dataRes.rows.map((r) => Number(r.id));
-      const statuses = ids.length > 0 ? await loadStatuses(channelId, ids) : new Map<number, string>();
-      const contents = query.includeContent && ids.length > 0 ? await loadRawContent(channelId, ids) : new Map<number, string>();
+      const statuses = ids.length > 0 ? await loadStatuses(tx, channelId, ids) : new Map<number, string>();
+      const contents = query.includeContent && ids.length > 0 ? await loadRawContent(tx, channelId, ids) : new Map<number, string>();
 
       const rows: MessageExportRow[] = dataRes.rows.map((r) => {
         const id = Number(r.id);
@@ -99,7 +100,7 @@ export class MessageExportService {
       });
 
       return { rows, total, truncated: total > rows.length };
-    });
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' }));
   }
 
   /** RFC 4180 CSV. */

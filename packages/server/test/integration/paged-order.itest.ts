@@ -106,9 +106,11 @@ describeIntegration('a list read page by page, of rows that nothing but their id
     const channelId = newChannelId();
     const expected = await eventsOfOneTime(channelId);
 
-    const json = unwrap(await EventExportService.exportAsJson({ format: 'json', maxRows: PAGE, reason: 'itest' }, which === 'of one channel' ? [channelId] : 'all'));
+    const file = unwrap(await EventExportService.exportAsJson({ format: 'json', maxRows: PAGE, reason: 'itest' }, which === 'of one channel' ? [channelId] : 'all'));
 
-    expect((JSON.parse(json) as { id: number }[]).map((e) => e.id)).toEqual(expected.slice(0, PAGE));
+    expect((JSON.parse(file.text) as { id: number }[]).map((e) => e.id)).toEqual(expected.slice(0, PAGE));
+    expect(file.exported).toBe(PAGE);
+    if (which === 'of one channel') expect(file.matched).toBe(COUNT);
   });
 
   it('the channel list shows each channel once when they have one name', async () => {
