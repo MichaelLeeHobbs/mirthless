@@ -41,7 +41,7 @@ test.describe('Data Sources', () => {
 
   test('navigate to data sources page', async ({ page }) => {
     await openDataSources(page);
-    for (const column of ['Name', 'Connection', 'User', 'Mode', 'Actions']) {
+    for (const column of ['Name', 'Type', 'Connection', 'User', 'Mode', 'Actions']) {
       await expect(page.getByRole('columnheader', { name: column, exact: true })).toBeVisible();
     }
     await expect(page.getByRole('button', { name: 'Create Data Source' })).toBeEnabled();
@@ -55,7 +55,7 @@ test.describe('Data Sources', () => {
     await expect(dialog.getByRole('heading', { name: 'Create Data Source' })).toBeVisible();
     await dialog.getByLabel('Name').fill(TEST_DS_NAME);
     await dialog.getByLabel('Host').fill('localhost');
-    await dialog.getByLabel('Database').fill('galvanigraph');
+    await dialog.getByRole('textbox', { name: 'Database' }).fill('galvanigraph');
     await dialog.getByLabel('User').fill('galvanigraph');
     await dialog.getByLabel('Password').fill('galvanigraph_dev');
     await expect(dialog.getByLabel('Read-only (recommended)')).toBeChecked();
@@ -68,7 +68,7 @@ test.describe('Data Sources', () => {
 
     await expect.poll(async () => (await testDataSources()).length).toBe(1);
     const [stored] = await testDataSources();
-    expect(stored).toMatchObject({ host: 'localhost', port: 5432, database: 'galvanigraph', user: 'galvanigraph', readOnly: true });
+    expect(stored).toMatchObject({ driver: 'postgres', host: 'localhost', port: 5432, database: 'galvanigraph', user: 'galvanigraph', readOnly: true });
     expect(stored).not.toHaveProperty('password');
   });
 
@@ -93,6 +93,22 @@ test.describe('Data Sources', () => {
     await expect(sourceRow(page, TEST_DS_NAME).getByText('127.0.0.1:5432/galvanigraph', { exact: true })).toBeVisible();
   });
 
+  test('another database type brings its port, and asks for the password', async ({ page }) => {
+    await openDataSources(page);
+    await sourceRow(page, TEST_DS_NAME).getByRole('button', { name: 'Edit data source' }).click();
+
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('combobox', { name: 'Database type' }).click();
+    await page.getByRole('option', { name: 'Microsoft SQL Server' }).click();
+    await expect(dialog.getByLabel('Port')).toHaveValue('1433');
+    await expect(dialog.getByRole('button', { name: 'Update', exact: true })).toBeDisabled();
+    await dialog.getByLabel('Password').fill('galvanigraph_dev');
+    await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+    await expect(dialog).toBeHidden({ timeout: 10_000 });
+    await expect(sourceRow(page, TEST_DS_NAME).getByText('Microsoft SQL Server', { exact: true })).toBeVisible();
+    expect(await testDataSources()).toMatchObject([{ driver: 'sqlserver', port: 1433 }]);
+  });
+
   test('create stays disabled until required fields are filled', async ({ page }) => {
     await openDataSources(page);
     await page.getByRole('button', { name: 'Create Data Source' }).click();
@@ -102,7 +118,7 @@ test.describe('Data Sources', () => {
     await dialog.getByLabel('Name').fill(INCOMPLETE_DS_NAME);
     await expect(create).toBeDisabled();
     await dialog.getByLabel('Host').fill('localhost');
-    await dialog.getByLabel('Database').fill('galvanigraph');
+    await dialog.getByRole('textbox', { name: 'Database' }).fill('galvanigraph');
     await dialog.getByLabel('User').fill('galvanigraph');
     await expect(create).toBeDisabled();
     await dialog.getByLabel('Password').fill('galvanigraph_dev');
