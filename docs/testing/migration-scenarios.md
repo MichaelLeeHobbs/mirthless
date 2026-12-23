@@ -7,8 +7,10 @@ The score is the weighted share of scenarios that pass. Weight 3 means most prod
 ## Running it
 
 ```bash
-docker compose -f docker/docker-compose.yml --profile test up -d sftp-test mail-test mysql-test
+docker compose -f docker/docker-compose.yml --profile test up -d --wait sftp-test mail-test mysql-test
 ```
+
+`--wait` matters for MySQL: its health check is also the first login of the suite's user. Until that user has logged in once over TLS, MySQL refuses the plain login of the suite's own client, and S15 and a harness check fail with `Server requested authentication using caching_sha2_password`. A MySQL container started in another way needs one such login first.
 
 ```bash
 SCENARIO_DATABASE_URL=postgresql://<user>:<password>@localhost:5432/galvanigraph_scenarios_test pnpm test:scenarios

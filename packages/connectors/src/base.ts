@@ -21,6 +21,8 @@ export interface RawMessage {
    * dispatcher calls it. Must not throw.
    */
   readonly onStored?: ((stored: { readonly recoverable: boolean }) => void) | undefined;
+  /** Names of script map values the source needs once the message has run; `DispatchResult.variables` has them. */
+  readonly variablesWanted?: readonly string[] | undefined;
 }
 
 /**
@@ -55,6 +57,11 @@ export interface DispatchResult {
    * read, so the message can be reprocessed.
    */
   readonly destinationFailed?: boolean | undefined;
+  /**
+   * Those of `RawMessage.variablesWanted` that a script map holds once the message has run (response, channel,
+   * connector, global channel, global, configuration map; the first with a name wins, as in Mirth). Absent when none were asked for, and when the message has yet to run: the channel answers on receipt.
+   */
+  readonly variables?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /**
