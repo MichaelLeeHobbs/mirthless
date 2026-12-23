@@ -227,6 +227,8 @@ curl -s -X POST https://your-host/api/v1/system/backup \
 
 With either one, a channel in the backup that was deleted since comes back under its ID, with the messages that were kept ([details](api-automation.md#a-channel-that-was-deleted)). The channels section names it in `notices`, with the number of messages not delivered yet, which it goes on with once it is deployed and started.
 
+A channel's test cases are restored with it: `OVERWRITE` puts those of the backup in place of the stored ones. One that cannot be read is left out and named in `notices` too.
+
 Restore runs in dependency order (settings → tags → groups → resources → code
 templates → global scripts → channels → alerts → dependencies → maps → memberships →
 assignments) and returns a per-section summary of created/updated/skipped/errors. A

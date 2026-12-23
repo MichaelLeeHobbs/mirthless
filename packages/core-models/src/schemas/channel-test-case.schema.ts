@@ -3,12 +3,14 @@
 import { z } from 'zod/v4';
 import {
   channelTestCaseSchema, oncePerDestination, testedDestinationNumberSchema, TEST_CHANNEL_VERSIONS,
-  type ChannelTestResult, type MissingFromCase,
+  type ChannelTestResult,
 } from './channel-test.schema.js';
 import { idSchema } from './id.schema.js';
 
 /** Each is read whole by an export, and run one after the other. */
 export const MAX_CASES_PER_CHANNEL = 200;
+/** Of all cases of a channel together. They go into its export and into a backup, which an import takes up to 50 MB of. */
+export const MAX_CASES_BYTES_PER_CHANNEL = 5 * 1024 * 1024;
 
 const replySchema = z.strictObject({
   status: z.enum(['PROCESSED', 'FILTERED', 'ERROR']).optional(),
@@ -40,11 +42,15 @@ export const expectedTestResultSchema = z.strictObject({
 
 export type ExpectedTestResult = z.output<typeof expectedTestResultSchema>;
 
-const nameSchema = z.string().trim().min(1).max(255);
+/** Postgres stores no U+0000 in a text column. */
+const isStorable = (text: string): boolean => !text.includes(String.fromCharCode(0));
+const NOT_STORABLE = { message: 'It holds the character U+0000' };
+
+const nameSchema = z.string().trim().min(1).max(255).refine(isStorable, NOT_STORABLE);
 
 const caseFields = {
   name: nameSchema,
-  description: z.string().max(2_000),
+  description: z.string().max(2_000).refine(isStorable, NOT_STORABLE),
   case: channelTestCaseSchema,
   expected: expectedTestResultSchema,
 };
@@ -63,14 +69,6 @@ export const replaceTestCaseSchema = createTestCaseSchema.extend({
 
 export type CreateTestCaseInput = z.output<typeof createTestCaseSchema>;
 export type ReplaceTestCaseInput = z.output<typeof replaceTestCaseSchema>;
-
-/** Of a file, which another version may have written. An import checks each with `importedTestCaseSchema`, so one it cannot read does not stop the channel. */
-export const exportedTestCaseSchema = z.object({
-  name: z.string(),
-  description: z.string(),
-  case: z.record(z.string(), z.unknown()),
-  expected: z.record(z.string(), z.unknown()),
-});
 
 export const importedTestCaseSchema = z.strictObject(caseFields);
 export type ImportedTestCase = z.output<typeof importedTestCaseSchema>;
@@ -104,13 +102,13 @@ export type RunTestCasesInput = z.output<typeof runTestCasesSchema>;
 export interface TestDifference {
   /** Of the destination, or null for the channel as a whole. */
   readonly metaDataId: number | null;
-  /** `status`, `content`, `response` or `variables.<name>` of a destination; `outcome`, `reply.status`, `reply.response` or `metadata.<name>` of the channel. */
+  /** `status`, `content`, `response` or `variables.<name>` of a destination, `variables` when none of them can be read, or `destination` when the channel has none of that number; `outcome`, `reply.status`, `reply.response` or `metadata.<name>` of the channel. */
   readonly what: string;
   readonly expected: unknown;
   readonly actual: unknown;
 }
 
-/** INCOMPLETE: nothing differs, but the case lacks something that the run met, so it proves nothing. NOT_RUN: not run to its end. */
+/** INCOMPLETE: nothing differs, but `missing` names something, so it proves nothing. NOT_RUN: not run to its end. */
 export type TestVerdict = 'PASSED' | 'FAILED' | 'INCOMPLETE' | 'NOT_RUN';
 
 /** Of one case, with all that came out. `verdict` is null when the case expects nothing. */
@@ -120,15 +118,16 @@ export interface TriedTestCase {
   readonly result: ChannelTestResult;
 }
 
-/** Without contents: a run of many cases would be too large with them. */
+/** Without the messages: a run of many cases would be too large with them. */
 export interface TestCaseRun {
   readonly id: string;
   readonly name: string;
   readonly verdict: TestVerdict;
-  /** Why the message, or the test, failed. */
+  /** Why the message, or the test, failed, cut short. A script writes it, so it can quote the case. */
   readonly error: string | null;
   readonly differences: ReadonlyArray<Pick<TestDifference, 'metaDataId' | 'what'>>;
-  readonly missing: MissingFromCase;
+  /** How many things `MissingFromCase` names. */
+  readonly missing: number;
   readonly durationMs: number;
 }
 

@@ -1,6 +1,7 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { ALL_CHANNELS, toScriptLanguage, type ChannelExport, type ChannelExportEntry } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
+import { nextNumber } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { foundOrThrow, ServiceError } from '../lib/service-error.js';
@@ -15,7 +16,7 @@ function destinationMetaDataId(detail: ChannelDetail, connectorId: string | null
   return detail.destinations.find((d) => d.id === connectorId)?.metaDataId ?? null;
 }
 
-async function channelToExportEntry(detail: ChannelDetail): Promise<ChannelExportEntry> {
+async function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number): Promise<ChannelExportEntry> {
   const testCases = await ChannelTestCaseService.listWhole(detail.id);
   if (!testCases.ok) throw testCases.error;
   return {
@@ -41,6 +42,7 @@ async function channelToExportEntry(detail: ChannelDetail): Promise<ChannelExpor
     pruningMaxAgeDays: detail.pruningMaxAgeDays,
     pruningArchiveEnabled: detail.pruningArchiveEnabled,
     scriptTimeoutSeconds: detail.scriptTimeoutSeconds,
+    nextMetaDataId,
     scripts: detail.scripts.map((s) => ({
       scriptType: s.scriptType,
       script: s.script,
@@ -71,6 +73,7 @@ async function channelToExportEntry(detail: ChannelDetail): Promise<ChannelExpor
       connectorId: f.connectorId,
       metaDataId: destinationMetaDataId(detail, f.connectorId),
       rules: f.rules.map((r) => ({
+        key: r.key,
         enabled: r.enabled,
         name: r.name,
         operator: r.operator,
@@ -92,6 +95,7 @@ async function channelToExportEntry(detail: ChannelDetail): Promise<ChannelExpor
       inboundTemplate: t.inboundTemplate,
       outboundTemplate: t.outboundTemplate,
       steps: t.steps.map((s) => ({
+        key: s.key,
         enabled: s.enabled,
         name: s.name,
         type: s.type,
@@ -110,11 +114,17 @@ async function channelToExportEntry(detail: ChannelDetail): Promise<ChannelExpor
 
 const MAX_CHANNELS = 10000;
 
+/** Null: there is no such channel. */
+async function entryOf(id: string): Promise<ChannelExportEntry | null> {
+  const detail = foundOrThrow(await ChannelService.getById(id));
+  const next = foundOrThrow(await ChannelService.nextMetaDataId(id));
+  return detail === null || next === null ? null : channelToExportEntry(detail, nextNumber(next, detail.destinations));
+}
+
 /** Null: deleted after the list was read, so not missing from the export. */
 async function readEntry(summary: { readonly id: string; readonly name: string }): Promise<ChannelExportEntry | null> {
   try {
-    const detail = foundOrThrow(await ChannelService.getById(summary.id));
-    return detail && await channelToExportEntry(detail);
+    return await entryOf(summary.id);
   } catch (err) {
     logger.error({ ...errorInfo(err), channelId: summary.id }, 'Export failed: channel could not be read');
     throw new ServiceError('INTERNAL', `Channel "${summary.name}" (${summary.id}) could not be read, so nothing was exported`);
@@ -124,8 +134,8 @@ async function readEntry(summary: { readonly id: string; readonly name: string }
 export class ChannelExportService {
   static async exportChannel(id: string, context?: AuditContext): Promise<Result<ChannelExport>> {
     return tryCatch(async () => {
-      const detailResult = await ChannelService.getById(id);
-      if (!detailResult.ok) throw detailResult.error;
+      const entry = await entryOf(id);
+      if (entry === null) throw new ServiceError('NOT_FOUND', `Channel ${id} not found`);
 
       emitEvent({
         level: 'INFO', name: 'CHANNEL_EXPORTED', outcome: 'SUCCESS',
@@ -137,7 +147,7 @@ export class ChannelExportService {
       return {
         version: 1 as const,
         exportedAt: new Date().toISOString(),
-        channels: [await channelToExportEntry(detailResult.value)],
+        channels: [entry],
       };
     });
   }

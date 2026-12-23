@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
-import { createChannelSchema, type TestCaseDetail, type TestCaseSummary, type TestCasesRun } from '@galvanigraph/core-models';
+import { createChannelSchema, createTestCaseSchema, type TestCaseDetail, type TestCaseSummary, type TestCasesRun } from '@galvanigraph/core-models';
 import {
   adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, issueKey, listen, loadServerModules, unwrap, userWithRole,
   type ServerModules, type TestActor,
@@ -77,6 +77,34 @@ describeIntegration('The test cases of a channel (real Postgres)', () => {
     expect(await names(id)).toEqual(['Discharge']);
   });
 
+  it('are found only through their own channel', async () => {
+    const saved = (await call<TestCaseDetail>('POST', `${await channel()}/test-cases`, fields('Admit'))).json.data!;
+    const other = await channel();
+    for (const method of ['GET', 'DELETE']) expect((await call(method, `${other}/test-cases/${saved.id}`)).status).toBe(404);
+  });
+
+  it('take 5 MB of a channel at most, however they are saved', async () => {
+    const id = await channel();
+    const large = 'x'.repeat(250 * 1024);
+    const answers: number[] = [];
+    // The message is in each twice: as it comes in, and as it is expected.
+    for (let i = 0; i < 11; i += 1) answers.push((await call('POST', `${id}/test-cases`, { ...fields(String(i), large), expected: { destinations: [{ metaDataId: 1, content: large }] } })).status);
+    expect(answers).toEqual([...Array.from({ length: 10 }, () => 201), 409]);
+
+    const small = (await call<TestCaseDetail>('POST', `${id}/test-cases`, fields('Small'))).json.data!;
+    expect((await call('PUT', `${id}/test-cases/${small.id}`, { ...fields('Small', large), revision: 1 })).status).toBe(409);
+  });
+
+  it('of a deleted channel are kept, and can only be deleted', async () => {
+    const id = await channel();
+    const saved = (await call<TestCaseDetail>('POST', `${id}/test-cases`, fields('Admit'))).json.data!;
+    unwrap(await mods.ChannelService.delete(id, actor));
+    const { ChannelTestCaseService } = await import('../../src/services/channel-test-case.service.js');
+    const input = createTestCaseSchema.parse(fields('Admit'));
+    expect(await ChannelTestCaseService.replace(id, saved.id, { ...input, revision: 1 }, actor)).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
+    expect(await ChannelTestCaseService.delete(id, saved.id, actor)).toMatchObject({ ok: true });
+  });
+
   it('CHAN-TEST-03: run for a CI job that may only deploy, and say which one failed', async () => {
     const id = await channel();
     await call('POST', `${id}/test-cases`, fields('Good'));
@@ -117,5 +145,22 @@ describeIntegration('The test cases of a channel (real Postgres)', () => {
     expect((await call<readonly TestCaseSummary[]>('GET', `${clone}/test-cases`)).json.data).toMatchObject([{ id: kept.id, name: 'Admit', revision: 2 }]);
     await over([]);
     expect(await names(clone)).toEqual([]);
+  });
+
+  it('go by the number that their destination gets here', async () => {
+    const id = await channel();
+    await call('POST', `${id}/test-cases`, fields('Admit'));
+    const { ChannelExportService } = await import('../../src/services/channel-export.service.js');
+    const { ChannelImportService } = await import('../../src/services/channel-import.service.js');
+    const entry = unwrap(await ChannelExportService.exportChannel(id)).channels[0]!;
+
+    // Another destination than the stored one, which keeps its number for good.
+    const destinations = entry.destinations.map((d) => ({ ...d, id: randomUUID(), name: 'Another script' }));
+    expect(unwrap(await ChannelImportService.importChannels([{ ...entry, destinations }], 'OVERWRITE', actor))).toMatchObject({ errors: [], notices: [] });
+
+    const number = unwrap(await mods.ChannelService.getById(id)).destinations[0]!.metaDataId;
+    expect(number).not.toBe(1);
+    const { id: caseId } = (await call<readonly TestCaseSummary[]>('GET', `${id}/test-cases`)).json.data![0]!;
+    expect((await call<TestCaseDetail>('GET', `${id}/test-cases/${caseId}`)).json.data?.expected.destinations?.map((d) => d.metaDataId)).toEqual([number]);
   });
 });

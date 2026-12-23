@@ -6,21 +6,25 @@ import {
   type ChannelTestCase, type ChannelTestResult, type RunTestCasesInput, type TestCaseRun, type TestCasesRun, type TestChannelVersion, type TestVerdict,
   type TriedTestCase, type TryTestCaseInput,
 } from '@galvanigraph/core-models';
+import { missingCount, testDifferences, testVerdict } from '@galvanigraph/core-util';
 import { caseJob, configurationNotGiven } from '../channel-test/case-job.js';
 import { runCaseInProcess } from '../channel-test/case-process.js';
-import { differences, verdictOf } from '../channel-test/compare-case.js';
 import { notRun } from '../channel-test/run-case.js';
 import { config } from '../config/index.js';
 import type { AuditContext } from '../lib/event-emitter.js';
 import { ServiceError } from '../lib/service-error.js';
+import { CASE_LIMIT_MS, CASES_RUN_LIMIT_MS } from '../lib/test-run-limits.js';
 import { inTestTurn, TEST_TURN_WAIT_MS } from '../lib/test-turn.js';
 import { AuditService } from './audit.service.js';
 import { ChannelTestCaseService } from './channel-test-case.service.js';
 import { ConfigMapService, type ConfigMapEntry } from './config-map.service.js';
 import { DeploymentRecordService, type DeploymentBundle } from './deployment-record.service.js';
 
-/** No case starts later, so that the last one ends before most proxies give up on the request, after 60 s. */
-const LAST_START_MS = 35_000;
+/** A case that starts later could be cut off. */
+const LAST_START_MS = CASES_RUN_LIMIT_MS - CASE_LIMIT_MS;
+const NO_TIME = 'The run had no time left for it. Run it by its id.';
+/** Enough to say what happened. */
+const SHOWN_ERROR = 1_000;
 
 function valueOf<T>(result: Result<T>): T {
   if (!result.ok) throw result.error;
@@ -58,11 +62,20 @@ async function runOne({ bundle, entries }: Tested, given: ChannelTestCase, signa
   return { ...ran, missing: { ...ran.missing, configuration: configurationNotGiven(bundle, given, entries) } };
 }
 
+interface TimeForCase {
+  /** That nobody waits for the run. */
+  readonly signal: AbortSignal;
+  /** The end of the whole run. */
+  readonly limit: AbortSignal;
+  readonly msLeft: number;
+}
+
 /** The cases that are done keep their results when the server is too busy for the next one. */
-async function runUnlessBusy(channel: Tested, given: ChannelTestCase, signal: AbortSignal, msLeft: number): Promise<ChannelTestResult> {
-  if (msLeft <= 0 || signal.aborted) return notRun('The run had no time left for it. Run it by its id.', 0);
+async function runUnlessBusy(channel: Tested, given: ChannelTestCase, { signal, limit, msLeft }: TimeForCase): Promise<ChannelTestResult> {
+  if (msLeft <= 0 || signal.aborted || limit.aborted) return notRun(NO_TIME, 0);
   try {
-    return await runOne(channel, given, signal, Math.min(msLeft, TEST_TURN_WAIT_MS));
+    const result = await runOne(channel, given, AbortSignal.any([signal, limit]), Math.min(msLeft, TEST_TURN_WAIT_MS));
+    return limit.aborted && result.outcome === 'NOT_RUN' ? notRun(NO_TIME, result.durationMs) : result;
   } catch (error) {
     if (error instanceof ServiceError && error.code === 'CONFLICT') return notRun(error.message, 0);
     throw error;
@@ -84,10 +97,10 @@ export class ChannelTestService {
       const { outcome, destinations, missing } = result;
       await audit(channelId, context, outcome === 'NOT_RUN', {
         version, cases: 1, outcome, destinations: destinations.length,
-        missing: missing.calls.length + missing.answers.length + missing.configuration.length,
+        missing: missingCount(missing),
       });
-      const found = expected === undefined ? [] : differences(expected, result);
-      return { verdict: expected === undefined ? null : verdictOf(found, result), differences: found, result };
+      const found = expected === undefined ? [] : testDifferences(expected, result);
+      return { verdict: expected === undefined ? null : testVerdict(found, result), differences: found, result };
     });
   }
 
@@ -98,14 +111,15 @@ export class ChannelTestService {
       const gone = ids?.find((id) => !stored.some((one) => one.id === id));
       if (gone !== undefined) throw new ServiceError('NOT_FOUND', `Test case ${gone} not found`);
       const channel = await tested(channelId, version);
+      const limit = AbortSignal.timeout(CASES_RUN_LIMIT_MS);
       const lastStart = performance.now() + LAST_START_MS;
 
       const cases: TestCaseRun[] = [];
       for (const { id, name, case: given, expected } of stored.filter((one) => ids === undefined || ids.includes(one.id))) {
-        const result = await runUnlessBusy(channel, given, signal, Math.floor(lastStart - performance.now()));
-        const found = differences(expected, result);
+        const result = await runUnlessBusy(channel, given, { signal, limit, msLeft: Math.floor(lastStart - performance.now()) });
+        const found = testDifferences(expected, result);
         cases.push({
-          id, name, verdict: verdictOf(found, result), error: result.error, missing: result.missing, durationMs: result.durationMs,
+          id, name, verdict: testVerdict(found, result), error: result.error?.slice(0, SHOWN_ERROR) ?? null, missing: missingCount(result.missing), durationMs: result.durationMs,
           differences: result.outcome === 'NOT_RUN' ? [] : found.map(({ metaDataId, what }) => ({ metaDataId, what })),
         });
       }

@@ -1,8 +1,8 @@
 // The test cases of a channel that is imported, for the numbers its destinations get here.
 
-import { importedTestCaseSchema, MAX_CASES_PER_CHANNEL, type ChannelExportEntry, type ImportedTestCase } from '@galvanigraph/core-models';
-
-type ExportedCases = NonNullable<ChannelExportEntry['testCases']>;
+import { importedTestCaseSchema, MAX_CASES_BYTES_PER_CHANNEL, MAX_CASES_PER_CHANNEL, type ImportedTestCase } from '@galvanigraph/core-models';
+import { isPlainObject } from '@galvanigraph/core-util';
+import { caseBytes } from './case-size.js';
 
 export interface ImportedCases {
   readonly cases: readonly ImportedTestCase[];
@@ -29,12 +29,14 @@ function renumbered({ case: given, expected, ...rest }: ImportedTestCase, number
 }
 
 /** `numbers`: of each destination in the file, the one it gets. A case never stops its channel. */
-export function importedCases(channelName: string, exported: ExportedCases, numbers: ReadonlyMap<number, number>): ImportedCases {
+export function importedCases(channelName: string, exported: readonly unknown[], numbers: ReadonlyMap<number, number>): ImportedCases {
   const cases = new Map<string, ImportedTestCase>();
   const notices: string[] = [];
+  let bytes = 0;
   const changes = [...numbers].some(([from, to]) => from !== to);
-  for (const one of exported) {
-    const leftOut = (why: string): void => { notices.push(`Channel "${channelName}": its test case "${one.name}" was left out: ${why}`); };
+  for (const [i, one] of exported.entries()) {
+    const name = isPlainObject(one) && typeof one['name'] === 'string' ? `"${one['name']}"` : `number ${String(i + 1)}`;
+    const leftOut = (why: string): void => { notices.push(`Channel "${channelName}": its test case ${name} was left out: ${why}`); };
     const read = importedTestCaseSchema.safeParse(one);
     if (!read.success) {
       const issue = read.error.issues[0];
@@ -46,7 +48,11 @@ export function importedCases(channelName: string, exported: ExportedCases, numb
     if (unknown !== undefined) leftOut(`it names destination ${String(unknown)}, which the channel does not have`);
     else if (cases.has(read.data.name)) leftOut('another one has its name');
     else if (cases.size >= MAX_CASES_PER_CHANNEL) leftOut(`a channel can have ${String(MAX_CASES_PER_CHANNEL)}`);
-    else cases.set(read.data.name, renumbered(read.data, numbers));
+    else if (bytes + caseBytes(read.data) > MAX_CASES_BYTES_PER_CHANNEL) leftOut('the test cases of a channel can take 5 MB together');
+    else {
+      cases.set(read.data.name, renumbered(read.data, numbers));
+      bytes += caseBytes(read.data);
+    }
   }
   return { cases: [...cases.values()], notices };
 }

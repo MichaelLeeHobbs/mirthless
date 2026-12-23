@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { importedTestCaseSchema, MAX_CASES_PER_CHANNEL } from '@galvanigraph/core-models';
+import { importedTestCaseSchema, MAX_CASES_BYTES_PER_CHANNEL, MAX_CASES_PER_CHANNEL } from '@galvanigraph/core-models';
 import { importedCases } from '../imported-cases.js';
 
 const CASE = importedTestCaseSchema.parse({
@@ -34,6 +34,27 @@ describe('The test cases of an imported channel', () => {
       'Channel "ADT": its test case "Lost" was left out: it names destination 2, which the channel does not have',
       'Channel "ADT": its test case "Admit" was left out: another one has its name',
     ]);
+  });
+
+  it('are left out one by one, whatever is in the list', () => {
+    const { description: _none, ...undescribed } = CASE;
+    const { cases, notices } = importedCases('ADT', [CASE, null, { ...undescribed, name: 'Bare' }, { ...CASE, name: `a${String.fromCharCode(0)}` }, { ...CASE, name: 'New', later: true }], new Map());
+
+    expect(cases).toEqual([CASE]);
+    expect(notices).toEqual([
+      expect.stringContaining('test case number 2 was left out'), expect.stringContaining('"Bare" was left out: description: '),
+      expect.stringContaining('was left out: name: It holds the character U+0000'), expect.stringContaining('"New" was left out'),
+    ]);
+  });
+
+  it('take no more room than a channel has for them', () => {
+    const large = { ...CASE, case: { ...CASE.case, input: 'x'.repeat(500 * 1024) } };
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...large, name: String(i) }));
+    const { cases, notices } = importedCases('ADT', many, new Map());
+
+    expect(JSON.stringify(cases).length).toBeLessThanOrEqual(MAX_CASES_BYTES_PER_CHANNEL);
+    expect([cases.length, notices.length]).toEqual([10, 2]);
+    expect(notices[0]).toContain('5 MB');
   });
 
   it('are no more than a channel can have', () => {

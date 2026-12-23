@@ -3,11 +3,9 @@ import type { Result } from 'stderr-lib';
 import type { CreateTestCaseInput, ReplaceTestCaseInput, RunTestCasesInput, TryTestCaseInput } from '@galvanigraph/core-models';
 import { ChannelTestCaseService } from '../services/channel-test-case.service.js';
 import { ChannelTestService } from '../services/channel-test.service.js';
-import { errorResponse, mapErrorToStatus, untilCallerLeaves } from '../lib/controller-helpers.js';
-import type { AuditContext } from '../lib/event-emitter.js';
+import { auditContext, errorResponse, mapErrorToStatus, untilCallerLeaves } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 
-const contextOf = (req: Request): AuditContext => ({ userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
 const channelOf = (req: Request): string => req.params['id'] as string;
 const caseOf = (req: Request): string => req.params['caseId'] as string;
 
@@ -24,11 +22,11 @@ function answer<T>(req: Request, res: Response, result: Result<T>, what: string,
 
 export class ChannelTestController {
   static async try(req: Request, res: Response): Promise<void> {
-    answer(req, res, await ChannelTestService.try(channelOf(req), req.body as TryTestCaseInput, contextOf(req), untilCallerLeaves(res)), 'Channel test');
+    answer(req, res, await ChannelTestService.try(channelOf(req), req.body as TryTestCaseInput, auditContext(req), untilCallerLeaves(res)), 'Channel test');
   }
 
   static async runSaved(req: Request, res: Response): Promise<void> {
-    answer(req, res, await ChannelTestService.runSaved(channelOf(req), req.body as RunTestCasesInput, contextOf(req), untilCallerLeaves(res)), 'Run of test cases');
+    answer(req, res, await ChannelTestService.runSaved(channelOf(req), req.body as RunTestCasesInput, auditContext(req), untilCallerLeaves(res)), 'Run of test cases');
   }
 
   static async list(req: Request, res: Response): Promise<void> {
@@ -40,14 +38,14 @@ export class ChannelTestController {
   }
 
   static async create(req: Request, res: Response): Promise<void> {
-    answer(req, res, await ChannelTestCaseService.create(channelOf(req), req.body as CreateTestCaseInput, contextOf(req)), 'Save of a test case', 201);
+    answer(req, res, await ChannelTestCaseService.create(channelOf(req), req.body as CreateTestCaseInput, auditContext(req)), 'Save of a test case', 201);
   }
 
   static async replace(req: Request, res: Response): Promise<void> {
-    answer(req, res, await ChannelTestCaseService.replace(channelOf(req), caseOf(req), req.body as ReplaceTestCaseInput, contextOf(req)), 'Save of a test case');
+    answer(req, res, await ChannelTestCaseService.replace(channelOf(req), caseOf(req), req.body as ReplaceTestCaseInput, auditContext(req)), 'Save of a test case');
   }
 
   static async delete(req: Request, res: Response): Promise<void> {
-    answer(req, res, await ChannelTestCaseService.delete(channelOf(req), caseOf(req), contextOf(req)), 'Delete of a test case');
+    answer(req, res, await ChannelTestCaseService.delete(channelOf(req), caseOf(req), auditContext(req)), 'Delete of a test case');
   }
 }

@@ -3,9 +3,11 @@ import { Hl7Message, X12Message, parseDelimited, serializeDelimited, trimEndOf, 
 import { delimitedOptionsSchema, type DelimitedOptions, type Hl7Options } from '@galvanigraph/core-models';
 import { XMLParser } from 'fast-xml-parser';
 import { DOCTYPE_LIMITS, buildXmlInOriginalOrder } from './xml-order.js';
+import { readableXml } from './xml-doctype.js';
 import type { Hl7MessageProxy } from '../sandbox/bridge-functions.js';
 
 const HL7_PROXY_BRAND = '__hl7Proxy';
+const WROTE_ENCODING = '__wroteEncoding';
 
 // Element and attribute values are ALWAYS text. Nothing is converted to a number
 // or boolean and nothing is trimmed: "000123" is an MRN, "02134" a ZIP code and
@@ -40,6 +42,7 @@ export function createHl7Proxy(msg: Hl7Message): Hl7MessageProxy {
   // The type and control id are getters so they follow a script's edits to MSH.
   const proxy: Record<string, unknown> = {
     [HL7_PROXY_BRAND]: true,
+    get [WROTE_ENCODING](): boolean { return msg.wroteEncoding; },
     get: (path: string): string | undefined => msg.get(path),
     find: (path: string): string | undefined => msg.find(path),
     getRaw: (path: string): string | undefined => msg.getRaw(path),
@@ -212,7 +215,7 @@ export function parseForSandbox(content: string, dataType: string, options?: Dat
       return JSON.parse(content, keepInexactNumbersAsText) as unknown;
     }
     case 'XML': {
-      return xmlParser.parse(content) as unknown;
+      return xmlParser.parse(readableXml(content)) as unknown;
     }
     default:
       return content;
@@ -222,7 +225,7 @@ export function parseForSandbox(content: string, dataType: string, options?: Dat
 function parseXmlOrUndefined(text: string | undefined): unknown {
   if (text === undefined) return undefined;
   try {
-    return xmlParser.parse(text) as unknown;
+    return xmlParser.parse(readableXml(text)) as unknown;
   } catch {
     return undefined;
   }
@@ -253,6 +256,12 @@ export function serializeFromSandbox(value: unknown, dataType: string, original?
   return String(value);
 }
 
+/** Whether a script gave the message the MSH-2 that it was already read with, and that the original does not have (D-617). */
+function repairsHeader(value: unknown, original: string): boolean {
+  if (!isHl7MessageProxy(value) || (value as unknown as Record<string, unknown>)[WROTE_ENCODING] !== true) return false;
+  return !original.trimStart().slice('MSH|'.length).startsWith(value.get('MSH.2') ?? '');
+}
+
 /**
  * Keeps the original text when the script did not change the message: parsing
  * and re-serializing is not an exact round trip (XML empty-element and quote
@@ -264,7 +273,7 @@ export function serializeTransformed(value: unknown, original: string, dataType:
   if (typeof value === 'string' || serialized === original) return serialized;
   try {
     const untouched = serializeFromSandbox(parseForSandbox(original, dataType, options), dataType, original, options);
-    return untouched === serialized ? original : serialized;
+    return untouched === serialized && !repairsHeader(value, original) ? original : serialized;
   } catch {
     // The original is not valid for this data type, so there is nothing to compare with.
     return serialized;

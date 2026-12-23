@@ -1,7 +1,7 @@
 import { z } from 'zod/v4';
 import { exportedLanguageSchema as exportLanguage } from './script-language.schema.js';
 import { channelPropertiesSchema, sourceConnectorTypeSchema, destinationConnectorTypeSchema, repeatedColumnIndex } from './channel.schema.js';
-import { exportedTestCaseSchema } from './channel-test-case.schema.js';
+import { partKeySchema } from './filter.schema.js';
 import { idSchema } from './id.schema.js';
 import { textReplacementSchema } from './transformer.schema.js';
 
@@ -9,6 +9,7 @@ import { textReplacementSchema } from './transformer.schema.js';
 // before they were included still import (as JavaScript, with no response transformer).
 
 const channelExportFilterRuleSchema = z.object({
+  key: partKeySchema.optional(),
   enabled: z.boolean(),
   name: z.string().nullable(),
   operator: z.string(),
@@ -37,6 +38,7 @@ const channelExportFilterSchema = z.object({
 });
 
 const channelExportTransformerStepSchema = z.object({
+  key: partKeySchema.optional(),
   enabled: z.boolean(),
   name: z.string().nullable(),
   type: z.string(),
@@ -115,13 +117,15 @@ export const channelExportEntrySchema = z.object({
   pruningArchiveEnabled: z.boolean(),
   /** The channel API's bound without its default. Absent in files exported before #334. */
   scriptTimeoutSeconds: channelPropertiesSchema.shape.scriptTimeoutSeconds.unwrap().optional(),
+  /** The number the next destination gets, so that a server made from the file gives out none that was retired (D-348). */
+  nextMetaDataId: z.number().optional(),
   scripts: z.array(channelExportScriptSchema),
   destinations: z.array(channelExportDestinationSchema),
   metadataColumns: z.array(channelExportMetadataColumnSchema),
   filters: z.array(channelExportFilterSchema),
   transformers: z.array(channelExportTransformerSchema),
-  /** Left out, an import keeps the cases that are stored. */
-  testCases: z.array(exportedTestCaseSchema).optional(),
+  /** Left out, an import keeps the cases that are stored. The import checks each with `importedTestCaseSchema`, so one that it cannot read does not stop the channel. */
+  testCases: z.array(z.unknown()).optional(),
 });
 
 export const channelExportSchema = z.object({
@@ -193,6 +197,6 @@ export interface ImportResult {
   readonly updated: number;
   readonly skipped: number;
   readonly errors: readonly string[];
-  /** What the importer has to know of channels that were imported: each one that had been deleted and is back. */
+  /** What the importer has to know of channels that were imported: each one that had been deleted and is back, and each test case that was left out. */
   readonly notices: readonly string[];
 }

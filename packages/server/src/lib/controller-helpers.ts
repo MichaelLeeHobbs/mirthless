@@ -1,5 +1,11 @@
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import type { AuditContext } from './event-emitter.js';
 import { isServiceError } from './service-error.js';
+
+/** Who asks, for the audit log. */
+export function auditContext(req: Request): AuditContext {
+  return { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
+}
 
 /** Aborts when the caller goes before it has its answer. */
 export function untilCallerLeaves(res: Response): AbortSignal {

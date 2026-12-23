@@ -71,6 +71,7 @@ export class ChannelImportService {
       let skipped = 0;
       const errors: string[] = [];
       const notices: string[] = [];
+      const casesLeftOut: string[] = [];
       // A group the importer cannot use fails the request, not each channel in it.
       if (placement !== 'restore') {
         await GrantService.newChannelGroup(db, placement.groupId, { userId: context?.userId ?? null });
@@ -82,7 +83,7 @@ export class ChannelImportService {
 
       const channelEntries = collisionMode === 'CREATE_NEW' ? withCopies(entries, await ChannelImportService.copyIds(entries)) : entries;
       for (const entry of channelEntries) {
-        const result = await importSingleChannel(entry, collisionMode, { context, placement, notices });
+        const result = await importSingleChannel(entry, collisionMode, { context, placement, notices, casesLeftOut });
         if (result === 'created') created++;
         else if (result === 'updated') updated++;
         else if (result === 'skipped') skipped++;
@@ -93,10 +94,10 @@ export class ChannelImportService {
         level: 'INFO', name: 'CHANNEL_UPDATED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId: null,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { action: 'import', created, updated, skipped, broughtBack: notices.length, errorCount: errors.length },
+        attributes: { action: 'import', created, updated, skipped, broughtBack: notices.length, testCasesLeftOut: casesLeftOut.length, errorCount: errors.length },
       });
 
-      return { created, updated, skipped, errors, notices };
+      return { created, updated, skipped, errors, notices: [...notices, ...casesLeftOut] };
     });
   }
 
@@ -135,8 +136,10 @@ export function columnNameError(entry: ChannelExportEntry): string | null {
 interface ImportRun {
   readonly context: AuditContext | undefined;
   readonly placement: ImportPlacement;
-  /** What the importer has to know of a channel that was imported. */
+  /** Of each channel that had been deleted and is back. */
   readonly notices: string[];
+  /** Why a test case of a channel was not imported. */
+  readonly casesLeftOut: string[];
 }
 
 type ImportTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -233,7 +236,7 @@ async function createChannel(
     return leftOut;
   });
 
-  run.notices.push(...casesLeftOut);
+  run.casesLeftOut.push(...casesLeftOut);
   return 'created';
 }
 
@@ -427,7 +430,7 @@ async function replaceChannel(file: ChannelExportEntry, run: ImportRun, deletedA
   });
 
   if (typeof result === 'string') return result;
-  run.notices.push(...casesLeftOut);
+  run.casesLeftOut.push(...casesLeftOut);
   if (result === null) return 'updated';
   tellBroughtBack(file, run, result);
   return 'created';
@@ -515,6 +518,7 @@ async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: re
       await tx.insert(filterRules).values(
         filter.rules.map((r, idx) => ({
           filterId: inserted.id,
+          key: r.key,
           sequenceNumber: idx,
           enabled: r.enabled,
           name: r.name,
@@ -549,6 +553,7 @@ async function insertRelations(tx: ImportTx, entry: ChannelExportEntry, rows: re
       await tx.insert(transformerSteps).values(
         transformer.steps.map((s, idx) => ({
           transformerId: inserted.id,
+          key: s.key,
           sequenceNumber: idx,
           enabled: s.enabled,
           name: s.name,

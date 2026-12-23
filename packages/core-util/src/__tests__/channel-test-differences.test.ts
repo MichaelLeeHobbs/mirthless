@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelTestResult, ExpectedTestResult } from '@galvanigraph/core-models';
-import { differences, verdictOf } from '../compare-case.js';
+import { testDifferences, testVerdict } from '../channel-test-differences.js';
 
 const NOTHING_MISSING = { calls: [], answers: [], configuration: [] };
 const RESULT: ChannelTestResult = {
@@ -9,7 +9,7 @@ const RESULT: ChannelTestResult = {
   metadata: { mrn: '7', at: { b: 1, a: 2 } }, calls: [], logs: [], missing: NOTHING_MISSING, timeZone: 'UTC', durationMs: 1,
 };
 
-const whatDiffers = (expected: ExpectedTestResult): readonly unknown[] => differences(expected, RESULT).map(({ metaDataId, what }) => [metaDataId, what]);
+const whatDiffers = (expected: ExpectedTestResult): readonly unknown[] => testDifferences(expected, RESULT).map(({ metaDataId, what }) => [metaDataId, what]);
 
 describe('A result, beside what its case expects', () => {
   it('differs only where the case says something else', () => {
@@ -24,11 +24,17 @@ describe('A result, beside what its case expects', () => {
   });
 
   it('shows both values', () => {
-    expect(differences({ destinations: [{ metaDataId: 2, content: 'PID|2' }] }, RESULT)).toEqual([{ metaDataId: 2, what: 'content', expected: 'PID|2', actual: 'PID|1' }]);
+    expect(testDifferences({ destinations: [{ metaDataId: 2, content: 'PID|2' }] }, RESULT)).toEqual([{ metaDataId: 2, what: 'content', expected: 'PID|2', actual: 'PID|1' }]);
   });
 
-  it('has nothing of a destination that the channel no longer has', () => {
-    expect(differences({ destinations: [{ metaDataId: 9, status: 'SENT', content: null }] }, RESULT)).toEqual([{ metaDataId: 9, what: 'status', expected: 'SENT', actual: null }]);
+  it('is no pass for a destination that the channel does not have, also when nothing is expected of it', () => {
+    expect(testDifferences({ destinations: [{ metaDataId: 9, content: null }] }, RESULT)).toEqual([{ metaDataId: 9, what: 'destination', expected: 9, actual: null }]);
+  });
+
+  it('is no pass for variables that cannot be read, also when they are expected to be missing', () => {
+    const unread = { ...RESULT, destinations: [{ ...RESULT.destinations[0]!, variables: null }] };
+    expect(testDifferences({ destinations: [{ metaDataId: 2, variables: { mrn: null } }] }, unread)).toEqual([{ metaDataId: 2, what: 'variables', expected: { mrn: null }, actual: null }]);
+    expect(testDifferences({ destinations: [{ metaDataId: 2, status: 'SENT' }] }, unread)).toEqual([]);
   });
 });
 
@@ -37,9 +43,9 @@ describe('The verdict', () => {
   const difference = [{ metaDataId: null, what: 'outcome', expected: 'ERROR', actual: 'PROCESSED' }];
 
   it('is a pass only when nothing differs and the case lacks nothing', () => {
-    expect(verdictOf([], RESULT)).toBe('PASSED');
-    expect(verdictOf([], lacking)).toBe('INCOMPLETE');
-    expect(verdictOf(difference, lacking)).toBe('FAILED');
-    expect(verdictOf(difference, { ...RESULT, outcome: 'NOT_RUN' })).toBe('NOT_RUN');
+    expect(testVerdict([], RESULT)).toBe('PASSED');
+    expect(testVerdict([], lacking)).toBe('INCOMPLETE');
+    expect(testVerdict(difference, lacking)).toBe('FAILED');
+    expect(testVerdict(difference, { ...RESULT, outcome: 'NOT_RUN' })).toBe('NOT_RUN');
   });
 });
