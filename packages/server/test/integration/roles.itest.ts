@@ -221,7 +221,7 @@ describeIntegration('roles and grant rules (real Postgres)', () => {
     async function tokenFor(userId: string): Promise<string> {
       const { signAccessToken } = await import('../../src/lib/jwt.js');
       const { rows } = await pool.query<{ id: string }>(
-        `INSERT INTO sessions (user_id, refresh_token, expires_at) VALUES ($1, $2, now() + interval '1 hour') RETURNING id`, [userId, `itest-${randomUUID()}`],
+        `INSERT INTO sessions (user_id, refresh_token, expires_at, checked_at) VALUES ($1, $2, now() + interval '1 hour', now()) RETURNING id`, [userId, `itest-${randomUUID()}`],
       );
       return signAccessToken({ userId, sessionId: rows[0]!.id });
     }

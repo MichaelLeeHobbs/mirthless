@@ -39,6 +39,7 @@ import { CommandPalette } from './CommandPalette.js';
 import { JumpToButton } from './JumpToButton.js';
 import { HeaderBreadcrumbs } from './HeaderBreadcrumbs.js';
 import { ChangePasswordDialog } from '../account/ChangePasswordDialog.js';
+import { ConfirmIdentityDialog } from '../account/ConfirmIdentityDialog.js';
 import { AboutDialog } from '../account/AboutDialog.js';
 import { MyAccessDialog } from '../account/MyAccessDialog.js';
 import { AccessBanners } from '../account/AccessBanners.js';
@@ -356,6 +357,7 @@ export function AppLayout(): ReactNode {
       <ChangePasswordDialog open={changePasswordOpen && !mustChangePassword} onClose={() => setChangePasswordOpen(false)} />
       {/* Mandatory password change blocks the app until completed. */}
       <ChangePasswordDialog forced open={mustChangePassword} onClose={() => { /* cleared via store on success */ }} />
+      <ConfirmIdentityDialog />
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
       <MyAccessDialog open={myAccessOpen} onClose={() => setMyAccessOpen(false)} />
     </Box>
