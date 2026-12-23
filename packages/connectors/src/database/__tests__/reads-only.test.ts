@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readsOnly } from '../reads-only.js';
+import { hasSecondStatement, readsOnly } from '../reads-only.js';
 
 const BOTH = ['postgresql', 'mysql'] as const;
 
@@ -17,6 +17,7 @@ describe('readsOnly', () => {
     'VALUES (1), (2)',
     "SELECT 'delete; into' AS note, last_update, replace(name, 'a', 'b') FROM t",
     'SELECT coalesce(name, lower(code)) FROM t WHERE id IN (SELECT id FROM u)',
+    'SELECT count(*) FROM t WHERE created > now() AND extract(day FROM now()) = 1 GROUP BY (id) HAVING max(id) > 1',
   ].map((query) => [vendor, query] as const)))('takes one query that only reads (%s): %s', (vendor, query) => {
     expect(readsOnly(query, vendor)).toBe(true);
   });
@@ -42,6 +43,15 @@ describe('readsOnly', () => {
     ['a function in FROM', 'SELECT * FROM "Queue" . "take" (10) AS id'],
     ['a function in FROM', 'SELECT * FROM t CROSS JOIN LATERAL take(t.id)'],
     ['a function in FROM', 'SELECT * FROM t, LATERAL take(t.id)'],
+    ['a function in FROM', 'SELECT a.id FROM c, take(c.batch) AS a'],
+    ['a function in FROM', 'SELECT * FROM ROWS FROM (take(1)) AS a'],
+    ['a function in FROM', 'SELECT * FROM (take(1) CROSS JOIN c)'],
+    ['a function in FROM', 'SELECT * FROM"take"(1)'],
+    ['a function elsewhere', 'SELECT take(id) FROM t'],
+    ['a function elsewhere', 'SELECT id FROM t WHERE NOT done AND mark(id)'],
+    ['a function elsewhere', 'SELECT id FROM t WHERE id IN (SELECT take(1))'],
+    ['a function elsewhere', 'SELECT id FROM t ORDER BY prénom(id)'],
+    ['a function of a schema with a common name', 'SELECT hospital.lower(id) FROM t'],
     ['quotes that do not end', "SELECT 'a FROM t"],
     ['a comment that does not end', 'SELECT id /* FROM t'],
   ].map(([what = '', query = '']) => [what, vendor, query] as const)))('is in doubt about %s (%s): %s', (_what, vendor, query) => {
@@ -56,11 +66,18 @@ describe('readsOnly', () => {
     expect(readsOnly(query, 'mysql')).toBe(false);
   });
 
+  it.each(BOTH)('tells a second statement from what only looks like one (%s)', (vendor) => {
+    expect(hasSecondStatement('SELECT 1; DELETE FROM t', vendor)).toBe(true);
+    expect(hasSecondStatement("SELECT ';' AS a; -- ; that is all\n ;", vendor)).toBe(false);
+    expect(hasSecondStatement("SELECT 'a; b", vendor)).toBe(false);
+  });
+
   it('reads a long query in little time', () => {
     const started = performance.now();
     readsOnly(`SELECT * FROM ${'a.'.repeat(50_000)}`, 'postgresql');
     readsOnly(`SELECT 1 ${'; '.repeat(50_000)}`, 'postgresql');
     readsOnly(`SELECT ${'from a '.repeat(20_000)}`, 'postgresql');
+    readsOnly(`SELECT '${'a'.repeat(200_000)}'`, 'postgresql');
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

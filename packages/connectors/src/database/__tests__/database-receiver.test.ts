@@ -108,6 +108,11 @@ afterEach(async () => {
 
 describe('DatabaseReceiver', () => {
   describe('onDeploy', () => {
+    it('refuses a query of two statements, of which PostgreSQL runs both and gives the rows of neither', async () => {
+      const result = await new DatabaseReceiver(makeConfig({ selectQuery: 'SELECT id FROM t; UPDATE t SET done = true' })).onDeploy();
+      expect(!result.ok && result.error.message).toContain('selectQuery has more than one statement');
+    });
+
     it('validates host is required', async () => {
       receiver = new DatabaseReceiver(makeConfig({ host: '' }));
       const result = await receiver.onDeploy();
@@ -998,10 +1003,10 @@ describe('DatabaseReceiver when a row cannot be marked', () => {
   }
 
   async function run(
-    pool: ConnectionPool, updateMode: DatabaseReceiverConfig['updateMode'] = UPDATE_MODE.ON_SUCCESS, logger = makeMockLogger().logger,
+    pool: ConnectionPool, updateMode: DatabaseReceiverConfig['updateMode'] = UPDATE_MODE.ON_SUCCESS, logger = makeMockLogger().logger, selectQuery = makeConfig().selectQuery,
   ): Promise<Array<Record<string, unknown>>> {
     const dispatched: Array<Record<string, unknown>> = [];
-    receiver = new DatabaseReceiver(makeConfig({ updateMode, updateQuery: 'UPDATE t SET done = true WHERE id = ${id}' }), pool, logger);
+    receiver = new DatabaseReceiver(makeConfig({ selectQuery, updateMode, updateQuery: 'UPDATE t SET done = true WHERE id = ${id}' }), pool, logger);
     receiver.setDispatcher(makeDispatcher((raw) => {
       dispatched.push(JSON.parse(raw.content) as Record<string, unknown>);
       return { messageId: dispatched.length };
@@ -1027,6 +1032,35 @@ describe('DatabaseReceiver when a row cannot be marked', () => {
     await poll();
     expect(dispatched).toHaveLength(2);
     expect(table.rows).toEqual([]);
+  });
+
+  describe('and a later poll reads 1,000 others', () => {
+    const OWN_LOCK = 'SELECT * FROM t WHERE NOT done FOR UPDATE';
+    const others = Array.from({ length: 1_000 }, (_, i) => ({ id: i + 2 }));
+
+    async function pushedOut(readOnlyError: string | null): Promise<{ readonly sent: number; readonly errors: readonly unknown[] }> {
+      const table = makeTable([{ id: 1 }]);
+      table.fails.add(1);
+      const log = makeMockLogger();
+      const dispatched = await run(table.pool, UPDATE_MODE.ON_SUCCESS, log.logger, OWN_LOCK);
+      await poll();
+      table.rows = [...others, { id: 1 }];
+      table.readOnlyError = readOnlyError;
+      await poll();
+      table.readOnlyError = null;
+      await poll();
+      return { sent: dispatched.filter((row) => row['id'] === 1).length, errors: log.errors };
+    }
+
+    it('is looked for behind them, also without SKIP LOCKED, and is not dispatched again', async () => {
+      expect((await pushedOut(null)).sent).toBe(1);
+    });
+
+    it('stays remembered when the database refuses to look, which is said', async () => {
+      const { sent, errors } = await pushedOut('25006');
+      expect(sent).toBe(1);
+      expect(JSON.stringify(errors)).toContain('Could not look for rows that were dispatched and not marked');
+    });
   });
 
   it('dispatches it again when it changed, or when it was gone in between', async () => {

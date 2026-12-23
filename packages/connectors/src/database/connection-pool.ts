@@ -69,8 +69,8 @@ export interface TxQuery {
 /** A transaction that first takes rows, some of what may be very many. */
 export interface TakingTx extends TxQuery {
   /**
-   * The first rows of a query, at most `limit`: the server reads and locks no others, and none reach this process. A
-   * function in the query runs only for them, unless the query sorts by it. Only for a query that `readsOnly`.
+   * The first rows of a query, at most `limit`; no others reach this process, but on MySQL those that a higher LIMIT of
+   * the query's own asks for. Only for a query that `readsOnly`.
    */
   first(sql: string, limit: number): Promise<QueryResult['rows']>;
 }

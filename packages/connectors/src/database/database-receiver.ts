@@ -5,7 +5,7 @@ import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type QueryResult, t
 import { appendLockClause, skipsLockedRows, unheldRowsReason, withoutLocks } from './lock-clause.js';
 import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
-import { readsOnly } from './reads-only.js';
+import { hasSecondStatement, readsOnly } from './reads-only.js';
 import { isRefusedStatement } from './refused-statement.js';
 import { SentRows } from './sent-rows.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
@@ -157,6 +157,9 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       }
       if (this.config.updateMode !== UPDATE_MODE.NEVER && !this.config.updateQuery) {
         throw new Error('Update query is required when updateMode is not NEVER');
+      }
+      if (hasSecondStatement(this.config.selectQuery, this.vendor)) {
+        throw new Error('selectQuery has more than one statement, and a poll can read the rows of only one. Leave one, or call a function that does the rest');
       }
       this.refuseLostRows();
       this.warnIfRowsUnheld();
@@ -416,9 +419,9 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       this.unmarked.keepOnly(claimed);
       return;
     }
-    const all = await session.pool.scanReadOnly(withoutLocks(this.claimQuery, this.vendor), (batches) => this.countUnmarked(batches));
+    const all = await session.pool.scanReadOnly(withoutLocks(this.claimQuery, this.vendor), (batches) => this.countUnmarked(session, batches));
     if (all.ok) {
-      this.unmarked.keepOnly(all.value);
+      if (all.value !== null) this.unmarked.keepOnly(all.value);
     } else if (!cut && isWriteRefused(all.error)) {
       this.unmarked.keepOnly(claimed);
     } else {
@@ -429,9 +432,11 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     }
   }
 
-  private async countUnmarked(batches: AsyncIterable<readonly Row[]>): Promise<ReadonlyMap<string, number>> {
+  /** Null when the source is stopped meanwhile: the result can be long, and a stop waits for this. */
+  private async countUnmarked(session: Session, batches: AsyncIterable<readonly Row[]>): Promise<ReadonlyMap<string, number> | null> {
     let found: ReadonlyMap<string, number> = new Map();
     for await (const rows of batches) {
+      if (!session.live) return null;
       found = this.unmarked.countIn(rows, found);
       if (!this.unmarked.hasMoreThan(found)) break;
     }

@@ -235,15 +235,12 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
       }
     });
 
-    it('runs a function that marks a row only for the rows it sends', async () => {
+    it('sends every row of a query with a function that marks the row', async () => {
       await sql(`CREATE OR REPLACE FUNCTION ${TABLE}_mark(n int) RETURNS int LANGUAGE plpgsql AS 'BEGIN UPDATE ${TABLE} SET done = true WHERE id = n; RETURN n; END'`);
       try {
-        const first = gate();
-        const source = await start({ selectQuery: `SELECT ${TABLE}_mark(id) AS id FROM ${TABLE} AS t WHERE NOT done ORDER BY t.id`, updateMode: 'NEVER' }, () => first.opened);
-        await expect.poll(() => source.rows.length).toBe(1);
-        expect(await doneIds()).toHaveLength(1000);
-        first.open();
+        const source = await start({ selectQuery: `SELECT ${TABLE}_mark(id) AS id FROM ${TABLE} WHERE NOT done`, updateMode: 'NEVER' });
         await expect.poll(() => source.rows.length).toBe(1500);
+        expect(await doneIds()).toHaveLength(1500);
       } finally {
         await sql(`DROP FUNCTION ${TABLE}_mark(int)`);
       }
