@@ -451,6 +451,15 @@ describe('What the API answers when a deploy is refused (#503)', () => {
     expect(await deployAnswer(bundleOf(makeChannel()))).toEqual({ status: 400, message: `Channel ${CHANNEL_ID} source: TLS configuration is invalid` });
   });
 
+  it('500 without the path when a connector could not look up a file root', async () => {
+    const { createDestinationConnector } = await import('@galvanigraph/connectors');
+    const built = vi.mocked(createDestinationConnector)('FILE', {});
+    const down = Object.assign(new Error("EIO: i/o error, realpath '/mnt/other-lab'"), { code: 'EIO', syscall: 'realpath' });
+    vi.mocked(createDestinationConnector).mockReturnValueOnce({ ...built, onDeploy: vi.fn().mockResolvedValue({ ok: false, value: null, error: down }) });
+
+    expect(await deployAnswer(bundleOf(makeChannel({ destinations: [tcpDestination()] })))).toEqual({ status: 500, message: 'Internal server error' });
+  });
+
   it('400 for a certificate the store does not have, and 500 without details when the store cannot be read', async () => {
     mockResolveTls.mockResolvedValueOnce({ ok: false, value: null, error: new ServiceError('INVALID_INPUT', 'Certificate 7 not found') });
     expect(await deployAnswer(bundleOf(makeChannel({ sourceConnectorType: 'HTTP' })))).toEqual({ status: 400, message: expect.stringContaining('source TLS resolution failed: Certificate 7 not found') });

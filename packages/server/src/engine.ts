@@ -362,9 +362,14 @@ function withTls(resolved: Result<Record<string, unknown>>, connector: string): 
   throw isServiceError(error) ? new ServiceError(error.code, message, undefined, { cause: error }) : new Error(message, { cause: error });
 }
 
-/** A connector's deploy check reads its settings and opens nothing. */
-function runtimeNotDeployed(cause: Error): ServiceError {
-  return new ServiceError('INVALID_INPUT', `Failed to deploy channel runtime: ${cause.message}`, undefined, { cause });
+/**
+ * A connector's deploy check refuses its settings. But one with a file path also looks up every file root, and a
+ * lookup that failed, as on a share that is down, is no fault of the settings and names a root they do not hold.
+ */
+function runtimeNotDeployed(cause: Error): Error {
+  const message = `Failed to deploy channel runtime: ${cause.message}`;
+  const lookupFailed = cause.cause instanceof Error && 'syscall' in cause.cause;
+  return lookupFailed ? new Error(message, { cause }) : new ServiceError('INVALID_INPUT', message, undefined, { cause });
 }
 
 export interface BatchRules {

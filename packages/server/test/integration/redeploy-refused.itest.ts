@@ -1,15 +1,14 @@
 // ===========================================
-// A refused redeploy leaves the running channel running (#480) — real Postgres + real engine
+// What a refused or failed redeploy leaves behind (#480, #503) — real Postgres + real engine
 // ===========================================
-// Each test deploys and starts a channel, saves a setting the deploy refuses, redeploys, and checks
-// that the redeploy is refused while the channel still takes and processes messages.
+// Each test deploys and starts a channel, saves a change and redeploys it.
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules, type TestActor } from './_setup.js';
 
-describeIntegration('A refused redeploy leaves the running channel running (#480)', () => {
+describeIntegration('What a refused or failed redeploy leaves behind (#480, #503)', () => {
   let mods: ServerModules;
   let actor: TestActor;
   let deployment: typeof import('../../src/services/deployment.service.js');
