@@ -275,10 +275,16 @@ describe('CONN-DST-18: what an earlier answer left with the message (#759)', () 
   const left = (store: Kept): unknown[] => LEFT.map((contentType) => store.of(LAB, contentType));
   const WITHOUT_TRANSFORMER = lab('', { scripts: {} });
 
-  async function answeredBefore(delivery: Delivery): Promise<Run> {
+  async function answeredBefore(delivery: Delivery): Promise<Run & { readonly refuseWith: (refused: DestinationResponse) => Promise<void> }> {
     const run = await routed(delivery, WITHOUT_TRANSFORMER);
+    await run.store.storeContent(CHANNEL, MESSAGE, LAB, CONTENT_TYPE.RESPONSE, 'an earlier ACK', 'TEXT');
     for (const contentType of LEFT) await run.store.storeContent(CHANNEL, MESSAGE, LAB, contentType, 'of an earlier answer', 'TEXT');
-    return run;
+    const refuseWith = async (refused: DestinationResponse): Promise<void> => {
+      run.send.mockReset().mockResolvedValue(ok(refused));
+      if (delivery === 'from the queue') await run.queue.poll();
+      else await run.recovery.redispatch({ messageId: MESSAGE, metaDataId: LAB, status: 'RECEIVED' });
+    };
+    return { ...run, refuseWith };
   }
 
   it.each(LATER)('goes with a new answer, also when the destination has no response transformer any more: %s', async (delivery) => {
@@ -289,11 +295,12 @@ describe('CONN-DST-18: what an earlier answer left with the message (#759)', () 
     expect(left(store)).toEqual([undefined, undefined, undefined]);
   });
 
-  it.each(LATER)('goes with a refusal that no queue sends again: %s', async (delivery) => {
-    const { store, send, queue, recovery } = await answeredBefore(delivery);
-    send.mockReset().mockResolvedValue(ok({ status: 'ERROR', content: 'NAK', errorMessage: 'refused', final: true }));
-    if (delivery === 'from the queue') await queue.poll();
-    else await recovery.redispatch({ messageId: MESSAGE, metaDataId: LAB, status: 'RECEIVED' });
+  it.each(LATER.flatMap((delivery) => [
+    [delivery, 'that no queue sends again', { final: true as const }],
+    [delivery, 'that a queue sends again (#763)', {}],
+  ] as const))('goes with a refusal, %s, %s', async (delivery, _which, final) => {
+    const { store, refuseWith } = await answeredBefore(delivery);
+    await refuseWith({ status: 'ERROR', content: 'NAK', errorMessage: 'refused', ...final });
 
     expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('NAK');
     expect(left(store)).toEqual([undefined, undefined, undefined]);
@@ -305,6 +312,38 @@ describe('CONN-DST-18: what an earlier answer left with the message (#759)', () 
     await deliver();
 
     expect(left(store)).toEqual([undefined, undefined, 'not UTF-8']);
+  });
+
+  it.each(LATER.flatMap((delivery) => [
+    [delivery, 'that no queue sends again', { final: true as const }],
+    [delivery, 'that a queue sends again', {}],
+  ] as const))('goes, the response too, with a refusal without content that is the partner\'s, %s, %s (#763)', async (delivery, _which, final) => {
+    const { store, refuseWith } = await answeredBefore(delivery);
+    await refuseWith({ status: 'ERROR', content: '', errorMessage: 'HTTP 500', answered: true, ...final });
+
+    expect([store.of(LAB, CONTENT_TYPE.RESPONSE), ...left(store)]).toEqual([undefined, undefined, undefined, undefined]);
+    expect(store.of(LAB, CONTENT_TYPE.ERROR)).toBe('HTTP 500');
+  });
+
+  it.each(LATER)('stays, the response too, when nothing was sent because it never can be: %s (#763)', async (delivery) => {
+    const { store, refuseWith } = await answeredBefore(delivery);
+    await refuseWith({ status: 'ERROR', content: '', errorMessage: 'nothing was sent', final: true });
+
+    expect([store.of(LAB, CONTENT_TYPE.RESPONSE), ...left(store)]).toEqual(['an earlier ACK', 'of an earlier answer', 'of an earlier answer', 'of an earlier answer']);
+    expect(store.of(LAB, CONTENT_TYPE.ERROR)).toBe('nothing was sent');
+  });
+
+  it.each([
+    ['its content', { content: 'NAK' }, 'NAK'],
+    ['nothing without content', { content: '', answered: true as const }, undefined],
+  ])('is not there for a direct send, whose refusal is shown as %s (#763)', async (_what, refused, response) => {
+    const store = memoryStore();
+    await new MessageProcessor(new VmSandboxExecutor(), store, vi.fn().mockResolvedValue(ok({ status: 'ERROR', errorMessage: 'refused', ...refused })), {
+      channelId: CHANNEL, serverId: 's', dataType: 'RAW', scripts: {}, destinations: [WITHOUT_TRANSFORMER],
+    }, DEFAULT_EXECUTION_OPTIONS).processMessage({ rawContent: 'the message', sourceMap: {} }, noDeadline());
+
+    expect([store.of(LAB, CONTENT_TYPE.RESPONSE), ...left(store)]).toEqual([response, undefined, undefined, undefined]);
+    expect(store.of(LAB, CONTENT_TYPE.ERROR)).toBe('refused');
   });
 
   it('stays while no new answer has come', async () => {

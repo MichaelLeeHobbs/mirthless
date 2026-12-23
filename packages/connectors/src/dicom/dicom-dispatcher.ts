@@ -6,7 +6,7 @@
 
 import * as path from 'node:path';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import { attemptSend, isUnsendable, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, isRefused, isUnsendable, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import type { FileRoots } from '../file/file-roots.js';
 import { createDimseSender, statusText } from './dimse-sender.js';
 import { resolveImage } from './image-path.js';
@@ -133,6 +133,7 @@ export class DicomDispatcher implements DestinationConnectorRuntime {
           status: 'ERROR' as const,
           content: '',
           errorMessage: sendResult.error.message,
+          ...(isRefused(sendResult.error) ? { answered: true as const } : {}),
         };
       }
 

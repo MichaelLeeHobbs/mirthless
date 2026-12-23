@@ -134,12 +134,28 @@ export function isUnsendable(err: unknown): err is Error & { readonly isUnsendab
   return err instanceof Error && 'isUnsendable' in err && err.isUnsendable === true;
 }
 
-/** `tryCatch` for a send: an {@link UnsendableError} is an ERROR that no queue retries. */
+/** The partner answered that it did not take the message. {@link attemptSend} gives it as that answer (D-557). */
+export class RefusedError extends Error {
+  /** As `isUnsendable`. */
+  readonly isRefused = true;
+}
+
+export function isRefused(err: unknown): err is Error & { readonly isRefused: true } {
+  return err instanceof Error && 'isRefused' in err && err.isRefused === true;
+}
+
+/** `tryCatch` for a send: an {@link UnsendableError} is an ERROR that no queue retries, a {@link RefusedError} the partner's answer. */
 export function attemptSend(send: () => Promise<ConnectorResponse>): Promise<Result<ConnectorResponse>> {
   return tryCatch(() => send().catch((err: unknown) => {
+    if (isRefused(err)) return partnerAnswer({ status: 'ERROR', content: '', errorMessage: err.message });
     if (!isUnsendable(err)) throw err;
     return { status: 'ERROR' as const, content: '', errorMessage: err.message, final: true as const };
   }));
+}
+
+/** What a partner answered to a message: a refusal without content is marked as one (D-557). */
+export function partnerAnswer(response: ConnectorResponse): ConnectorResponse {
+  return response.status === 'ERROR' && response.content === '' ? { ...response, answered: true } : response;
 }
 
 /** Throws an {@link UnsendableError} for a value a script cut through a character: it would be sent with U+FFFD in it, and read SENT. */
@@ -166,6 +182,8 @@ export interface ConnectorResponse {
    * The send ends ERROR and is not queued for a retry.
    */
   readonly final?: true;
+  /** On an ERROR without content: the partner did answer the message. Left out when nothing was sent, or it is not known (D-557). */
+  readonly answered?: true;
   /** Of a SENT: what a script that is the destination changed in the message's maps (D-544). */
   readonly mapChanges?: MessageMapChanges;
 }

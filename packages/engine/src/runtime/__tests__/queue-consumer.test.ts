@@ -404,6 +404,17 @@ describe('QueueConsumer', () => {
         expect(reported()).toEqual(whats.map(failure));
       });
 
+      it('reports an earlier answer that a refusal without content could not remove, and still queues the message (#763)', async () => {
+        const store: MessageStore = { ...makeStore(), removeContent: vi.fn().mockResolvedValue(fail('db down')) };
+        queue(store, 0);
+
+        consumer = new QueueConsumer(makeConfig({ onStoreFailure }), store, makeSendFn({ status: 'ERROR', content: '', errorMessage: 'HTTP 503', answered: true }));
+        await consumer.poll();
+
+        expect(reported()).toEqual([failure(EARLIER_ANSWER)]);
+        expect(store.updateConnectorMessageStatus).toHaveBeenCalledExactlyOnceWith(CH, 12, 1, 'QUEUED');
+      });
+
       it('alerts when a retry could not be re-queued', async () => {
         const store = makeStore();
         (store.updateConnectorMessageStatus as ReturnType<typeof vi.fn>).mockResolvedValue(fail('db down'));
@@ -963,9 +974,9 @@ describe('QueueConsumer', () => {
     });
 
     it.each([
-      ['a refusal that comes as the channel is halted', 'halt', ok({ status: 'ERROR' as const, content: 'NAK', errorMessage: 'refused' }), 'refused'],
-      ['a failure that comes as the channel is stopped', 'stop', fail('Connection refused'), 'Connection refused'],
-    ] as const)('%s counts as an attempt', async (_what, action, result, reason) => {
+      ['a refusal that comes as the channel is halted', 'halt', ok({ status: 'ERROR' as const, content: 'NAK', errorMessage: 'refused' }), ['NAK', 'refused']],
+      ['a failure that comes as the channel is stopped', 'stop', fail('Connection refused'), ['Connection refused']],
+    ] as const)('%s counts as an attempt', async (_what, action, result, stored) => {
       const store = makeStore();
       (store.dequeue as Mock).mockResolvedValueOnce(ok([{ channelId: 'ch', messageId: 10, metaDataId: 1, sendAttempts: 0 }]));
       let answer = (): void => undefined;
@@ -980,7 +991,7 @@ describe('QueueConsumer', () => {
       await ended;
 
       expect(store.updateConnectorMessageStatus).toHaveBeenCalledExactlyOnceWith(expect.anything(), 10, 1, 'QUEUED');
-      expect((store.storeContent as Mock).mock.calls.map((c: unknown[]) => c[4])).toEqual([reason]);
+      expect((store.storeContent as Mock).mock.calls.map((c: unknown[]) => c[4])).toEqual(stored);
       expect(onError).toHaveBeenCalledOnce();
       expect(store.release).not.toHaveBeenCalled();
     });

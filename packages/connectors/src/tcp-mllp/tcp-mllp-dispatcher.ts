@@ -3,7 +3,7 @@ import * as tls from 'node:tls';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as genericPool from 'generic-pool';
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
+import { partnerAnswer, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { MllpParser, wrapMllp, type Framing } from '../transmission/mllp-mode.js';
 import { connectFailureText } from '../nested-errors.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
@@ -352,10 +352,10 @@ function toResponse(ack: DecodedPayload, sentControlId: SentControlId | undefine
   if (classification.accepted) {
     return { status: 'SENT', content: ack.text, ...flag };
   }
-  return {
+  return partnerAnswer({
     status: 'ERROR',
     content: ack.text,
     errorMessage: classification.errorMessage ?? 'Negative acknowledgement',
     ...flag,
-  };
+  });
 }

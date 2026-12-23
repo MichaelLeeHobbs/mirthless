@@ -293,6 +293,7 @@ describe('ChannelDispatcher.send', () => {
     expect(result.value.errorMessage).toContain('recorded message 9 with an ERROR status');
     // It is in the target's store: a resend would be a second message there (#414).
     expect(result.value.final).toBe(true);
+    expect(result.value.answered).toBe(true);
   });
 
   it.each([

@@ -69,15 +69,14 @@ describe('send', () => {
     expect(pubs.made).toHaveLength(0);
   });
 
-  it('returns an error when the broker returns or refuses the message', async () => {
+  it('CPI-DST-22: gives a message that the broker returned as its answer, which a queue may send again (#763)', async () => {
     const { dispatcher, pubs } = await started();
     await dispatcher.send(message(), signal());
     const publisher = pubs.made[0];
     if (!publisher) throw new Error('no publisher');
     publisher.failPublishes = 1;
     const result = await dispatcher.send(message(), signal());
-    expect(result.ok).toBe(false);
-    expect(result.error?.message).toContain('returned the message');
+    expect(result.value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining('returned the message') as string });
     expect(pubs.made).toHaveLength(1);
   });
 
