@@ -195,6 +195,14 @@ describe('message store adapter — encryptData enabled', () => {
       expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
     });
 
+    it.each(['PRODUCTION', 'RAW'] as const)('keeps it in the %s mode for a message with bytes its source could not read (#415)', async (messageStorageMode) => {
+      const [raw, sourceMap] = rows;
+      const store = createMessageStoreAdapter({ messageStorageMode, removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false });
+      await store.initializeMessage!('ch1', 'srv', 'Source', [raw!, { ...sourceMap!, content: '{"charsetError":"Payload is not valid UTF-8"}' }]);
+
+      expect(storedTypes()).toEqual([CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]);
+    });
+
     it('leaves the source map out where the storage mode keeps no raw content either', async () => {
       const store = createMessageStoreAdapter({
         messageStorageMode: 'METADATA', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false, takesFromChannels: true,

@@ -56,6 +56,8 @@ const TABLES: ReadonlyMap<string, Uint16Array> = new Map([
   }),
 ]);
 
+const ASCII = Uint16Array.from({ length: 256 }, (_, byte) => (byte < 0x80 ? byte : 0xfffd));
+
 /** A call takes only so many arguments. */
 const CHUNK_BYTES = 8192;
 
@@ -78,6 +80,11 @@ function decodeWith(table: Uint16Array, bytes: Uint8Array): string {
  */
 export function decodeWindows1252(bytes: Uint8Array): string {
   return decodeWith(WINDOWS_1252, bytes);
+}
+
+/** A byte above 0x7F becomes U+FFFD. Node's `ascii` reads it as another letter, and `TextDecoder` as Windows-1252. */
+export function decodeAscii(bytes: Uint8Array): string {
+  return decodeWith(ASCII, bytes);
 }
 
 /**
