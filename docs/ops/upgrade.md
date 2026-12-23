@@ -1071,6 +1071,10 @@ A message that has gone from channel to channel 25 times is not handed on again,
 
 `GET /api/v1/tags` takes `channels:read` instead of `settings:read`. The dashboard now shows each channel's tags, and the tag filter, to every built-in role, and no longer records a denied attempt for each visit. Someone with access to some channel groups sees the name of every tag, those used only on other channels too, so rename a tag whose name should not be read by everyone. A role you made, or an API key, that holds `settings:read` without `channels:read` can no longer list the tags: give it `channels:read`. Changing and assigning tags still takes `settings:write`.
 
+## Queue mode On Failure keeps the order (D-469, #568)
+
+With queue mode On Failure a new message now waits behind those on the queue, so one that keeps failing holds back all that follow it: set a retry count, or switch on **Skip Past a Failed Message**, which keeps no order.
+
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 
 An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose compressed data is damaged, is not stored, and the message is an ERROR: final after a 2xx, retried after any other status. All HTTP and FHIR destinations now send the same way, so a failed send names its cause (`connect ECONNREFUSED ...`) in place of `fetch failed`. See [HTTP](../user/connector-reference.md#http).

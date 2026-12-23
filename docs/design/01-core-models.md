@@ -197,8 +197,8 @@ type Connector = SourceConnector | DestinationConnector;
 // Destination queue behavior
 const QUEUE_MODE = {
   NEVER: 'NEVER',           // No queuing; send fails → immediate ERROR
-  ON_FAILURE: 'ON_FAILURE', // Try send first; on failure → queue for retry
-  ALWAYS: 'ALWAYS',         // Always queue first, then send from queue (guarantees ordering)
+  ON_FAILURE: 'ON_FAILURE', // Try send first, unless an earlier message waits (D-469); on failure → queue for retry
+  ALWAYS: 'ALWAYS',         // Always queue first, then send from queue
 } as const;
 type QueueMode = typeof QUEUE_MODE[keyof typeof QUEUE_MODE];
 ```

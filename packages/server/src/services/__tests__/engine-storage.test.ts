@@ -41,6 +41,7 @@ vi.mock('../message.service.js', () => ({
     storeContent: mockStoreContent,
     markProcessed: mockMarkProcessed,
     enqueue: vi.fn(),
+    enqueueBehind: vi.fn(),
     loadContent: mockLoadContent,
     incrementStats: vi.fn(),
     dequeue: vi.fn(),
