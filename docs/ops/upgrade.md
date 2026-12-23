@@ -1106,6 +1106,12 @@ A script that changes an entry of `sourceMap`, also with `$s(key, value)`, now f
 
 A TCP/MLLP, File or SFTP source marks a message with bytes that are not valid in its `charset` (`charsetError` in the source map, a warning in the log). With `ascii`, a byte above 0x7F was read as another letter and is U+FFFD now. An HL7 v2 message that a script changes keeps its trailing empty fields and components, and `getRaw` and `getSegmentString` return them too. On Node 24.13 and earlier, text in KOI8-U, IBM866, Windows-1253, Windows-1255, windows-874 or GBK was read with some wrong characters; it is now read as later versions do.
 
+## A script's `NaN` and a search without a value are errors (D-542, D-543, #727)
+
+A script that gives `NaN`, `Infinity` or a date that is not valid to `httpFetch`, `dbQuery` or a collection now fails with an error that names the place. It was sent as null before. Check the number in the script, and pass `null` where you mean an empty value.
+
+`getCollection(name).find()` now fails when a condition in `match` or `filter` is `undefined`. It searched without that condition before, and could return the record of another patient. Leave out the key of a condition you do not want.
+
 ## Standard upgrade (Docker)
 
 1. Get the new code. Nothing changes until step 3. There are no published images; the stack builds from source.

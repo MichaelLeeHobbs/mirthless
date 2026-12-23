@@ -166,6 +166,7 @@ interface CollectionHandle {
    * Query records. "match" is equality on indexed fields; "filter" adds
    * per-field equality (scalar) or IN (array); "latest" returns only the newest.
    * An expired record does not match, so "latest" returns the newest that lives on.
+   * A condition that is undefined throws.
    */
   find(
     match: Record<string, string | number | boolean>,
@@ -250,7 +251,7 @@ declare function routeMessage(channelName: string, rawData: string): Promise<{
  * otherwise. Never string-interpolate values into sql — use params ($1, $2, …).
  * @param dataSourceName The data source name.
  * @param sql Parameterized SQL.
- * @param params Positional query parameters.
+ * @param params Positional query parameters. undefined is NULL; NaN, Infinity and an invalid Date throw.
  */
 declare function dbQuery(
   dataSourceName: string,
