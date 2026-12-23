@@ -312,9 +312,9 @@ describe('an image whose UID is longer than DICOM allows', () => {
     expect(scp?.stores()).toBe(1);
   });
 
-  it('is an ERROR no queue retries, after one attempt', async () => {
+  it.each([['is too long', uidOf(80)], ['holds a letter', '1.2.840.99.7x']])('is an ERROR no queue retries, after one attempt, when the UID %s', async (_what, uid) => {
     scp = await startFakeScp({ answer: 0x0000 });
-    const file = await fileOf(imageOf(SOP_CLASS, uidOf(80)), EXPLICIT);
+    const file = await fileOf(imageOf(SOP_CLASS, uid), EXPLICIT);
     // A second attempt would wait longer than the test may take.
     const dispatcher = new DicomDispatcher({ host: '127.0.0.1', port: scp.port, calledAETitle: 'A', callingAETitle: 'B', maxRetries: 1, retryDelayMs: 600_000, timeoutMs: 10_000, roots: { allowed: [dir], denied: [] } });
     await dispatcher.onStart();
