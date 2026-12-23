@@ -37,8 +37,8 @@ describe('typeScriptScripts', () => {
       ],
       filters: [{
         id: 'f', connectorId: null, rules: [
-          { id: 'r1', sequenceNumber: 0, enabled: true, name: 'Inpatient', operator: 'AND', type: 'JAVASCRIPT', script: 'return true;', language: 'TYPESCRIPT', field: null, condition: null, values: null },
-          { id: 'r2', sequenceNumber: 1, enabled: false, name: 'Off', operator: 'AND', type: 'JAVASCRIPT', script: 'return true;', language: 'TYPESCRIPT', field: null, condition: null, values: null },
+          { id: 'r1', key: 'k1', sequenceNumber: 0, enabled: true, name: 'Inpatient', operator: 'AND', type: 'JAVASCRIPT', script: 'return true;', language: 'TYPESCRIPT', field: null, condition: null, values: null },
+          { id: 'r2', key: 'k2', sequenceNumber: 1, enabled: false, name: 'Off', operator: 'AND', type: 'JAVASCRIPT', script: 'return true;', language: 'TYPESCRIPT', field: null, condition: null, values: null },
         ],
       }],
     } as Partial<ChannelDetail>);

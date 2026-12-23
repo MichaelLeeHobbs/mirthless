@@ -166,6 +166,25 @@ describe('planImport', () => {
   });
 });
 
+describe('the number that the next destination gets', () => {
+  const nextOf = (nextMetaDataId: number | undefined, next: number): number | string => {
+    const plan = planImport({ ...entry([dest(2, 'Lab')]), nextMetaDataId }, target([], { next }));
+    return typeof plan === 'string' ? plan : plan.next;
+  };
+
+  it.each([
+    ['the file\'s when it is past every number here, which may have been retired there', 9, 1, 9],
+    ['this server\'s when that is higher', 9, 20, 21],
+    ['the one after the last destination when the file does not say', undefined, 1, 3],
+  ])('is %s', (_what, inFile, here, next) => {
+    expect(nextOf(inFile, here)).toBe(next);
+  });
+
+  it('is refused when it would leave none to give out', () => {
+    expect(numberError({ ...entry([]), nextMetaDataId: 2_147_483_647 })).toContain('its nextMetaDataId, 2147483647, is more than');
+  });
+});
+
 describe('numberError', () => {
   it.each([
     ['0, the source\'s', [dest(0, 'Lab')], 'has the metaDataId 0'],

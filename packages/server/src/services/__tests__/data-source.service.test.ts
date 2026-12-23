@@ -15,6 +15,7 @@ const mockDb = {
 
 vi.mock('../../lib/db.js', () => ({ db: mockDb, default: mockDb }));
 vi.mock('drizzle-orm', () => ({
+  sql: vi.fn(),
   eq: vi.fn((_c: unknown, v: unknown) => ({ v })),
   asc: vi.fn(() => ({})),
 }));

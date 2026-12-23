@@ -4,6 +4,7 @@ import { stderr } from '@galvanigraph/core-util';
 vi.mock('../channel.service.js', () => ({
   ChannelService: {
     getById: vi.fn(),
+    nextMetaDataId: vi.fn().mockResolvedValue({ ok: true, value: 4, error: null }),
     list: vi.fn(),
   },
 }));

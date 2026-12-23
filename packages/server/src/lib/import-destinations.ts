@@ -40,6 +40,7 @@ export function numberError(entry: ChannelExportEntry): string | null {
   const numbers = entry.destinations.map((d) => d.metaDataId);
   const bad = entry.destinations.find((d) => !Number.isInteger(d.metaDataId) || d.metaDataId < 1 || d.metaDataId > MAX_NUMBER);
   if (bad) return `Channel "${entry.name}": destination "${bad.name}" has the metaDataId ${String(bad.metaDataId)}, which is not a whole number from 1 to ${String(MAX_NUMBER)}; not imported`;
+  if (entry.nextMetaDataId !== undefined && entry.nextMetaDataId > MAX_NUMBER + 1) return `Channel "${entry.name}": its nextMetaDataId, ${String(entry.nextMetaDataId)}, is more than ${String(MAX_NUMBER + 1)}; not imported`;
   const twice = numbers.find((n, i) => numbers.indexOf(n) !== i);
   if (twice !== undefined) return `Channel "${entry.name}": two destinations have the metaDataId ${String(twice)}; not imported`;
   const ids = entry.destinations.flatMap((d) => d.id ?? []);
@@ -99,5 +100,5 @@ export function planImport(entry: ChannelExportEntry, target: ImportTarget): Imp
     return `${names} cannot have the metaDataId it has in the file, because this channel has used it for another destination, and the file's scripts may go by it. `
       + `Give it ${String(first)} or more in the file, and in the scripts, or import it as a new channel`;
   }
-  return { rows, next };
+  return { rows, next: Math.max(next, entry.nextMetaDataId ?? 1) };
 }
