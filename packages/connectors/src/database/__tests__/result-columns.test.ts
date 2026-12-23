@@ -20,6 +20,12 @@ describe('resultColumns', () => {
     expect(resultColumns(query, DATABASE_VENDOR.POSTGRESQL)).toEqual(names);
   });
 
+  it.each([' ', 'distinct ', 'a.', 'a ', ') as ', 'from ', '(', '/* ', '$t$u'])('takes time that follows the length of a query of %j', (part) => {
+    const started = performance.now();
+    for (const vendor of [DATABASE_VENDOR.POSTGRESQL, DATABASE_VENDOR.MYSQL]) resultColumns(`SELECT a, ${part.repeat(100_000 / part.length)}!`, vendor);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it('reads a name in backticks for MySQL', () => {
     expect(resultColumns('SELECT o.`ID`, `a b` FROM t # , x', DATABASE_VENDOR.MYSQL)).toEqual(['id', 'a b']);
   });

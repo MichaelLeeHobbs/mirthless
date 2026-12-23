@@ -24,7 +24,7 @@ export function isHandedOn({ connectorType }: Readonly<Record<string, unknown>>)
 }
 
 /** The hops of a message by its source map: 0 for one that no channel handed on. */
-export function hopsIn(sourceMap: Readonly<Record<string, unknown>>): number {
+function hopsIn(sourceMap: Readonly<Record<string, unknown>>): number {
   const { channelHops } = sourceMap;
   return isHandedOn(sourceMap) && typeof channelHops === 'number' && Number.isSafeInteger(channelHops) ? channelHops : 0;
 }

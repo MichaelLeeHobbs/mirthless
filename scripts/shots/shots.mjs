@@ -52,6 +52,7 @@ const PAGES = {
     },
   },
   'channel-editor': '/channels/c1',
+  'channel-storage': { url: '/channels/c1', click: 'Message Storage', scrollTo: 'Message Storage' },
   'channel-destinations': { url: '/channels/c1', click: 'Destinations' },
   'channel-access': { url: '/channels/c1', click: 'Access' },
   'destination-queue': { url: '/channels/c1', click: 'Destinations', scrollTo: 'Queue Settings' },
