@@ -759,6 +759,27 @@ describe('DeploymentService', () => {
       await expectStillRunning('Delimited settings are invalid');
     });
 
+    // Michael decided on 2026-12-22 that the old version is not brought back (#503).
+    it.each<[string, Error, string, string]>([
+      ['a deploy script that fails', new ServiceError('INVALID_INPUT', 'Channel Test Channel: the deploy script failed: boom'), 'INVALID_INPUT', 'the deploy script failed: boom'],
+      ['a database failure', new Error('connection to 10.0.0.1 refused'), 'INTERNAL', 'the server log has the cause'],
+    ])('leaves the channel off, and says so, when the new version fails after the stop: %s', async (_what, failure, code, reason) => {
+      mockChannelService.getById.mockResolvedValue(ok(CHANNEL_DETAIL));
+      mockRuntime.getState.mockReturnValueOnce('STARTED');
+      register();
+      mockEngine.deploy.mockRejectedValueOnce(failure);
+
+      const result = await DeploymentService.redeploy(CHANNEL_ID);
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toHaveProperty('code', code);
+      expect(result.error?.message).toContain('The channel is now undeployed and receives nothing');
+      expect(result.error?.message).toContain(reason);
+      expect(result.error?.message).not.toContain('10.0.0.1');
+      expect(mockEngine.deploy).toHaveBeenCalledOnce();
+      expect(deployedChannels.has(CHANNEL_ID)).toBe(false);
+    });
+
     it('gives the engine check the channel with its configuration map references resolved', async () => {
       runningWithDestination({ host: '${lab.host}', port: 6662 });
       mockReferences.mockResolvedValue(ok(new Map([['lab.host', 'lab.example']])));

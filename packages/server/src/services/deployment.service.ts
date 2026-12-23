@@ -1,6 +1,6 @@
 import { tryCatch, type Result } from 'stderr-lib';
 import { CHANNEL_STATE, EVENT_NAME, SOCKET_EVENT, type ChannelState } from '@galvanigraph/core-models';
-import { ServiceError } from '../lib/service-error.js';
+import { ServiceError, isServiceError } from '../lib/service-error.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { emitToChannelAudience } from '../lib/socket.js';
 import { ChannelService, type ChannelDetail, type ChannelDeployEntry } from './channel.service.js';
@@ -56,6 +56,17 @@ function notRunning(action: 'deployed' | 'redeployed', channelId: string, cause:
   logger.error({ channelId, ...errorInfo(cause) }, `Channel was ${action} but could not start`);
   emitStateChange(channelId, CHANNEL_STATE.STOPPED);
   return new ServiceError('CONFLICT', `Channel was ${action} but is stopped. ${cause.message}`);
+}
+
+/** The old version is not brought back (D-487), so the answer has to say that the channel is off. */
+function leftOff(cause: Error): ServiceError {
+  const [code, reason] = isServiceError(cause) ? [cause.code, cause.message] as const : ['INTERNAL', 'the server log has the cause'] as const;
+  return new ServiceError(
+    code,
+    `The channel is now undeployed and receives nothing until you deploy it again; a restart of the server runs the old version. The new version failed to deploy after the old one was taken down: ${reason}`,
+    undefined,
+    { cause },
+  );
 }
 
 /**
@@ -287,8 +298,9 @@ export class DeploymentService {
         await undeployRuntime(channelId, context);
       }
 
-      const deployed = await deployBundle(bundle, context, { typeCheck: true, record: true, ...(checked === undefined ? {} : { checked }) });
-      return { channelId, state: await restoreState(channelId, priorState, deployed.state, context) };
+      const deployed = await tryCatch(() => deployBundle(bundle, context, { typeCheck: true, record: true, ...(checked === undefined ? {} : { checked }) }));
+      if (!deployed.ok) throw existing && !engine.getRuntime(channelId) ? leftOff(deployed.error) : deployed.error;
+      return { channelId, state: await restoreState(channelId, priorState, deployed.value.state, context) };
     }));
   }
 

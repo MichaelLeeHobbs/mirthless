@@ -74,7 +74,9 @@ The destination is the outbound side — where transformed messages go.
    A redeploy of a running channel checks the new version first, so one with a setting,
    script or data type setting that deploy refuses leaves the running channel as it is.
    A deploy script that fails, or a port the new version cannot open, is found only after
-   the running version has stopped.
+   the running version has stopped, and that version is not brought back. The error says
+   whether the channel is now undeployed or stopped: it receives nothing until you fix the
+   cause and deploy or start it.
 
 ## 6. Send a test message
 

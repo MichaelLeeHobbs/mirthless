@@ -106,6 +106,21 @@ describeIntegration('A refused redeploy leaves the running channel running (#480
     });
   });
 
+  it('leaves the channel off, says so, and runs the old version after a restart, when the deploy script of the new one fails (#503)', async () => {
+    const id = await runningChannel();
+    await save(id, { scripts: { deploy: "throw new Error('no table');" } });
+
+    const redeployed = await deployment.DeploymentService.redeploy(id, actor);
+
+    expect(redeployed.error).toHaveProperty('code', 'INVALID_INPUT');
+    expect(redeployed.error?.message).toContain('The channel is now undeployed and receives nothing');
+    expect(redeployed.error?.message).toContain('no table');
+    expect(engineMod.getEngine().getRuntime(id)).toBeUndefined();
+
+    await deployment.DeploymentService.autoDeployChannels();
+    expect(unwrap(await deployment.DeploymentService.getStatus(id)).state).toBe('STARTED');
+  });
+
   it('redeploys a setting whose configuration map reference resolves to a value it takes', async () => {
     const id = await runningChannel();
     unwrap(await configMap.ConfigMapService.upsert(category, 'interval', '600000'));
