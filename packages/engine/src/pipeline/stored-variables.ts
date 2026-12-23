@@ -13,7 +13,7 @@ export interface DestinationMaps {
   readonly responseMap: Readonly<Record<string, unknown>>;
 }
 
-/** The maps stored for a destination's response transformer (`CONTENT_TYPE.DESTINATION_MAPS`). Undefined when none were. */
+/** The maps stored for a destination's own script and its response transformer (`CONTENT_TYPE.DESTINATION_MAPS`). Undefined when none were. */
 export function parseStoredMaps(stored: string | null): DestinationMaps | undefined | 'INVALID' {
   if (stored === null) return undefined;
   const value = parsed(stored);

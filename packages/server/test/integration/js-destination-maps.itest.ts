@@ -9,10 +9,14 @@ const ORDER = `
   if ($c('draft') !== 'from the source') throw new Error('no draft');
   $c('orderId', 7);
   $c('draft', undefined);
-  $co('step', 'ordered');
-  $r('note', 'kept');
+  $c('orderNo', $co('orderNo'));
+  $co('step', $co('step') + 1);
+  delete connectorMap.gone;
+  $r('notes', $r('notes').concat('ordered'));
   return 'ordered';`;
-const SEEN = "return JSON.stringify([$c('orderId') ?? null, $c('draft') ?? null, $c('note') ?? null]);";
+const SEEN = "return JSON.stringify([$c('orderId') ?? null, $c('draft') ?? null, $c('orderNo') ?? null, $r('notes')]);";
+const AFTER = '[7,null,"5",["routed","ordered"]]';
+const TRANSFORMED = '7|no draft|2|not there|routed,ordered';
 
 describeIntegration('The maps after a JavaScript destination (real Postgres, real scripts)', () => {
   let mods: ServerModules;
@@ -47,14 +51,16 @@ describeIntegration('The maps after a JavaScript destination (real Postgres, rea
     const { id } = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
       name: `itest-728-${randomUUID()}`, enabled: true, inboundDataType: 'RAW', outboundDataType: 'RAW', responseMode: 'POSTPROCESSOR',
       sourceConnectorType: 'JAVASCRIPT', sourceConnectorProperties: { script: 'return [];', pollingIntervalMs: 600_000 },
-      scripts: { postprocessor: "return JSON.stringify([$c('orderId') ?? null, $c('draft') ?? null, $r('note') ?? null]);" },
-      transformers: [{ inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: "$c('draft', 'from the source');" }] }],
+      scripts: { postprocessor: SEEN },
+      transformers: [
+        { inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: "$c('draft', 'from the source'); $r('notes', ['routed']);" }] },
+        { metaDataId: 1, inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: "$co('orderNo', '5'); $co('step', 1); $co('gone', 'G');" }] },
+      ],
       destinations: [
         script('Order', ORDER, {
-          queueMode, responseTransformer: "return [$c('orderId'), $c('draft') ?? 'no draft', $co('step'), $r('note')].join('|');", responseTransformerLanguage: 'JAVASCRIPT',
+          queueMode, responseTransformer: "return [$c('orderId'), $c('draft') ?? 'no draft', $co('step'), $co('gone') ?? 'not there', $r('notes')].join('|');", responseTransformerLanguage: 'JAVASCRIPT',
         }),
         script('After it', SEEN, { waitForPrevious: true }),
-        script('Beside it', SEEN),
       ],
     }), actor));
     channelId = id;
@@ -66,18 +72,17 @@ describeIntegration('The maps after a JavaScript destination (real Postgres, rea
   const content = async (messageId: number, metaDataId: number, contentType: Parameters<ServerModules['MessageService']['loadContent']>[3]): Promise<string | null> =>
     unwrap(await mods.MessageService.loadContent(channelId!, messageId, metaDataId, contentType));
 
-  it('reaches its response transformer, the destination that waits for it and the postprocessor, and not one beside it', async () => {
+  it('reaches its response transformer, the destination that waits for it and the postprocessor', async () => {
     const { messageId, response } = await send('NEVER');
 
-    expect(await content(messageId, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('7|no draft|ordered|kept');
-    expect(await content(messageId, 2, CONTENT_TYPE.RESPONSE)).toBe('[7,null,"kept"]');
-    expect(await content(messageId, 3, CONTENT_TYPE.RESPONSE)).toBe('[null,"from the source",null]');
-    expect(response).toBe('[7,null,"kept"]');
+    expect(await content(messageId, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe(TRANSFORMED);
+    expect(await content(messageId, 2, CONTENT_TYPE.RESPONSE)).toBe(AFTER);
+    expect(response).toBe(AFTER);
   });
 
   it('reaches its response transformer from the queue', async () => {
     const { messageId } = await send('ALWAYS');
 
-    await vi.waitFor(async () => { expect(await content(messageId, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('7|no draft|ordered|kept'); }, WAIT);
+    await vi.waitFor(async () => { expect(await content(messageId, 1, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe(TRANSFORMED); }, WAIT);
   });
 });

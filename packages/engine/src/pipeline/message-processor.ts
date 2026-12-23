@@ -55,6 +55,8 @@ export interface DestinationConfig {
   readonly waitForPrevious?: boolean | undefined;
   /** Sent instead of the transformed message, with `${...}` references filled. */
   readonly template?: string | undefined;
+  /** Its connector runs a script, which gets the maps of the message apart, as every other script does (D-544). */
+  readonly runsScript?: boolean | undefined;
 }
 
 export function groupDestinationChains(
@@ -83,6 +85,8 @@ export type SendToDestination = (
   signal: AbortSignal,
   correlationId?: string,
   variables?: Readonly<Record<string, unknown>>,
+  /** Only from the pipeline, for a destination that runs a script. A later send reads them from the store. */
+  maps?: DestinationMaps,
 ) => Promise<Result<DestinationResponse>>;
 
 /** The message variables that sending this content to the destination looks up. */
@@ -792,6 +796,7 @@ export class MessageProcessor {
       const sendResult = await this.sendFn(
         dest.metaDataId, messageId, destContent, signal, correlationId,
         Object.keys(variables).length > 0 ? variables : undefined,
+        ...(dest.runsScript ? [destMaps] : []),
       );
 
       if (!sendResult.ok) {
@@ -1037,8 +1042,8 @@ export class MessageProcessor {
    * later, from the store, when the message's maps are gone. A destination that
    * never queues gets them from memory. An empty set is kept only for one that
    * uses variables, whose later send must tell none from none kept.
-   * For a response transformer the maps are kept apart, as the script reads them,
-   * whatever the queue mode: crash recovery delivers for each (D-494).
+   * The maps are kept apart too for a script that reads them so: that of a destination that runs one,
+   * and a response transformer, whatever the queue mode: crash recovery delivers for each (D-494).
    */
   private async storeVariables(
     messageId: number, dest: DestinationConfig, variables: Readonly<Record<string, unknown>>, content: string, maps: DestinationMaps,
@@ -1049,7 +1054,7 @@ export class MessageProcessor {
       && (Object.keys(variables).length > 0 || (this.config.variablesUsed?.(dest.metaDataId, messageId, content) ?? []).length > 0);
     const written = await Promise.all([
       ...(kept ? [store(CONTENT_TYPE.CHANNEL_MAP, variables)] : []),
-      ...((dest.scripts.responseTransformerReads ?? []).length > 0
+      ...((dest.scripts.responseTransformerReads ?? []).length > 0 || (kept && dest.runsScript)
         ? [store(CONTENT_TYPE.DESTINATION_MAPS, { channelMap: maps.channelMap, connectorMap: maps.connectorMap, responseMap: maps.responseMap })]
         : []),
     ]);

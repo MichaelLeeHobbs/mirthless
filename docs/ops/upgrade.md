@@ -1118,7 +1118,9 @@ A script that gives `NaN`, `Infinity` or a date that is not valid to `httpFetch`
 
 ## What a JavaScript destination's script changes in the maps is kept (D-544, #728)
 
-The changes that the script of a JavaScript destination makes to the channel, connector and response maps were lost when it ended. They now reach the destination's response transformer, the destinations that wait for it and the postprocessor, as in Mirth. Look for such a script that sets or deletes an entry under a name that one of those reads: that one now gets the new value.
+The script of a JavaScript destination now has the three maps of its message, as every other script does. It had the entries of all three in `channelMap`, and `connectorMap` and `responseMap` were empty. In such a script, read an entry of the connector map with `$co` and one of the response map with `$r`; `$` still finds an entry in any map.
+
+What the script changes in the maps was lost when it ended. It now reaches the destination's response transformer, and the changes to the channel and response maps also reach the destinations that wait for it and the postprocessor, as in Mirth. Look for such a script that sets or deletes an entry that one of those reads.
 
 ## Standard upgrade (Docker)
 
