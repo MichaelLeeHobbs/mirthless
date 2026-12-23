@@ -4,6 +4,7 @@ import { EARLIER_ANSWER } from '../../pipeline/answer-fault.js';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { DestinationRedispatcher, type RedispatchConfig } from '../destination-redispatcher.js';
 import type { DestinationConfig, MessageStore } from '../../pipeline/message-processor.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const CHANNEL_ID = '00000000-0000-0000-0000-000000000001';
 const DESTINATION = 2;
@@ -344,7 +345,7 @@ describe('DestinationRedispatcher', () => {
         signal.addEventListener('abort', () => { resolve(fail('Send aborted')); });
       }));
       const done = redispatch(queueMode);
-      await vi.waitFor(() => { expect(send).toHaveBeenCalledOnce(); });
+      await vi.waitFor(() => { expect(send).toHaveBeenCalledOnce(); }, UNIT_WAIT);
 
       halt.abort();
 

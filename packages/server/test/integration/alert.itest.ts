@@ -31,18 +31,18 @@ describeIntegration('AlertService triggers (real Postgres)', () => {
   it('stores and reads back a NO_MESSAGES trigger', async () => {
     const alert = unwrap(await AlertService.create({
       ...base, name: `itest-silence-${Math.random().toString(36).slice(2)}`,
-      trigger: { type: 'NO_MESSAGES', windowMinutes: 30 },
+      trigger: { type: 'NO_MESSAGES', windowMinutes: 30, activeHours: null },
     }));
     created.push(alert.id);
 
     const detail = unwrap(await AlertService.getById(alert.id));
-    expect(detail.trigger).toEqual({ type: 'NO_MESSAGES', errorTypes: [], regex: null, windowMinutes: 30 });
+    expect(detail.trigger).toEqual({ type: 'NO_MESSAGES', windowMinutes: 30, activeHours: null });
   });
 
   it('switches an alert from NO_MESSAGES to CHANNEL_ERROR', async () => {
     const alert = unwrap(await AlertService.create({
       ...base, name: `itest-switch-${Math.random().toString(36).slice(2)}`,
-      trigger: { type: 'NO_MESSAGES', windowMinutes: 5 },
+      trigger: { type: 'NO_MESSAGES', windowMinutes: 5, activeHours: null },
     }));
     created.push(alert.id);
 
@@ -52,7 +52,7 @@ describeIntegration('AlertService triggers (real Postgres)', () => {
     }));
 
     const detail = unwrap(await AlertService.getById(alert.id));
-    expect(detail.trigger).toEqual({ type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: 'timeout', windowMinutes: null });
+    expect(detail.trigger).toEqual({ type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: 'timeout' });
   });
 
   it.each([true, false])('API-CHG-01: refuses a save made before someone switched the alert to enabled %s, and keeps the switch', async (enabled) => {

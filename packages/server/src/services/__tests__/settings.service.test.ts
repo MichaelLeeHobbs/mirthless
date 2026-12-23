@@ -257,6 +257,14 @@ describe('SettingsService', () => {
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
+  it.each([['9', false], ['3601', false], ['30.5', false], ['soon', false], ['10', true], ['3600', true], ['', true]])('takes "%s" seconds between two checks of the queues: %s', async (value, taken) => {
+    mockTransaction.mockClear();
+    const saved = await SettingsService.upsert({ key: 'alerts.queue_check_seconds', value });
+
+    expect(saved.error?.code === 'INVALID_INPUT').toBe(!taken);
+    expect(mockTransaction).toHaveBeenCalledTimes(taken ? 1 : 0);
+  });
+
   describe('bulkUpsert', () => {
     it('upserts multiple settings in transaction', async () => {
       const row1 = makeSettingRow();

@@ -14,6 +14,7 @@ import {
   type DcmtkAssociationData,
   type ReceiverFactory,
 } from '../dicom-receiver.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 function makeConfig(overrides?: Partial<DicomReceiverConfig>): DicomReceiverConfig {
   return {
@@ -222,7 +223,7 @@ describe('DicomReceiver PER_FILE dispatch', () => {
 
     await vi.waitFor(() => {
       expect(dispatcher).toHaveBeenCalledTimes(1);
-    });
+    }, UNIT_WAIT);
 
     const raw = (dispatcher as ReturnType<typeof vi.fn>).mock.calls[0]![0] as RawMessage;
     expect(raw.content).toBe('/data/dicom/assoc-1/image.dcm');
@@ -278,7 +279,7 @@ describe('DicomReceiver PER_ASSOCIATION dispatch', () => {
 
     await vi.waitFor(() => {
       expect(dispatcher).toHaveBeenCalledTimes(1);
-    });
+    }, UNIT_WAIT);
 
     const raw = (dispatcher as ReturnType<typeof vi.fn>).mock.calls[0]![0] as RawMessage;
     const files = JSON.parse(raw.content) as string[];

@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import { FAKED_TIMERS } from './test/fake-timers.js';
-import { UNIT_LIMIT_MS, UNIT_WAIT_MS } from './test/time-budgets.js';
+import { UNIT_LIMIT_MS, UNIT_WAIT_MS } from '../test-limits.js';
 
 export default defineConfig({
   test: {

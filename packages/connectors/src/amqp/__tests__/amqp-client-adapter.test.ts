@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { nestedTables, nestedTablesJson } from '../../__fixtures__/nested-headers.js';
 import { makeMockLogger } from '../../__fixtures__/mock-logger.js';
 import type { AmqpDelivery } from '../amqp-client.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 class FakeChannel extends EventEmitter {
   constructor(private readonly onClose: () => void) { super(); }
@@ -137,12 +138,12 @@ describe('consumeAmqp', () => {
     });
 
     // amqplib closes the channel when its consume callback throws.
-    await vi.waitFor(() => { expect(lastModel().channel.consumer).toBeTypeOf('function'); });
+    await vi.waitFor(() => { expect(lastModel().channel.consumer).toBeTypeOf('function'); }, UNIT_WAIT);
     const channel = lastModel().channel;
     expect(() => channel.consumer?.(message('deep', { site: 'north', x: nestedTables(5_000) }))).not.toThrow();
     channel.consumer?.(message('behind', { site: 'south' }));
 
-    await vi.waitFor(() => { expect(channel.calls.filter(([name]) => name === 'ack')).toHaveLength(2); });
+    await vi.waitFor(() => { expect(channel.calls.filter(([name]) => name === 'ack')).toHaveLength(2); }, UNIT_WAIT);
     expect(offered).toEqual([
       { content: 'deep', headers: { site: 'north', x: nestedTablesJson(5_000) } },
       { content: 'behind', headers: { site: 'south' } },

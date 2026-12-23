@@ -33,7 +33,7 @@ import { ChannelGroupService } from './channel-group.service.js';
 import { TagService } from './tag.service.js';
 import { GlobalMapService } from './global-map.service.js';
 import { ConfigMapService } from './config-map.service.js';
-import { alertTriggerSchema, alertActionInputSchema, type AlertTriggerInput, type AlertActionInput } from '@galvanigraph/core-models';
+import { alertTriggerSchema, alertActionInputSchema, type AlertActionInput } from '@galvanigraph/core-models';
 import {
   channelDependencies,
   channelGroupMembers,
@@ -168,12 +168,7 @@ export class ServerBackupService {
           name: a.name,
           description: a.description,
           enabled: a.enabled,
-          trigger: {
-            type: a.trigger.type,
-            errorTypes: [...a.trigger.errorTypes],
-            regex: a.trigger.regex,
-            windowMinutes: a.trigger.windowMinutes,
-          },
+          trigger: a.trigger,
           channelIds: [...a.channelIds],
           actions: a.actions.map((act) => ({
             actionType: act.actionType,
@@ -547,13 +542,6 @@ async function restoreGlobalScripts(
   return { section: 'globalScripts', created: 0, updated, skipped: 0, errors };
 }
 
-/** Validated so a malformed entry fails that alert's restore instead of saving a broken trigger. */
-function restoreAlertTrigger(t: ServerBackup['alerts'][number]['trigger']): AlertTriggerInput {
-  return alertTriggerSchema.parse(t.type === 'NO_MESSAGES'
-    ? { type: 'NO_MESSAGES', windowMinutes: t.windowMinutes }
-    : { type: t.type, errorTypes: t.errorTypes, regex: t.regex });
-}
-
 function restoreAlertAction(a: ServerBackup['alerts'][number]['actions'][number]): AlertActionInput {
   return alertActionInputSchema.parse(a.actionType === 'CHANNEL'
     ? { type: 'CHANNEL', channelId: a.properties?.['channelId'], recipients: a.recipients }
@@ -576,7 +564,7 @@ async function restoreAlerts(
         name: item.name,
         description: item.description ?? '',
         enabled: item.enabled,
-        trigger: restoreAlertTrigger(item.trigger),
+        trigger: alertTriggerSchema.parse(item.trigger),
         channelIds: item.channelIds,
         actions: item.actions.map(restoreAlertAction),
         subjectTemplate: item.subjectTemplate,
