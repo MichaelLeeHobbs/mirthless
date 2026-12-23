@@ -5,10 +5,17 @@ run inside a sandbox for each message. This reference documents the surface **ac
 exposed** to your scripts, sourced from `packages/engine/src/sandbox/sandbox-executor.ts`,
 `sandbox-context.ts`, and `bridge-functions.ts`.
 
-> **Execution model.** Scripts run under `VmSandboxExecutor`, a `node:vm`-based sandbox.
+> **Execution model.** Scripts run in a `node:vm`-based sandbox, in processes of their own beside the server.
 > Your code is wrapped in a `'use strict'` IIFE and executed with a timeout. The value you
 > `return` becomes the script result (a filter returns a boolean; a transformer typically
 > mutates `msg`/`tmp` and the maps).
+>
+> A script that loops, uses too much memory or crashes costs its own message and leaves the other channels alone:
+>
+> - One that reaches the channel's script timeout fails, and its message is an ERROR. One that does not stop then is ended 5 seconds later.
+> - One that uses more memory than the server allows for scripts is ended, and its message is an ERROR. Unless `SCRIPT_MEMORY_LIMIT_MB` is set, the limit is a quarter of the server's memory, between 256 and 1,024 MB.
+> - What a script leaves in its message, its maps and what it returns may take 256 MB of the server's memory together: about 130 million characters of text, or 5 million small values in lists. A server with less than 3 GB of memory for its own data allows less, and the error says how much. A script may wait for 10,000 calls at once (`dbQuery`, `httpFetch` and the like), which may take as much together.
+> - A script that was ended may have sent something before, so no queue tries its message again. Look at what it did, then reprocess the message yourself.
 >
 > Channel scripts are isolated on a best-effort basis. The sandbox blocks accidental and casual access to the host, but it is not a security boundary. Treat anyone who can create or edit a channel, code template or global script as able to run code on the GalvaniGraph server.
 >
@@ -129,7 +136,7 @@ A step that cannot set its field fails the message. It never leaves the field ou
 - A script that changes nothing passes the original bytes through.
 >
 > Design doc `docs/design/04` describes the original `isolated-vm` plan and says so at the
-> top. The engine uses `node:vm` (`VmSandboxExecutor`). Treat this page as current.
+> top. The engine uses `node:vm`. Treat this page as current.
 
 ## Message data
 
@@ -139,7 +146,7 @@ A step that cannot set its field fails the message. It never leaves the field ou
 | `tmp` | object/string | In a filter or transformer with an [outbound template](#outbound-templates), the message made from it. Everywhere else it is `msg`. |
 | `rawData` | string | The original raw content string. |
 
-A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement.
+A channel whose response mode is `POSTPROCESSOR` answers the sender with whatever the postprocessor returns: a string as it is, a parsed HL7 or X12 message (`msg`, or one from `parseHL7`) as its text, any other object as JSON. When it returns nothing, the source connector falls back to its own acknowledgement. For an HTTP source any script can also choose [the status and the headers of the answer](connector-reference.md#a-status-and-headers-of-your-own).
 
 ### Outbound templates
 
@@ -200,10 +207,10 @@ down the list decides.
 
 | Global | Access | Scope |
 |---|---|---|
-| `sourceMap` | read-only (frozen) | Changing an entry or replacing the map throws, `$s(key, value)` too; put a value of your own in `channelMap`. (A change inside an object that an entry holds does not throw, and is gone when the script ends.) Set by the source connector for this message. For one that a script of another channel sent with `routeMessage`, it is `{ connectorType: 'SCRIPT', channelHops }`, whatever the source of this channel is (but always empty in the script of a JavaScript destination); `channelHops` is how many times the message has gone from channel to channel. |
+| `sourceMap` | read-only (frozen) | Changing an entry or replacing the map throws, `$s(key, value)` too; put a value of your own in `channelMap`. (A change inside an object that an entry holds does not throw, and is gone when the script ends.) Set by the source connector for this message; [an HTTP source](connector-reference.md#http-what-it-does) has the method, path, headers and query parameters there. For one that a script of another channel sent with `routeMessage`, it is `{ connectorType: 'SCRIPT', channelHops }`, whatever the source of this channel is (but always empty in the script of a JavaScript destination); `channelHops` is how many times the message has gone from channel to channel. |
 | `channelMap` | read/write | Per message: from the source to every destination and the postprocessor. |
 | `connectorMap` | read/write | Per-destination scope. |
-| `responseMap` | read/write | Response values (available in the postprocessor). A destination that delivered has an entry under its name, `{ status, content }`, with `charsetError` when [bytes of the answer could not be read](connector-reference.md#answers-that-could-not-be-read-as-they-were-sent). |
+| `responseMap` | read/write | Response values (available in the postprocessor). A destination that delivered has an entry under its name, `{ status, content }`, with `charsetError` when [bytes of the answer could not be read](connector-reference.md#answers-that-could-not-be-read-as-they-were-sent), and with `statusCode` and `headers` for [an answer over HTTP](connector-reference.md#the-status-and-headers-of-an-answer). |
 | `globalChannelMap` | read/write | Per-channel, persists across messages within a deployment. |
 | `globalMap` | read/write | Global across all channels; flushed to the database. |
 | `configMap` | read-only (frozen) | Configuration values loaded at deploy time. Writing throws (strict mode). |

@@ -42,6 +42,7 @@ version you run is the commit you have checked out. Tag or pin that commit.
    - `SCRIPT_HTTP_ALLOWED_HOSTS` (optional): internal hosts channel scripts may call with
      `httpFetch`, comma separated, for example `lis.hospital.local,10.20.0.15`. Without it
      scripts can reach public addresses only.
+   - `SCRIPT_MEMORY_LIMIT_MB` (optional, at least 128): how many megabytes the scripts of one process may use before the process is ended. Without it, a quarter of the memory of the container or computer, between 256 and 1,024. See [Scripts run in processes of their own](resource-and-observability.md#scripts-run-in-processes-of-their-own).
    - `FILE_CONNECTOR_ROOTS` (optional): the directories File sources and File destinations may
      use, and DICOM Listeners may store files in and DICOM Senders may send from, as absolute
      paths inside the server container, comma separated, for example

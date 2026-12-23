@@ -12,15 +12,18 @@ import {
   CHANNEL_READER, NO_QUEUE, convertChannel, destinationSettings as sent, expectHeld, expectWarned, sourceSettings as answered, xml,
 } from '../../../test/mirth-channel.js';
 
+const BINARY_TYPES = 'application/.*(?<!json|xml)$|image/.*|video/.*|audio/.*';
+
 /** Mirth's defaults for a new HTTP Sender and HTTP Listener, which a test changes by name. */
 const SENDER: Readonly<Record<string, string>> = {
   host: 'http://partner.example/in', useProxyServer: 'false', proxyAddress: '', proxyPort: '', method: 'post', headers: '', parameters: '',
   useHeadersVariable: 'false', headersVariable: '', useParametersVariable: 'false', parametersVariable: '',
   responseXmlBody: 'false', responseParseMultipart: 'true', responseIncludeMetadata: 'false', multipart: 'false',
   useAuthentication: 'false', content: '${message.encodedData}', contentType: 'text/plain', dataTypeBinary: 'false', charset: 'UTF-8', socketTimeout: '30000',
+  responseBinaryMimeTypes: BINARY_TYPES.replace('<', '&lt;'), responseBinaryMimeTypesRegex: 'true',
 };
 const LISTENER: Readonly<Record<string, string>> = {
-  xmlBody: 'false', parseMultipart: 'true', includeMetadata: 'false', binaryMimeTypes: '', responseContentType: 'text/plain', responseDataTypeBinary: 'false',
+  xmlBody: 'false', parseMultipart: 'true', includeMetadata: 'false', binaryMimeTypes: BINARY_TYPES.replace('<', '&lt;'), binaryMimeTypesRegex: 'true', responseContentType: 'text/plain', responseDataTypeBinary: 'false',
   responseStatusCode: '', responseHeaders: '', responseHeadersVariable: '', useResponseHeadersVariable: 'false', charset: 'UTF-8', contextPath: '', timeout: '30000', staticResources: '',
 };
 
@@ -47,7 +50,34 @@ describe('an HTTP Sender', () => {
   it('with Mirth\'s defaults says in its Content-Type that it sends UTF-8, as Mirth does, and warns about nothing', () => {
     const result = sender();
     expect(result).toMatchObject({ warnings: [], holds: {} });
-    expect(sent(result)).toEqual({ url: 'http://partner.example/in', method: 'POST', headers: {}, parameters: {}, contentType: 'text/plain; charset=UTF-8', responseTimeout: 30000 });
+    expect(sent(result)).toEqual({ url: 'http://partner.example/in', method: 'POST', headers: {}, parameters: {}, contentType: 'text/plain; charset=UTF-8', responseTimeout: 30000, responseBinaryContentTypes: BINARY_TYPES });
+    expect(validateConnectorProperties('HTTP', 'destination', sent(result)).ok).toBe(true);
+  });
+
+  it('that decodes its content from base64 does so here, and says what becomes of content that is none', () => {
+    const result = sender({ contentType: 'application/pdf', dataTypeBinary: 'true' });
+    expect(result.holds).toEqual({});
+    expectWarned(result, 'makes such a message an ERROR');
+    expect(sent(result)).toMatchObject({ binary: true, contentType: 'application/pdf' });
+    expect(validateConnectorProperties('HTTP', 'destination', sent(result)).ok).toBe(true);
+  });
+
+  it.each([
+    ['the start of each', 'application/pdf, image/ ,', 'false', '(?:application/pdf|image/).*'],
+    ['a start with a character of patterns', 'application/a+b', 'false', '(?:application/a\\+b).*'],
+    ['a pattern', 'image/\\w+', 'true', 'image/\\w+'],
+    ['none', '', 'true', undefined],
+  ])('keeps answers of its binary types as base64: %s', (_what, responseBinaryMimeTypes, responseBinaryMimeTypesRegex, pattern) => {
+    const result = sender({ responseBinaryMimeTypes, responseBinaryMimeTypesRegex });
+    expect(result.warnings).toEqual([]);
+    expect(sent(result)['responseBinaryContentTypes']).toBe(pattern);
+  });
+
+  it.each([['image/\\p{Alpha}+', 'means something else in Java'], ['${types}', 'filled in Mirth'], ['$types', 'filled in Mirth'], ['$!{types}', 'filled in Mirth'], ['image/(', 'does not compile here']])('says that it reads binary answers as text when the pattern cannot be carried: %s', (responseBinaryMimeTypes, why) => {
+    const result = sender({ responseBinaryMimeTypes });
+    expectWarned(result, 'reads them as text until responseBinaryContentTypes is set');
+    expectWarned(result, why);
+    expect(sent(result)).not.toHaveProperty('responseBinaryContentTypes');
   });
 
   it.each([
@@ -61,7 +91,6 @@ describe('an HTTP Sender', () => {
 
   it.each([
     ['a multipart form', { multipart: 'true' }, 'as a file of a multipart form'],
-    ['content it decodes from base64', { dataTypeBinary: 'true' }, 'decodes its content from base64'],
     ['its parameters as a form', { contentType: 'application/x-www-form-urlencoded', parameters: table(['id', '1']) }, 'sends its parameters as the body'],
     ['another charset', { charset: 'windows-1252' }, 'writes windows-1252'],
     ['the charset its Content-Type names', { contentType: 'text/xml; charset=ISO-8859-1' }, 'writes ISO-8859-1'],
@@ -77,13 +106,14 @@ describe('an HTTP Sender', () => {
     expect(sent(sender({ contentType: 'text/xml; charset=utf-8;' }))['contentType']).toBe('text/xml; charset=UTF-8');
   });
 
-  it('leaves the Content-Type of binary content, and one a message fills, as written', () => {
-    expect(sent(sender({ contentType: 'application/pdf', dataTypeBinary: 'true' }))['contentType']).toBe('application/pdf');
+  it('leaves a Content-Type that a message fills as written', () => {
     expect(sent(sender({ contentType: '${type}' }))['contentType']).toBe('${type}');
   });
 
   it.each(['get', 'delete'])('that sends no body with a %s is not held for how it would write one', (method) => {
-    expect(sender({ method, multipart: 'true', dataTypeBinary: 'true', charset: 'windows-1252' })).toMatchObject({ warnings: [], holds: {} });
+    const result = sender({ method, multipart: 'true', dataTypeBinary: 'true', charset: 'windows-1252' });
+    expect(result).toMatchObject({ warnings: [], holds: {} });
+    expect(sent(result)).not.toHaveProperty('binary');
   });
 
   it('sends no body with a DELETE, as in Mirth: with no template the message would go', () => {
@@ -142,12 +172,11 @@ describe('an HTTP Sender', () => {
 });
 
 describe('an HTTP Listener', () => {
-  it('with Mirth\'s defaults says in its answer\'s Content-Type that it is UTF-8, and that it takes one method', () => {
+  it('with Mirth\'s defaults says in its answer\'s Content-Type that it is UTF-8, and takes every method', () => {
     const result = listener();
     expect(result.holds).toEqual({});
-    expect(result.warnings).toHaveLength(2);
-    expect(answered(result)).toMatchObject({ responseContentType: 'text/plain; charset=UTF-8' });
-    expectWarned(result, 'takes only POST');
+    expect(result.warnings).toHaveLength(1);
+    expect(answered(result)).toMatchObject({ responseContentType: 'text/plain; charset=UTF-8', method: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] });
   });
 
   it('that gives the channel an XML document of the request holds it', () => {
@@ -163,29 +192,108 @@ describe('an HTTP Listener', () => {
   });
 
   it('says nothing of the XML settings while they are off', () => {
-    expect(listener({ includeMetadata: 'true' }).warnings).toHaveLength(2);
+    expect(listener({ includeMetadata: 'true' }).warnings).toHaveLength(1);
   });
 
-  it('whose answer is decoded from base64 holds the channel, unless it answers nothing', () => {
-    expectHeld(listener({ responseDataTypeBinary: 'true', responseContentType: 'application/pdf' }), 'decodes its answer from base64');
-    expect(answered(listener({ responseDataTypeBinary: 'true', responseContentType: 'application/pdf' }))['responseContentType']).toBe('application/pdf');
-    expect(listener({ responseDataTypeBinary: 'true' }, 'None').holds).toEqual({});
+  it('whose answer is decoded from base64 has it decoded here, unless it answers nothing', () => {
+    const result = listener({ responseDataTypeBinary: 'true', responseContentType: 'application/pdf' });
+    expect(result.holds).toEqual({});
+    expectWarned(result, 'answers 500 (errorStatusCode) to such a one');
+    expect(answered(result)).toMatchObject({ responseBinary: true, responseContentType: 'application/pdf' });
+    expect(validateConnectorProperties('HTTP', 'source', answered(result)).ok).toBe(true);
+    expect(answered(listener({ responseDataTypeBinary: 'true' }, 'None'))).not.toHaveProperty('responseBinary');
   });
 
-  it('whose status a message fills holds the channel: a caller told of a failure would be told 200', () => {
-    const result = listener({ responseStatusCode: '${status}' });
-    expectHeld(result, 'answers with the status ${status}');
+  it('keeps bodies of its binary types as base64, or says that it refuses them', () => {
+    expect(answered(listener())).toMatchObject({ binaryContentTypes: BINARY_TYPES });
+    expect(answered(listener({ binaryMimeTypes: '' }))).not.toHaveProperty('binaryContentTypes');
+    expectWarned(listener({ binaryMimeTypes: 'image/\\p{Alpha}+' }), 'refuses them (415) until binaryContentTypes is set');
+  });
+
+  it.each(['true', 'false'])('refuses binary bodies, and says so, when its binary types are filled in Mirth: regular expression %s', (binaryMimeTypesRegex) => {
+    const result = listener({ binaryMimeTypes: '$types', binaryMimeTypesRegex });
+    expectWarned(result, 'refuses them (415) until binaryContentTypes is set');
+    expect(answered(result)).not.toHaveProperty('binaryContentTypes');
+  });
+
+  it.each(['${status}', '$status', '$!{status}'])('whose status a message fills has it filled here: %s', (status) => {
+    const result = listener({ responseStatusCode: status });
+    expect(result.holds).toEqual({});
+    expectWarned(result, 'lost here when that script then throws');
+    expect(answered(result)).toMatchObject({ responseStatusCode: '${status}' });
+    expect(validateConnectorProperties('HTTP', 'source', answered(result)).ok).toBe(true);
+  });
+
+  it.each([['$http-status', '${http-status}'], ['${http-status}', '${http-status}'], ['${codes}[0]', '${codes}[0]']])('reads a hyphen as part of a name, as Mirth does: %s', (status, filled) => {
+    expect(answered(listener({ responseStatusCode: status }))).toMatchObject({ responseStatusCode: filled });
+  });
+
+  it('says that a message that failed never gets a status below 400', () => {
+    expectWarned(listener({ responseStatusCode: '${status}' }), 'For a message that failed, one below 400 is answered in Mirth, and GalvaniGraph answers 500');
+  });
+
+  it.each(["${maps.get('status')}", '$status.code', '$codes[0]', '#if($failed)500#end'])('whose status Mirth works out holds the channel: a caller told of a failure would be told 200: %s', (status) => {
+    const result = listener({ responseStatusCode: status });
+    expectHeld(result, `answers with the status ${status}`);
     expect(answered(result)).not.toHaveProperty('responseStatusCode');
   });
 
-  it('names the headers of its answer, never their values', () => {
-    const result = listener({ responseHeaders: table(['X-Key', 'secret'], ['Location', '/x']) });
-    expectWarned(result, 'the headers X-Key, Location');
-    expect(result.warnings.join()).not.toContain('secret');
+  it('with a status of its own says that Mirth gives it for a message that failed too', () => {
+    const result = listener({ responseStatusCode: '202' });
+    expect(answered(result)).toMatchObject({ responseStatusCode: 202 });
+    expectWarned(result, 'answers 202 in Mirth also when the message failed');
+  });
+
+  it('with a status of its own says nothing of that when it answers on receipt, before a message can fail', () => {
+    const result = listener({ responseStatusCode: '202' }, 'Auto-generate (Before processing)');
+    expect(answered(result)).toMatchObject({ responseStatusCode: 202 });
+    expect(result.warnings.join()).not.toContain('answers 202');
+  });
+
+  it('answers with its headers, and fills them', () => {
+    const result = listener({ responseHeaders: table(['X-Key', 'secret'], ['Location', '/orders/$id'], ['X-Cost', '$5']), responseContentType: '${type}' });
+    expect(result).toMatchObject({ holds: {}, warnings: [expect.stringContaining('415'), expect.stringContaining('let it say charset=UTF-8')] });
+    expect(answered(result)).toMatchObject({ responseHeaders: { 'Content-Type': '${type}', 'X-Key': 'secret', Location: '/orders/${id}', 'X-Cost': '$5' } });
+    expect(validateConnectorProperties('HTTP', 'source', answered(result)).ok).toBe(true);
+  });
+
+  it.each([['application/${type}', 'false', 2], ['text/${type}; charset=UTF-8', 'false', 1], ['application/${type}', 'true', 1]])('asks for the charset only in a Content-Type that has none: %s, binary %s', (responseContentType, responseDataTypeBinary, warnings) => {
+    expect(listener({ responseContentType, responseDataTypeBinary }, 'None').warnings).toHaveLength(warnings);
+  });
+
+  it('takes its headers from a map variable, and none of those Mirth ignores then', () => {
+    const result = listener({ useResponseHeadersVariable: 'true', responseHeadersVariable: 'hdrs', responseHeaders: table(['X-Old', 'unused']) });
+    expect(result.warnings).toHaveLength(1);
+    expect(answered(result)).toMatchObject({ responseHeadersVariable: 'hdrs' });
+    expect(answered(result)).not.toHaveProperty('responseHeaders');
   });
 
   it.each([
-    ['answer headers of a map variable', { useResponseHeadersVariable: 'true', responseHeadersVariable: 'hdrs', responseHeaders: table(['X-Old', 'unused']) }, 'the headers in the map variable "hdrs"'],
+    ['the server sets itself', table(['Content-Length', '7']), 'Content-Length'],
+    ['has a name that a message fills', table(['X-${name}', 'secret']), 'X-${name}'],
+    ['Mirth works out', table(['X-Date', "${date.get('yyyy')}secret"]), 'X-Date'],
+    ['cannot be joined into one', '<entry><string>Set-Cookie</string><list><string>a=secret</string><string>b=2</string></list></entry>', 'Set-Cookie'],
+  ])('leaves out a header that %s and names it, never its value', (_what, responseHeaders, name) => {
+    const result = listener({ responseHeaders });
+    expectWarned(result, `the header ${name}`);
+    expect(result.warnings.join()).not.toContain('secret');
+    expect(answered(result)).not.toHaveProperty('responseHeaders');
+  });
+
+  it('that answers on receipt leaves out what no script has set by then', () => {
+    const changed = { responseStatusCode: '${status}', responseContentType: '${type}', responseHeaders: table(['Location', '${id}'], ['X-Kept', 'yes']) };
+    const result = listener(changed, 'Auto-generate (Before processing)');
+    expect(result.holds).toEqual({});
+    expect(answered(result)).toMatchObject({ responseHeaders: { 'X-Kept': 'yes' } });
+    expect(answered(result)).not.toHaveProperty('responseStatusCode');
+    expectWarned(result, 'the status ${status}');
+    expectWarned(result, 'the header Location');
+    const byVariable = listener({ useResponseHeadersVariable: 'true', responseHeadersVariable: 'hdrs' }, 'Auto-generate (Before processing)');
+    expectWarned(byVariable, 'the headers in the map variable "hdrs"');
+    expect(answered(byVariable)).not.toHaveProperty('responseHeadersVariable');
+  });
+
+  it.each([
     ['another charset for its answer', { charset: 'windows-1252' }, 'answers in windows-1252'],
     ['the server\'s default charset for its answer', { charset: 'DEFAULT_ENCODING' }, 'answers in the Mirth server\'s default charset'],
     ['static resources', { staticResources: '<com.mirth.connect.connectors.http.HttpStaticResource><contextPath>/a</contextPath></com.mirth.connect.connectors.http.HttpStaticResource><com.mirth.connect.connectors.http.HttpStaticResource><contextPath>/b</contextPath></com.mirth.connect.connectors.http.HttpStaticResource>' }, 'serves static resources (/a, /b)'],
