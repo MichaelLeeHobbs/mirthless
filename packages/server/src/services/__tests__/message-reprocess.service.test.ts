@@ -72,8 +72,9 @@ function deployedChannel(state: string, processMessage: ReturnType<typeof vi.fn>
   return { runtime: { getState: () => state, runSignal }, processMessage, config: { destinations: [] }, missingInput: new Map() };
 }
 
-function mockRawContent(content: string | null): void {
-  const mockWhere = vi.fn().mockResolvedValue(content === null ? [] : [{ content }]);
+function mockRawContent(content: string | null, sourceMap?: string): void {
+  const rows = [{ contentType: 1, content }, { contentType: 9, content: sourceMap }].filter((row) => typeof row.content === 'string');
+  const mockWhere = vi.fn().mockResolvedValue(rows);
   const mockFrom = vi.fn().mockReturnValue({ where: mockWhere });
   mockSelect.mockReturnValue({ from: mockFrom } as never);
 }
@@ -108,6 +109,27 @@ describe('MessageReprocessService.reprocessMessage', () => {
       expect(result.value.newMessageId).toBe(42);
     }
     expect(processMessage).toHaveBeenCalledWith('MSH|^~\\&|...', { reprocessedFrom: 1, correlationId: 'corr-1' }, 1);
+  });
+
+  it('gives the new message the source map of the original, with a new count of hops (#756)', async () => {
+    mockRawContent('MSH|...', JSON.stringify({ connectorType: 'CHANNEL', sourceChannelId: 'ch-000', channelHops: 25, reprocessedFrom: 0, correlationId: 'corr-1' }));
+    const processMessage = vi.fn().mockResolvedValue({ ok: true, value: { messageId: 42, status: 'PROCESSED' }, error: null });
+    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
+
+    expect((await MessageReprocessService.reprocessMessage('ch-001', 1)).ok).toBe(true);
+
+    expect(processMessage).toHaveBeenCalledExactlyOnceWith('MSH|...', { connectorType: 'CHANNEL', sourceChannelId: 'ch-000', reprocessedFrom: 1, correlationId: 'corr-1' }, 1);
+  });
+
+  it.each(['DOE^JANE', '[]'])('reprocesses nothing when the stored source map cannot be read, and does not quote it (%s)', async (sourceMap) => {
+    mockRawContent('MSH|...', sourceMap);
+    const processMessage = vi.fn();
+    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
+
+    const result = await MessageReprocessService.reprocessMessage('ch-001', 1);
+
+    expect(result.error).toMatchObject({ code: 'CONFLICT', message: 'The source map stored for message 1 cannot be read. Without it a filter or a script could send the message somewhere else, so it was not reprocessed.' });
+    expect(processMessage).not.toHaveBeenCalled();
   });
 
   it('returns NOT_FOUND when no raw content exists', async () => {
@@ -218,7 +240,7 @@ describe('MessageReprocessService.reprocessMessage, when a destination needs a f
 
   it('is refused, and makes no message, when the file of what was sent is gone', async () => {
     deployed([pacs]);
-    mockSelectSequence([{ content: '/in/a.dcm' }], [{ metaDataId: 1, status: 'ERROR', content: '/in/a.dcm' }]);
+    mockSelectSequence([{ contentType: 1, content: '/in/a.dcm' }], [{ metaDataId: 1, status: 'ERROR', content: '/in/a.dcm' }]);
     mockMissingInput.mockResolvedValue('DICOM file 0123456789ab');
 
     const result = await MessageReprocessService.reprocessMessage('ch-001', 5);
@@ -229,7 +251,7 @@ describe('MessageReprocessService.reprocessMessage, when a destination needs a f
 
   it('goes by what the destination took, which a transformer may have changed', async () => {
     deployed([pacs]);
-    mockSelectSequence([{ content: '/in/a.dcm' }], [{ metaDataId: 1, status: 'SENT', content: '/archive/a.dcm' }]);
+    mockSelectSequence([{ contentType: 1, content: '/in/a.dcm' }], [{ metaDataId: 1, status: 'SENT', content: '/archive/a.dcm' }]);
 
     expect((await MessageReprocessService.reprocessMessage('ch-001', 5)).ok).toBe(true);
     expect(mockMissingInput).toHaveBeenCalledExactlyOnceWith('/archive/a.dcm');
@@ -241,7 +263,7 @@ describe('MessageReprocessService.reprocessMessage, when a destination needs a f
     ['the destination is newer than the message', []],
   ])('goes by the raw content when %s and nothing changes it on its way', async (_case, before) => {
     deployed([pacs], true);
-    mockSelectSequence([{ content: '/in/a.dcm' }], before);
+    mockSelectSequence([{ contentType: 1, content: '/in/a.dcm' }], before);
 
     expect((await MessageReprocessService.reprocessMessage('ch-001', 5)).ok).toBe(true);
     expect(mockMissingInput).toHaveBeenCalledExactlyOnceWith('/in/a.dcm');
@@ -253,7 +275,7 @@ describe('MessageReprocessService.reprocessMessage, when a destination needs a f
     ['that was never sent the path a script makes', [{ metaDataId: 1, status: 'FILTERED', content: null }]],
   ])('is not refused for a destination %s', async (_case, before) => {
     deployed([pacs]);
-    mockSelectSequence([{ content: '/in/a.dcm' }], before);
+    mockSelectSequence([{ contentType: 1, content: '/in/a.dcm' }], before);
     mockMissingInput.mockResolvedValue('DICOM file 0123456789ab');
 
     expect((await MessageReprocessService.reprocessMessage('ch-001', 5)).ok).toBe(true);
@@ -264,7 +286,7 @@ describe('MessageReprocessService.reprocessMessage, when a destination needs a f
     ['needs no file', { ...pacs, metaDataId: 2 }],
   ])('asks nothing about a destination that %s', async (_case, destination) => {
     deployed([destination]);
-    mockSelectSequence([{ content: '/in/a.dcm' }]);
+    mockSelectSequence([{ contentType: 1, content: '/in/a.dcm' }]);
     mockMissingInput.mockResolvedValue('DICOM file 0123456789ab');
 
     expect((await MessageReprocessService.reprocessMessage('ch-001', 5)).ok).toBe(true);
@@ -364,7 +386,7 @@ describe('MessageReprocessService.bulkReprocess', () => {
 
   it('records a per-item error without aborting the batch (partial success)', async () => {
     // First message has raw content; second does not (NOT_FOUND).
-    mockSelectSequence([{ content: 'MSH|raw' }], []);
+    mockSelectSequence([{ contentType: 1, content: 'MSH|raw' }], []);
     const processMessage = vi.fn().mockResolvedValue({ ok: true, value: { messageId: 100, status: 'PROCESSED' }, error: null });
     mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
 
