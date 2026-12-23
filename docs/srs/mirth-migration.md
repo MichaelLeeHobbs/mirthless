@@ -100,14 +100,20 @@ What a Mirth Connect channel export or server backup becomes when it is imported
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| MIG-SCR-01 | The system shall import every script exactly as Mirth held it, a JavaScript Reader's or Writer's included, except Mirth's default scripts that do nothing, which it leaves out; it shall rewrite one only as MIG-SCR-03 allows. | P1 | Test | Proposed |
-| MIG-SCR-02 | The preview shall name, per channel and per code template, each Mirth-only construct that any script the import brings in uses (channel, filter, transformer, response, connector, global and code template scripts), with what to use instead. | P1 | Test | Proposed |
-| MIG-SCR-03 | The import may turn a Mirth script into a draft script in the system's own API; a channel with a draft shall stay disabled until a person has accepted each one, and the script as Mirth held it shall stay readable beside its draft until then. | P2 | Test | Proposed |
+| MIG-SCR-01 | The system shall import every script exactly as Mirth held it, a JavaScript Reader's or Writer's included, except Mirth's default scripts that do nothing, which it leaves out; it shall rewrite one only as MIG-SCR-03 allows, and keep the text that Mirth held beside it. | P1 | Test | Proposed |
+| MIG-SCR-02 | The preview shall name each script it makes a draft of, with the number of pieces left to write, and per code template and global script each Mirth-only construct it uses, with what to use instead. | P1 | Test | Proposed |
+| MIG-SCR-03 | The import may turn a Mirth script into a draft script in the system's own API; a channel shall be neither enabled nor deployed while a script that would run is a draft that no person has accepted, and the script as Mirth held it shall stay readable beside its draft until then. | P2 | Test | Proposed |
+| MIG-SCR-05 | A draft shall do what the Mirth script does. A piece whose meaning is not certain shall be marked in its place with Mirth's text and what to use instead, and shall stop the script if it runs; a known difference for some messages shall be listed in the draft. | P1 | Test | Proposed |
+| MIG-SCR-06 | When a save turns a draft into a script in use, the system shall record who did so, when, and for which script of which channel. | P1 | Test | Proposed |
+| MIG-SCR-07 | When a channel is imported again over itself, the system shall keep a script that a person accepted or changed, as long as the Mirth script it was made from is the same. | P2 | Test | Proposed |
 | MIG-SCR-04 | When a script or code template that an import brings in uses local dates or times, the preview shall name the time zone they are read and written in here, and how to set that of the Mirth server. | P1 | Test | Proposed |
 
 - MIG-SCR-01: source: D-244, with the half that rejected rewriting at import reversed by D-519; D-245; docs/user/capabilities.md "Deploy, undeploy and postprocessor scripts" and "JavaScript Reader and Writer"; scenarios S08, S11.
-- MIG-SCR-02: source: D-245; docs/user/capabilities.md "Mirth migration" introduction and "JavaScript Reader and Writer" ("Only for Mirth-only constructs in the script"). Conflict: that row says connector scripts are checked; the code checks channel, filter and transformer scripts only.
-- MIG-SCR-03: source: D-519, the developer's direction of 2026-12-22 ("The import may turn Mirth scripts into draft GalvaniGraph scripts, with the channel off until a person accepts them"). Not built. That the original stays readable is this draft's.
+- MIG-SCR-02: source: D-245; docs/user/capabilities.md "Mirth migration" introduction and "JavaScript Reader and Writer"; D-532. Conflict: global scripts are named, but not what they use.
+- MIG-SCR-03: source: D-519, the developer's direction of 2026-12-22 ("The import may turn Mirth scripts into draft GalvaniGraph scripts, with the channel off until a person accepts them"). D-532; docs/user/mirth-scripts.md; scenario S33.
+- MIG-SCR-05: source: D-533; #819; docs/user/mirth-scripts.md "What is marked" and "Where a converted script can differ"; scenario S33.
+- MIG-SCR-06: source: D-532; #819.
+- MIG-SCR-07: source: D-532; #819.
 - MIG-SCR-04: source: D-531; #343.
 
 ## Server backups (BAK)

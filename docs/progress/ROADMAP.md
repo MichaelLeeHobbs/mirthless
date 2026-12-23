@@ -27,7 +27,7 @@ What is built, in this order:
 
 1. The transformer steps Mirth's own editor makes: Mapper, Message Builder and Iterator (#800, #801).
 2. Contain a bad script (#402, #348).
-3. Script helpers (#343), then the draft conversion of Mirth scripts.
+3. Script helpers (#343) and the draft conversion of Mirth scripts (#819): built (D-530 to D-534).
 4. Whole-channel tests and replay (#345).
 5. Alerts (#338, #336).
 6. SQL Server.
