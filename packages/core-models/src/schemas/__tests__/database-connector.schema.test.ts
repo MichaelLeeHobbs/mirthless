@@ -53,7 +53,7 @@ describe('databaseSourcePropertiesSchema', () => {
     const result = databaseSourcePropertiesSchema.safeParse({ ...SOURCE_REQUIRED, vendor: 'oracle' });
     expect(result.success).toBe(false);
     if (result.success) return;
-    expect(result.error.issues[0]?.message).toBe('database "oracle" is not supported (PostgreSQL and MySQL are)');
+    expect(result.error.issues[0]?.message).toBe('database "oracle" is not supported (PostgreSQL, MySQL and SQL Server are)');
   });
 
   it('needs an update query when the update mode runs one', () => {
@@ -100,7 +100,7 @@ describe('databaseDestinationPropertiesSchema', () => {
     ['host', ''],
     ['useTransaction', 'yes'],
     ['returnGeneratedKeys', 1],
-    ['vendor', 'sqlserver'],
+    ['vendor', 'oracle'],
   ])('rejects %s = %j', (key, value) => {
     expect(databaseDestinationPropertiesSchema.safeParse({ ...DESTINATION_REQUIRED, [key]: value }).success).toBe(false);
   });
@@ -149,9 +149,10 @@ describe('a Database Reader the Mirth importer wrote before 2026-11-12 (#227)', 
 });
 
 describe('defaultDatabasePort', () => {
-  it('is 5432 for PostgreSQL (and no vendor, or one with no driver) and 3306 for MySQL', () => {
+  it('is the one each database listens on, and that of PostgreSQL for no vendor or one with no driver', () => {
     expect(defaultDatabasePort(undefined)).toBe(5432);
-    expect(defaultDatabasePort('sqlserver')).toBe(5432);
+    expect(defaultDatabasePort('oracle')).toBe(5432);
+    expect(defaultDatabasePort('sqlserver')).toBe(1433);
     expect(defaultDatabasePort('postgresql')).toBe(5432);
     expect(defaultDatabasePort('mysql')).toBe(3306);
   });

@@ -7,16 +7,13 @@ vi.mock('../../lib/db.js', () => ({ db: {} }));
 vi.mock('../../lib/event-emitter.js', () => ({ emitEvent: vi.fn() }));
 
 import { MirthImportService, type MirthConvertResult } from '../mirth-import.service.js';
+import { esc } from '../../../test/mirth-channel.js';
 import { validateConnectorProperties } from '../connector-validation.service.js';
 import { ChannelImportService } from '../channel-import.service.js';
 import { CodeTemplateService } from '../code-template.service.js';
 
 const CLASS = 'com.mirth.connect.connectors';
 const ID = '5c000418-0000-4000-8000-000000000001';
-
-function esc(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-}
 
 interface TransformerXml {
   readonly elements?: string;

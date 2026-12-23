@@ -4,6 +4,7 @@
 
 import * as http from 'node:http';
 import * as https from 'node:https';
+import type { LookupFunction } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { trimEndOf } from '@galvanigraph/core-util';
 import { readAnswer } from './answer.js';
@@ -40,6 +41,9 @@ class HttpsAgent extends https.Agent {
 
 const httpAgent = new http.Agent({ ...httpDefaults, timeout: IDLE_CONNECTION_MS });
 const httpsAgent = new HttpsAgent({ ...https.globalAgent.options, timeout: IDLE_CONNECTION_MS });
+/** A kept connection was made to an address that no `lookup` of this request has seen. */
+const freshHttpAgent = new http.Agent({ ...httpDefaults, keepAlive: false });
+const freshHttpsAgent = new HttpsAgent({ ...https.globalAgent.options, keepAlive: false });
 
 /** What `fetch` sent, which destinations used until D-474. A partner's server or firewall may turn away a request without them. */
 const DEFAULT_HEADERS = { 'Accept': '*/*', 'Accept-Language': '*', 'Sec-Fetch-Mode': 'cors', 'User-Agent': 'node' };
@@ -53,10 +57,13 @@ export interface OutboundRequest {
   readonly body: string | Buffer | undefined;
   /** Of an https URL. With none, Node's defaults and its environment settings decide. */
   readonly tls?: TlsClientOptions | undefined;
+  /** Finds the address of the host, and can refuse it. */
+  readonly lookup?: LookupFunction;
 }
 
 export interface SendContext {
-  readonly message: ConnectorMessage;
+  /** For the log. */
+  readonly message: Partial<Pick<ConnectorMessage, 'channelId' | 'messageId' | 'metaDataId'>>;
   readonly logger: ConnectorLogger;
   readonly signal: AbortSignal;
   /** Of the answer, as it arrives and once it is decompressed. */
@@ -105,9 +112,14 @@ function failureOf(err: Error, signal: AbortSignal): unknown {
   return err.message === '' ? new Error(connectFailureText(err), { cause: err }) : err;
 }
 
+function agentFor(secure: boolean, fresh: boolean): http.Agent {
+  if (secure) return fresh ? freshHttpsAgent : httpsAgent;
+  return fresh ? freshHttpAgent : httpAgent;
+}
+
 /** Never follows a redirect: the message would arrive as a GET without a body, or at a sign-in page that answers 200. */
 function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendContext): Promise<RawAnswer> {
-  const { url, method, tls } = request;
+  const { url, method, tls, lookup } = request;
   const secure = url.protocol === 'https:';
   return new Promise((resolve, reject) => {
     let answer: http.IncomingMessage | undefined;
@@ -121,7 +133,8 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
       method,
       headers: headersOf(request),
       signal,
-      agent: secure ? httpsAgent : httpAgent,
+      agent: agentFor(secure, lookup !== undefined),
+      ...(lookup && { lookup }),
       ...(tls && { ca: tls.ca, cert: tls.cert, key: tls.key, rejectUnauthorized: tls.rejectUnauthorized !== false }),
       onConnecting: (connection) => {
         connecting = connection;

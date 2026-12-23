@@ -3,11 +3,13 @@
 import { builtDataType, type ChannelExportEntry } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
 import { compileTransformerStepsToScript } from '@galvanigraph/engine';
+import type { MessageViews } from './mirth-expression.js';
 import { failingScript, ruleType, scriptElements, stepType, type ScriptElement } from './mirth-elements.js';
 import { TYPE_NAMES, iteratorRuleScript, iteratorSettingsText, iteratorStepScript, ownScripts } from './mirth-iterator.js';
 import { convertMapper, messageViews, noFields, settingsText, type StepFields, type StepReading } from './mirth-mapper.js';
 import { convertMessageBuilder, type BuilderContext } from './mirth-message-builder.js';
 import { dataTypes, hasOutboundTemplate, responseTemplate, templateText } from './mirth-outbound.js';
+import { builderSettings, builderSettingsText, convertBuilderRule, type RuleFields } from './mirth-rules.js';
 import { getBoolean, getNestedRecord, getString } from './mirth-xml.js';
 
 type TransformerStep = ChannelExportEntry['transformers'][number]['steps'][number];
@@ -57,7 +59,7 @@ function isConverted(type: string): type is ConvertedType {
   return type === 'MAPPER' || type === 'MESSAGE_BUILDER' || type === 'ITERATOR';
 }
 
-function cannotRun(kind: 'step' | 'rule', name: string, type: ConvertedType, why: string): string {
+function cannotRun(kind: 'step' | 'rule', name: string, type: ConvertedType | 'RULE_BUILDER', why: string): string {
   return `the ${kind} "${name}" (${TYPE_NAMES[type] ?? type}), which GalvaniGraph cannot run: ${why}`;
 }
 
@@ -96,14 +98,30 @@ export function transformerSteps(transformer: Record<string, unknown>, reading: 
   return { steps, refused, generated };
 }
 
-/** The script of an Iterator rule, and `own` what in it someone wrote; with `refused`, why it only fails. The filter is of the connector whose `transformer` it is. */
-export function iteratorRule(node: Record<string, unknown>, transformer: Record<string, unknown>, reading: StepReading): { readonly script: string; readonly own: string; readonly refused: string | null } {
-  const { msg } = messageViews(transformer, reading);
-  const own = ownScripts(node);
-  const made = iteratorRuleScript(node, { msg, tmp: { kind: 'unreadable', why: 'reads tmp, which a filter does not have here' } });
-  if (typeof made !== 'string') return { script: made.script, own, refused: null };
-  const refused = cannotRun('rule', getString(node, 'name') ?? '', 'ITERATOR', made);
-  return { script: failingScript(refused, iteratorSettingsText(node, ruleType)), own, refused };
+const SCRIPT_RULE: Omit<RuleFields, 'script'> = { type: 'JAVASCRIPT', field: null, condition: null, values: [] };
+
+function filterViews(transformer: Record<string, unknown>, reading: StepReading): MessageViews {
+  return { msg: messageViews(transformer, reading).msg, tmp: { kind: 'unreadable', why: 'reads tmp, which a filter does not have here' } };
+}
+
+export interface ConvertedRule {
+  readonly fields: RuleFields;
+  /** What in its script someone wrote. */
+  readonly own: string;
+  /** Why it only fails. */
+  readonly refused: string | null;
+}
+
+/** The filter is of the connector whose `transformer` it is. */
+export function filterRule(type: 'ITERATOR' | 'RULE_BUILDER', node: Record<string, unknown>, transformer: Record<string, unknown>, reading: StepReading): ConvertedRule {
+  const views = filterViews(transformer, reading);
+  const isIterator = type === 'ITERATOR';
+  const own = isIterator ? ownScripts(node) : '';
+  const made = isIterator ? iteratorRuleScript(node, views) : convertBuilderRule(builderSettings(node), views);
+  if (typeof made !== 'string') return { fields: { ...SCRIPT_RULE, ...made }, own, refused: null };
+  const refused = cannotRun('rule', getString(node, 'name') ?? '', type, made);
+  const settings = isIterator ? iteratorSettingsText(node, ruleType) : builderSettingsText(builderSettings(node));
+  return { fields: { ...SCRIPT_RULE, script: failingScript(refused, settings) }, own, refused };
 }
 
 function runnable(step: TransformerStep, dataType: string, builtType: string | null = null): boolean {

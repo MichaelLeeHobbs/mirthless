@@ -3,11 +3,13 @@ import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, Ra
 import { dispatchFailure, variableNames } from '../base.js';
 import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
 import { appendLockClause, skipsLockedRows, unheldRowsReason, withoutLocks } from './lock-clause.js';
-import { prepare } from './query-builder.js';
-import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
+import { prepare, type PreparedQuery } from './query-builder.js';
+import { createPool } from './create-pool.js';
+import { DATABASE_VENDOR, SAVEPOINT, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
 import { hasSecondStatement, readsOnly, unpollable } from './reads-only.js';
+import { TRANSACTION_ENDED, refuseUnused } from './sqlserver-link.js';
 import { isRefusedStatement } from './refused-statement.js';
-import { SentRows } from './sent-rows.js';
+import { SentRows, count, takeOne } from './sent-rows.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
 import { namesNotInRow, updateValues, type RowVariables } from './update-values.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
@@ -53,6 +55,9 @@ export interface DatabaseReceiverConfig {
 export { UPDATE_MODE, ROW_FORMAT };
 export type { UpdateMode, RowFormat };
 
+/** How many rows a poll may find that end their transaction. Each costs two more, and they are logged one by one. */
+const MAX_ENDED_PER_POLL = 10;
+
 const STATEMENT_TIMEOUT_MS = 30_000;
 
 /** PostgreSQL's and MySQL's code for a write in a read-only transaction. */
@@ -67,7 +72,15 @@ const ALL_AT_ONCE = 'selectQuery may mark rows itself, so a poll sends every row
 const MORE_MAY_WAIT = 'A poll read as many rows as one poll sends, and more may wait. The next poll reads them only if selectQuery leaves out the rows that were sent';
 const COMMIT_UNANSWERED = 'The database did not answer the commit after updateQuery, so the rows may be marked or not. The next poll sends those that are not';
 
-const isConflict = (result: Result<void>): boolean => !result.ok && (result.error as { readonly code?: unknown }).code === SNAPSHOT_CONFLICT;
+const hasCode = (error: Error, code: string): boolean => (error as { readonly code?: unknown }).code === code;
+const isConflict = (result: Result<void>): boolean => !result.ok && hasCode(result.error, SNAPSHOT_CONFLICT);
+
+/** The lock that a query needs when the added one holds none of its rows. */
+const OWN_LOCK: Readonly<Record<DatabaseVendor, string>> = {
+  [DATABASE_VENDOR.POSTGRESQL]: 'FOR UPDATE SKIP LOCKED',
+  [DATABASE_VENDOR.MYSQL]: 'FOR UPDATE SKIP LOCKED',
+  [DATABASE_VENDOR.SQLSERVER]: 'WITH (UPDLOCK, READPAST, ROWLOCK)',
+};
 
 /** For an alert: a database's text can quote a value of a row. */
 function withoutText(error: Error): Error {
@@ -113,6 +126,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
   private cycle: { readonly session: Session; readonly ended: Promise<void> } | null = null;
   private readonly unmarked = new UnmarkedRows();
   private readonly sent = new SentRows();
+  /** The keys of rows whose mark ended a transaction. */
+  private enders: ReadonlySet<string> = new Set();
   private readonly claimQuery: string;
   /** Rows it returns that no poll takes are there again at the next. By its text, until the database says otherwise. */
   private readsOnly: boolean;
@@ -163,6 +178,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       }
       this.refuseNoQuery();
       this.refuseLostRows();
+      this.refuseQuotedNames();
       this.warnIfRowsUnheld();
     });
   }
@@ -177,6 +193,18 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     throw new Error(`selectQuery is a statement (${found.word}) and not a query. updateMode ${updateMode} ${does}, which the database refuses for a statement, so every poll would fail. ${found.whatWorks}`);
   }
 
+  private refuseQuotedNames(): void {
+    if (this.vendor !== DATABASE_VENDOR.SQLSERVER || this.updateNames.length === 0) return;
+    const names = Object.fromEntries(this.updateNames.map((name) => [name, null]));
+    const { sql, params } = this.preparedUpdate(names);
+    refuseUnused(sql, params.length);
+  }
+
+  private preparedUpdate(values: Readonly<Record<string, unknown>>): PreparedQuery {
+    const missing = (name: string): Error => new Error(`updateQuery names "${name}", which can be no column`);
+    return prepare(this.config.updateQuery, values, missing, placeholderStyle(this.vendor));
+  }
+
   private refuseLostRows(): void {
     if (this.config.updateMode !== UPDATE_MODE.ONCE) return;
     if (this.updateNames.length > 0) {
@@ -184,7 +212,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       throw new Error(`updateQuery names ${names}, and with updateMode ONCE it runs once for all rows, so there is no row or message to take a value from. Write the value or a function of the database, or use ON_SUCCESS`);
     }
     if (skipsLockedRows(this.config.selectQuery, this.vendor)) {
-      throw new Error('selectQuery has SKIP LOCKED, and with updateMode ONCE updateQuery would mark the rows it skips, which are never sent. Take SKIP LOCKED out, or use ON_SUCCESS');
+      const skips = this.vendor === DATABASE_VENDOR.SQLSERVER ? 'READPAST' : 'SKIP LOCKED';
+      throw new Error(`selectQuery has ${skips}, and with updateMode ONCE updateQuery would mark the rows it skips, which are never sent. Take ${skips} out, or use ON_SUCCESS`);
     }
   }
 
@@ -204,7 +233,7 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     if (why === null) return;
     this.logger.warn(
       { database: this.config.database, why },
-      'The SELECT query\'s lock may hold none of the rows it returns, so two sources on the same table can take the same row. Give the query that reads the rows a FOR UPDATE SKIP LOCKED of its own',
+      `The SELECT query's lock may hold none of the rows it returns, so two sources on the same table can take the same row. Give the query that reads the rows a ${OWN_LOCK[this.vendor]} of its own`,
     );
   }
 
@@ -400,11 +429,12 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
    */
   private async pollWithClaim(session: Session): Promise<void> {
     const taken: TakenRow[] = [];
+    const alone: TakenRow[] = [];
     const txResult = await session.pool.transaction(async (tx) => {
       const rows = await this.claim(tx);
       this.tellOfMany(session, rows.length);
       await this.forgetGone(session, rows);
-      await this.takeRows(session, tx, rows, taken);
+      await this.takeRows(session, tx, rows, taken, alone);
     });
     if (!txResult.ok) {
       // SELECT/lock failure, a broken connection, or (MySQL) a deadlock, which
@@ -413,12 +443,14 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
         { ...errorInfo(txResult.error), database: this.config.database, dispatched: taken.length },
         'Database poll transaction failed',
       );
-      this.reportHealth(session, txResult.error);
+      // One row's update ended it: the database is not away, and the rows after it must not wait longer.
+      this.reportHealth(session, hasCode(txResult.error, TRANSACTION_ENDED) ? null : txResult.error);
       if (taken.length > 0) await this.reack(session, taken);
     } else {
       this.reportHealth(session, null);
     }
-    this.unmarked.settle(taken);
+    await this.markAlone(session, alone);
+    this.unmarked.settle([...taken, ...alone]);
   }
 
   private async claim(tx: TakingTx): Promise<readonly Row[]> {
@@ -461,7 +493,8 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     return found;
   }
 
-  private async takeRows(session: Session, tx: TxQuery, rows: readonly Row[], taken: TakenRow[]): Promise<void> {
+  /** `alone` gets the rows to mark after this, each in a transaction of its own. */
+  private async takeRows(session: Session, tx: TxQuery, rows: readonly Row[], taken: TakenRow[], alone: TakenRow[]): Promise<void> {
     const unmarked = this.unmarked.remaining();
     for (const row of rows) {
       if (!this.goesOn(session)) {
@@ -474,14 +507,74 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
       const known = earlier.length > 0;
       const dispatched = known ? { recorded: true, variables: earlier.shift() } : await this.dispatchRow(session, { row, content });
       const entry: TakenRow = { row, key, ...dispatched, known, marked: false };
+      if (known && this.vendor === DATABASE_VENDOR.SQLSERVER) {
+        alone.push(entry);
+        continue;
+      }
       taken.push(entry);
       entry.marked = await this.ackRow(tx, entry);
     }
   }
 
+  /**
+   * An error in the update of one row can make SQL Server end the whole transaction (a value that does not convert, a
+   * trigger that raises an error), and no savepoint stops that. So a row that failed once does not go with the others. When
+   * one ends the transaction, those before it are marked without it, and then those after it.
+   */
+  private async markAlone(session: Session, rows: readonly TakenRow[]): Promise<void> {
+    const groups = [this.endersLast(rows)];
+    let ended = 0;
+    for (let group = groups.shift(); group !== undefined; group = groups.shift()) {
+      if (group.length === 0) continue;
+      const { error, at } = await this.markIfUnchanged(session, group);
+      if (error === null) continue;
+      if (at === null || !hasCode(error, TRANSACTION_ENDED)) {
+        this.logger.error(
+          { ...errorInfo(error), database: this.config.database, rows: rows.length },
+          'Rows were dispatched but could not be marked processed; each poll tries again, without dispatching a recorded row',
+        );
+        return;
+      }
+      // The update's own error is in the log.
+      this.enders = new Set([...this.enders, ...group.slice(at, at + 1).map(({ key }) => key)]);
+      ended += 1;
+      if (ended === MAX_ENDED_PER_POLL) groups.length = 0;
+      else groups.unshift(group.slice(at + 1));
+      groups.unshift(group.slice(0, at));
+    }
+  }
+
+  /** Those not known to end a transaction first, so that a poll that gives up has marked them. Once all are, from the start. */
+  private endersLast(rows: readonly TakenRow[]): readonly TakenRow[] {
+    const known = rows.filter(({ key }) => this.enders.has(key));
+    this.enders = new Set(known.length === rows.length ? [] : known.map(({ key }) => key));
+    return [...rows.filter((row) => !known.includes(row)), ...known];
+  }
+
+  /**
+   * The lock of the poll is gone, and whoever waited for it to correct a row has done so: that row is not marked, and the
+   * next poll sends the correction. A query that may write cannot be asked again. `at` is the row it ended with.
+   */
+  private async markIfUnchanged(session: Session, group: readonly TakenRow[]): Promise<{ readonly error: Error | null; readonly at: number | null }> {
+    let at: number | null = null;
+    const result = await session.pool.transaction(async (tx) => {
+      const there = new Map<string, number>();
+      for (const row of this.readsOnly ? await this.claim(tx) : []) count(there, rowKey(JSON.stringify(row)));
+      for (const [index, entry] of group.entries()) {
+        if (this.readsOnly && !takeOne(there, entry.key)) continue;
+        at = index;
+        entry.marked = await this.ackRow(tx, entry);
+      }
+    });
+    if (result.ok) return { error: null, at: null };
+    for (const entry of group) entry.marked = false;
+    return { error: result.error, at };
+  }
+
   /** Without dispatching again, in a transaction of its own. */
   private async reack(session: Session, taken: readonly TakenRow[]): Promise<void> {
     for (const entry of taken) entry.marked = false;
+    if (this.vendor === DATABASE_VENDOR.SQLSERVER) return this.markAlone(session, taken);
     const retry = await session.pool.transaction(async (tx) => {
       for (const entry of taken) entry.marked = await this.ackRow(tx, entry);
     });
@@ -524,16 +617,16 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
 
     // A failed statement aborts a PostgreSQL transaction, and COMMIT then rolls back the acks
     // of rows already dispatched. The savepoint confines the failure to this row.
-    await tx.query('SAVEPOINT ack_row', []);
+    const savepoint = SAVEPOINT[this.vendor];
+    await tx.query(savepoint.set, []);
     try {
-      const missing = (name: string): Error => new Error(`updateQuery names "${name}", which can be no column`);
-      const { sql, params } = prepare(this.config.updateQuery, updateValues(this.updateNames, row, variables), missing, placeholderStyle(this.vendor));
+      const { sql, params } = this.preparedUpdate(updateValues(this.updateNames, row, variables));
       await tx.query(sql, params);
-      await tx.query('RELEASE SAVEPOINT ack_row', []);
+      if (savepoint.release !== null) await tx.query(savepoint.release, []);
       return true;
     } catch (err) {
       this.logger.error(errorInfo(err), 'Database mark-as-processed UPDATE failed; each poll tries again, without dispatching a recorded row');
-      await tx.query('ROLLBACK TO SAVEPOINT ack_row', []);
+      await tx.query(savepoint.undo, []);
       return false;
     }
   }

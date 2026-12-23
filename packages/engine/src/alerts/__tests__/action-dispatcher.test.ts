@@ -70,6 +70,19 @@ describe('substituteAlertTemplate', () => {
     expect(result).toContain('2024'); // Fixed timestamp is in 2024
   });
 
+  it.each([
+    [['DESTINATION_CONNECTOR'], 'Error in the destination connector'],
+    [['SOURCE_FILTER', 'SOURCE_CONNECTOR'], 'Error in the source filter and the source connector'],
+  ] as const)('says in ${summary} where %j failed, and not the error, which can quote the message', (errorTypes, expected) => {
+    const failed = makeEvent({ errorTypes, errorMessage: 'No match for PID|1||12345' });
+    expect(substituteAlertTemplate('${summary}', alert, failed)).toBe(expected);
+  });
+
+  it.each(['QUEUE_DEPTH', 'ERROR_RATE', 'NO_MESSAGES'] as const)('says in ${summary} all that a %s alert found', (errorType) => {
+    const found = makeEvent({ errorTypes: [errorType], errorMessage: '12 messages wait' });
+    expect(substituteAlertTemplate('${summary}', alert, found)).toBe('12 messages wait');
+  });
+
   it('returns template unchanged when no placeholders', () => {
     expect(substituteAlertTemplate('plain text', alert, event)).toBe('plain text');
   });
@@ -111,6 +124,14 @@ describe('dispatchActions', () => {
   it('fills the templates of the alert', () => {
     const [sent] = delivered({ subjectTemplate: 'Error in ${channelName}', bodyTemplate: 'ERROR in ${channelId}: ${errorMessage}' }, { channelId: 'ch-src', errorMessage: 'bad data' }, 'Lab Results');
     expect(sent).toMatchObject({ subject: 'Error in Lab Results', body: 'ERROR in ch-src: bad data' });
+  });
+
+  it('hands over the values as well, for an action with a template of its own', () => {
+    const [sent] = delivered({ actions: [EMAIL] }, {}, 'ADT Inbound');
+    expect(sent?.values).toEqual({
+      alertName: 'Test Alert', channelName: 'ADT Inbound', channelId: 'ch-001', errorType: 'SOURCE_CONNECTOR',
+      summary: 'Error in the source connector', errorMessage: 'Connection refused', timestamp: '2024-03-02T00:00:00.000Z',
+    });
   });
 
   it('has a subject and a body of its own for an alert without templates', () => {

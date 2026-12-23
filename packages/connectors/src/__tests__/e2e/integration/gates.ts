@@ -62,6 +62,29 @@ export function requireMysql(): PoolConfig {
   return mysqlConfig;
 }
 
+function readTestSqlServerConfig(): PoolConfig | null {
+  const host = process.env.SQLSERVER_TEST_HOST;
+  if (!host) return null;
+  return {
+    host,
+    port: process.env.SQLSERVER_TEST_PORT ? Number(process.env.SQLSERVER_TEST_PORT) : 14330,
+    // The suite makes a database of its own.
+    database: 'master',
+    user: process.env.SQLSERVER_TEST_USER ?? 'sa',
+    password: process.env.SQLSERVER_TEST_PASSWORD ?? 'Mirthpw-1',
+    maxConnections: 4,
+    idleTimeoutMs: 10_000,
+    connectionTimeoutMs: 10_000,
+  };
+}
+
+export const sqlServerConfig = readTestSqlServerConfig();
+export const describeSqlServer = sqlServerConfig ? describe : describe.skip;
+export function requireSqlServer(): PoolConfig {
+  if (!sqlServerConfig) throw new Error('SQLSERVER_TEST_HOST is not set');
+  return sqlServerConfig;
+}
+
 export interface TestSftpConfig {
   readonly host: string;
   readonly port: number;
@@ -203,6 +226,7 @@ export function requireAmqpTls(): TestAmqpTlsConfig {
 const missingServices = [
   dbConfig ? null : 'DATABASE_URL (a *_test database)',
   mysqlConfig ? null : 'MYSQL_TEST_HOST',
+  sqlServerConfig ? null : 'SQLSERVER_TEST_HOST',
   sftpConfig ? null : 'SFTP_TEST_HOST',
   mailConfig ? null : 'SMTP_TEST_HOST',
   kafkaConfig ? null : 'KAFKA_TEST_BROKERS',

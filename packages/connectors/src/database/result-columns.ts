@@ -1,7 +1,9 @@
-import type { DatabaseVendor } from './database-vendor.js';
+import { DATABASE_VENDOR, type DatabaseVendor } from './database-vendor.js';
 import { codeOnly } from './lock-clause.js';
 
 const SELECT_LIST = /^\s*select\b(?:\s+(?:distinct|all)\b)?/i;
+/** What SQL Server has there. */
+const TOP = /^\s*top\s*(?:\d+|\([^()]*\))(?:\s*percent\b)?(?:\s*with\s+ties\b)?/i;
 /** What the select list is cut at. `IS DISTINCT FROM` is a comparison. */
 const CUTS = /[(),]|(?<!\bdistinct\s+)\bfrom\b/gi;
 /** The only shapes whose last word is the column's name: `[t.]name`, `[t.]column alias`, `f(...) alias` and `... AS alias`. */
@@ -12,7 +14,7 @@ const LAST_WORD_NAMES = [
 ];
 /** Words that make such a shape an expression, or that are a value. */
 const NOT_A_NAME = /^(?:not|binary)\s|(?:^|[\s)])(?:end|isnull|notnull|null|true|false)$/i;
-const QUOTED = /^(?:"[^"]+"|`[^`]+`)$/;
+const QUOTED = /^(?:"[^"]+"|`[^`]+`|\[[^\]]+\])$/;
 
 /** `code` is `sql` with its quoted text and comments masked, at the same places. */
 function columnName(sql: string, code: string): string | null {
@@ -32,8 +34,9 @@ function columnName(sql: string, code: string): string | null {
  */
 export function resultColumns(query: string, vendor: DatabaseVendor): readonly string[] | null {
   const code = codeOnly(query, vendor).replace(/;\s*$/, ' ');
-  const start = SELECT_LIST.exec(code)?.[0].length;
-  if (start === undefined) return null;
+  const select = SELECT_LIST.exec(code)?.[0].length;
+  if (select === undefined) return null;
+  const start = select + (vendor === DATABASE_VENDOR.SQLSERVER ? TOP.exec(code.slice(select))?.[0].length ?? 0 : 0);
   const names: (string | null)[] = [];
   let from = start;
   let end = code.length;
