@@ -6,9 +6,8 @@ import {
   type CompiledScript,
 } from '../sandbox-executor.js';
 import { createSandboxContext, type SandboxContext } from '../sandbox-context.js';
-import { createHl7Proxy, createX12Proxy } from '../../pipeline/data-type-handler.js';
+import { MessageText } from '../script-input.js';
 import { MAX_SCRIPT_LOG_LATER_LINE_CHARS, MAX_SCRIPT_LOG_LINES, MAX_SCRIPT_LOG_LINE_CHARS, MAX_SCRIPT_LOG_RUN_CHARS } from '@galvanigraph/core-models';
-import { Hl7Message, X12Message } from '@galvanigraph/core-util';
 import type { BridgeDependencies } from '../bridge-functions.js';
 import { ScriptRunLog } from '../script-run-log.js';
 
@@ -554,7 +553,7 @@ describe('VmSandboxExecutor', () => {
 
     it('the HL7 message proxy method .constructor cannot reach host process', async () => {
       const hl7 = 'MSH|^~\\&|S|F|R|F|20260329||ADT^A01|C1|P|2.5\rPID|||99999^^^MRN';
-      const context = makeContext({ msg: createHl7Proxy(Hl7Message.parse(hl7)) });
+      const context = makeContext({ msg: new MessageText(hl7, 'HL7V2') });
       const script = escapeScript("return reach(msg.get.constructor);");
       const result = await executor.execute(script, context, makeOptions());
 
@@ -567,9 +566,9 @@ describe('VmSandboxExecutor', () => {
       expect(legit.value.returnValue).toBe('99999');
     });
 
-    it('an X12 msg reads and edits through host calls, comes back as the host message, and leaks nothing', async () => {
+    it('an X12 msg reads and edits through host calls, comes back as its text, and leaks nothing', async () => {
       const isa = 'ISA*00*          *00*          *ZZ*SUBMITTER      *ZZ*RECEIVER       *261110*1200*^*00501*000000020*0*P*:~';
-      const proxy = createX12Proxy(X12Message.parse(`${isa}NM1*IL*1*DOE*JANE****MI*MEMBER123~`));
+      const x12 = new MessageText(`${isa}NM1*IL*1*DOE*JANE****MI*MEMBER123~`, 'X12');
       const script = escapeScript([
         "msg.set('NM1.9', msg.get('NM1.9') + 'X');",
         "channelMap.copy = msg;",
@@ -577,13 +576,12 @@ describe('VmSandboxExecutor', () => {
         "var thrown; try { msg.set('CLM.1', 'x'); } catch (e) { thrown = [e instanceof Error, reach(e.constructor.constructor)].join(','); }",
         "return [msg.getSegmentCount('NM1'), leak, thrown].join('|');",
       ].join('\n'));
-      const result = await executor.execute(script, makeContext({ msg: proxy }), makeOptions());
+      const result = await executor.execute(script, makeContext({ msg: x12 }), makeOptions());
 
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.returnValue).toBe('1|undefined|true,undefined');
-      expect(result.value.msg).toBe(proxy);
-      expect(proxy.get('NM1.9')).toBe('MEMBER123X');
+      expect(String(result.value.msg)).toBe(`${isa}NM1*IL*1*DOE*JANE****MI*MEMBER123X~`);
       // A message put in a map is stored as its text.
       expect(result.value.mapUpdates.channelMap['copy']).toBe(`${isa}NM1*IL*1*DOE*JANE****MI*MEMBER123X~`);
     });
@@ -624,8 +622,7 @@ describe('VmSandboxExecutor', () => {
     ];
 
     it.each(SYNC_THROWERS)('a host error thrown by %s cannot leak the host Function', async (_name, body) => {
-      const hl7 = Hl7Message.parse('MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\rPID|1||99999');
-      const context = makeContext({ msg: createHl7Proxy(hl7) });
+      const context = makeContext({ msg: new MessageText('MSH|^~\\&|A|B|C|D|20260101||ADT^A01|1|P|2.5\rPID|1||99999', 'HL7V2') });
       const script = escapeScript(
         `try { ${body}; return 'no-throw'; }` +
         " catch (e) { return [e instanceof Error, reach(e.constructor.constructor)].join(','); }",
@@ -664,7 +661,7 @@ describe('HL7 message in scripts', () => {
   afterEach(() => { hl7Executor.dispose(); });
 
   async function run(body: string): Promise<unknown> {
-    const context = makeContext({ msg: createHl7Proxy(Hl7Message.parse(HL7)) });
+    const context = makeContext({ msg: new MessageText(HL7, 'HL7V2') });
     const result = await hl7Executor.execute(makeScript(body), context, makeOptions());
     if (!result.ok) throw new Error(result.error.message);
     return result.value.returnValue;

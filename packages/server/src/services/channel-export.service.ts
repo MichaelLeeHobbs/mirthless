@@ -6,10 +6,10 @@ import { nextNumber } from '../lib/destination-numbers.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
 import { foundOrThrow, ServiceError } from '../lib/service-error.js';
-import { redactConnectorProperties } from '../lib/secret-redaction.js';
+import { maskedProperties } from '../lib/pending-credentials.js';
 import { channelFiles } from '../lib/channel-files/channel-files.js';
 import { gitArchive } from '../lib/channel-files/git-archive.js';
-import { ChannelService, type ChannelDetail } from './channel.service.js';
+import { ChannelService, type ChannelDetail, type ChannelImportState } from './channel.service.js';
 import { ChannelTestCaseService, type WholeTestCase } from './channel-test-case.service.js';
 import type { ChannelScope } from '../lib/channel-scope.js';
 
@@ -19,7 +19,7 @@ function destinationMetaDataId(detail: ChannelDetail, connectorId: string | null
   return detail.destinations.find((d) => d.id === connectorId)?.metaDataId ?? null;
 }
 
-function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number, testCases: readonly WholeTestCase[]): ChannelExportEntry {
+function channelToExportEntry(detail: ChannelDetail, { nextMetaDataId, pending }: ChannelImportState, testCases: readonly WholeTestCase[]): ChannelExportEntry {
   return {
     id: detail.id,
     name: detail.name,
@@ -31,7 +31,7 @@ function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number, tes
     sourceConnectorType: detail.sourceConnectorType,
     // Masked so an export or a backup file cannot leak a credential. An import
     // keeps the stored ones where it can (D-335).
-    sourceConnectorProperties: redactConnectorProperties(detail.sourceConnectorProperties),
+    sourceConnectorProperties: maskedProperties({ connectorType: detail.sourceConnectorType, properties: detail.sourceConnectorProperties }, pending.source),
     responseMode: detail.responseMode,
     responseConnectorName: detail.responseConnectorName,
     initialState: detail.initialState,
@@ -43,7 +43,7 @@ function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number, tes
     pruningMaxAgeDays: detail.pruningMaxAgeDays,
     pruningArchiveEnabled: detail.pruningArchiveEnabled,
     scriptTimeoutSeconds: detail.scriptTimeoutSeconds,
-    nextMetaDataId,
+    nextMetaDataId: nextNumber(nextMetaDataId, detail.destinations),
     scripts: detail.scripts.map((s) => ({
       scriptType: s.scriptType,
       script: s.script,
@@ -55,7 +55,7 @@ function channelToExportEntry(detail: ChannelDetail, nextMetaDataId: number, tes
       name: d.name,
       enabled: d.enabled,
       connectorType: d.connectorType,
-      properties: redactConnectorProperties(d.properties),
+      properties: maskedProperties(d, pending.destinations.get(d.id) ?? null),
       queueMode: d.queueMode,
       retryCount: d.retryCount,
       retryIntervalMs: d.retryIntervalMs,
@@ -119,11 +119,11 @@ const MAX_CHANNELS = 10000;
 function entryOf(id: string): Promise<ChannelExportEntry | null> {
   return db.transaction(async (tx) => {
     const detail = foundOrThrow(await ChannelService.getById(id, tx));
-    const next = foundOrThrow(await ChannelService.nextMetaDataId(id, tx));
-    if (detail === null || next === null) return null;
+    const state = foundOrThrow(await ChannelService.getImportState(id, tx));
+    if (detail === null || state === null) return null;
     const testCases = await ChannelTestCaseService.listWhole(id, tx);
     if (!testCases.ok) throw testCases.error;
-    return channelToExportEntry(detail, nextNumber(next, detail.destinations), testCases.value);
+    return channelToExportEntry(detail, state, testCases.value);
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
