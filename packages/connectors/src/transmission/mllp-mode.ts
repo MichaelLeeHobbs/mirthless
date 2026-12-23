@@ -32,12 +32,13 @@ export { DEFAULT_MAX_FRAME_BYTES };
 
 /**
  * A receiver ends the message at the first end bytes. More end bytes and line ends after those are
- * what a file written from MLLP ends in, and no loss; in UTF-16 these bytes may be a character.
+ * what a file written from MLLP ends in, and no loss. In UTF-16 these bytes may be a character, and
+ * without start bytes a receiver takes what follows the first end bytes for another message.
  */
 function isCut(payload: Buffer, frame: Buffer, framing: Framing, charset: BufferEncoding): boolean {
   const taken = frame.indexOf(framing.end, framing.start.length) - framing.start.length;
   if (taken >= payload.length) return false;
-  if (charset === 'utf16le') return true;
+  if (charset === 'utf16le' || framing.start.length === 0) return true;
   const left = payload.toString('latin1', taken);
   const end = framing.end.toString('latin1');
   let at = 0;

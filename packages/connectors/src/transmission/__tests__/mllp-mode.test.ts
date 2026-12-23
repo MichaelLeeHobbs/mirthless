@@ -318,6 +318,7 @@ describe('wrapMllp of a message that holds the end bytes of a frame', () => {
     ['MLLP, inside and at the end', 'one\x1c\rtwo\x1c\r', undefined],
     ['bytes of its own', 'one\x03two', framingFromHex('02', '03')],
     ['bytes that it holds only together with those of the frame', 'one\x1c\r', framingFromHex('0B', '1C0D1C0D')],
+    ['at its end, where no start bytes tell the rest from another message', 'one\x1c\r', framingFromHex('', '1C0D')],
   ])('refuses it: %s', (_name, message, framing) => {
     expect(() => wrapMllp(message, 'utf-8', framing)).toThrow(UnsendableError);
   });
@@ -330,6 +331,10 @@ describe('wrapMllp of a message that holds the end bytes of a frame', () => {
     ['only the start byte', 'one\x0btwo'],
   ])('frames one that holds them %s', (_name, message) => {
     expect(wrapMllp(message)).toEqual(Buffer.from(`\x0b${message}\x1c\r`));
+  });
+
+  it('does not take start bytes that hold them for a part of the message', () => {
+    expect(wrapMllp('one', 'utf-8', framingFromHex('1C0D', '1C0D'))).toEqual(Buffer.from('\x1c\rone\x1c\r'));
   });
 
   it('reads the bytes that are sent, not the characters', () => {
