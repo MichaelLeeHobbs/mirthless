@@ -2,6 +2,7 @@
 
 import { Hl7Message, createAck, type AckOptions, type Hl7Segment, type SegmentPlace } from '@galvanigraph/core-util';
 import { isHl7MessageProxy, createHl7Proxy } from '../pipeline/data-type-handler.js';
+import type { RunClock } from './run-clock.js';
 import { isAllowedHost, isBlockedHostname } from './ssrf.js';
 
 export interface Hl7MessageProxy {
@@ -132,7 +133,7 @@ export interface BridgeFunctions {
   readonly collections?: CollectionBridge;
 }
 
-export function createBridgeFunctions(deps?: BridgeDependencies): BridgeFunctions {
+export function createBridgeFunctions(deps?: BridgeDependencies, clock?: RunClock): BridgeFunctions {
   const bridges: BridgeFunctions = {
     parseHL7(raw: unknown): Hl7MessageProxy {
       // msg may already be a proxy: data-type-handler auto-parses HL7.
@@ -146,6 +147,7 @@ export function createBridgeFunctions(deps?: BridgeDependencies): BridgeFunction
       const original = Hl7Message.parse(originalRaw);
       const options: AckOptions = {
         ackCode: ackCode as AckOptions['ackCode'],
+        ...(clock ? { at: clock.now(), controlId: clock.controlId() } : {}),
       };
       if (textMessage !== undefined) {
         return createAck(original, { ...options, textMessage });

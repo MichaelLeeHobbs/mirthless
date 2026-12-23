@@ -8,17 +8,14 @@ import { ServiceError } from '../lib/service-error.js';
 import { dataTypeOptionsFrom } from '../lib/data-type-options.js';
 import { readOutboundTemplate } from '../lib/outbound-template.js';
 import { emitAuditEvent, type AuditContext } from '../lib/event-emitter.js';
+import { TEST_RUN_MEMORY_GROWTH_MB, TEST_RUN_START_LIMIT_MS, TEST_RUN_TIMEOUT_MS } from '../lib/test-run-limits.js';
+import { inTestTurn } from '../lib/test-turn.js';
 import { AuditService } from './audit.service.js';
 import { ChannelService } from './channel.service.js';
 import { CodeTemplateService } from './code-template.service.js';
 import { createCollectionBridge, createResourceBridge } from '../engine.js';
 
-/** The run's own start-up comes before the script's limit (#188). */
-export const TEST_RUN_START_LIMIT_MS = 30_000;
-export const TEST_RUN_TIMEOUT_MS = 5_000;
-export const TEST_RUN_HEAP_MB = 64;
-/** Typed arrays are outside the worker's heap limit, so their growth is capped separately. */
-export const TEST_RUN_MEMORY_GROWTH_MB = 256;
+const TEST_RUN_HEAP_MB = 64;
 
 interface ChannelScope {
   readonly templates: readonly TemplateSource[];
@@ -56,8 +53,6 @@ function templateToFill(template: ScriptTestRunInput['outboundTemplate']): Typed
   }
 }
 
-let running = false;
-
 /**
  * A run that returned a result can show resource and collection data, so it is
  * recorded fail-closed and the result withheld when that fails (D-312); a run
@@ -89,45 +84,39 @@ function refused(label: string, permission: string): () => Promise<never> {
 
 export class ScriptTestRunService {
   /** Run a script against a sample message. A failing script is an outcome, not an error. */
-  static async run(input: ScriptTestRunInput, context: AuditContext | undefined, reads: TestRunReads): Promise<Result<ScriptTestResult>> {
-    return tryCatch(async () => {
-      if (running) throw new ServiceError('CONFLICT', 'Another test run is in progress on this server. Try again in a few seconds.');
-      running = true;
+  static async run(input: ScriptTestRunInput, context: AuditContext | undefined, reads: TestRunReads, signal?: AbortSignal): Promise<Result<ScriptTestResult>> {
+    return tryCatch(() => inTestTurn(signal, async () => {
       let result: ScriptTestResult | undefined;
+      const dataTypeOptions = dataTypeOptionsFrom(input.dataType, input.dataTypeProperties ?? {});
+      const outboundTemplate = templateToFill(input.outboundTemplate);
+      const scope = await channelScope(input.channelId);
+      const collections = createCollectionBridge();
+      // Audited from here on, whatever happens: the script is about to run.
       try {
-        const dataTypeOptions = dataTypeOptionsFrom(input.dataType, input.dataTypeProperties ?? {});
-        const outboundTemplate = templateToFill(input.outboundTemplate);
-        const scope = await channelScope(input.channelId);
-        const collections = createCollectionBridge();
-        // Audited from here on, whatever happens: the script is about to run.
-        try {
-          result = await runScriptTestIsolated(
-            {
-              script: input.script,
-              kind: input.kind,
-              surface: { dataType: input.dataType, destinationSet: input.destinationSet, templateContext: input.templateContext, outboundDataType: outboundTemplate?.dataType },
-              dataTypeOptions,
-              outboundTemplate,
-              templates: scope.templates,
-              sample: input.sample,
-              destinations: input.destinations ?? scope.destinations,
-            },
-            {
-              getResource: reads.resources ? createResourceBridge() : refused('resources', 'resources:read'),
-              collectionFind: reads.collections ? collections.find : refused('collections', 'collections:read'),
-            },
-            { startLimitMs: TEST_RUN_START_LIMIT_MS, timeoutMs: scope.timeoutMs, maxOldGenerationSizeMb: TEST_RUN_HEAP_MB, maxMemoryGrowthMb: TEST_RUN_MEMORY_GROWTH_MB },
-          );
-        } catch (err: unknown) {
-          await audit(input, context, undefined);
-          throw err;
-        }
-        // The result is returned only once its record is written.
-        await audit(input, context, result);
-        return result;
-      } finally {
-        running = false;
+        result = await runScriptTestIsolated(
+          {
+            script: input.script,
+            kind: input.kind,
+            surface: { dataType: input.dataType, destinationSet: input.destinationSet, templateContext: input.templateContext, outboundDataType: outboundTemplate?.dataType },
+            dataTypeOptions,
+            outboundTemplate,
+            templates: scope.templates,
+            sample: input.sample,
+            destinations: input.destinations ?? scope.destinations,
+          },
+          {
+            getResource: reads.resources ? createResourceBridge() : refused('resources', 'resources:read'),
+            collectionFind: reads.collections ? collections.find : refused('collections', 'collections:read'),
+          },
+          { startLimitMs: TEST_RUN_START_LIMIT_MS, timeoutMs: scope.timeoutMs, maxOldGenerationSizeMb: TEST_RUN_HEAP_MB, maxMemoryGrowthMb: TEST_RUN_MEMORY_GROWTH_MB },
+        );
+      } catch (err: unknown) {
+        await audit(input, context, undefined);
+        throw err;
       }
-    });
+      // The result is returned only once its record is written.
+      await audit(input, context, result);
+      return result;
+    }));
   }
 }
