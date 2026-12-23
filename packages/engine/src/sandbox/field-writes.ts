@@ -20,7 +20,8 @@ function script(value: string): Result<string> {
   return { ok: true, value, error: null };
 }
 
-function failWhen(condition: string, target: WriteTarget, why: string): string {
+/** A statement that fails the message, which names the field that cannot be set. */
+export function failWhen(condition: string, target: Pick<WriteTarget, 'what' | 'path'>, why: string): string {
   return `if (${condition}) throw new Error(${JSON.stringify(`${target.what} cannot set ${target.path}: ${why}`)});`;
 }
 
@@ -70,9 +71,13 @@ function objectWrite(target: WriteTarget, asText: boolean): Result<string> {
   ].join('\n  '));
 }
 
-interface XmlLevel {
+export interface XmlLevel {
+  /** `*` at the start is the root. */
   readonly name: string;
-  readonly index: number | null;
+  /** Null, or JavaScript of which of the elements of that name it is, from 0. */
+  readonly index: string | null;
+  /** Whether the element after the last one is made, as an Iterator of Mirth does. */
+  readonly adds?: boolean;
 }
 
 function xmlLevels(path: string): readonly XmlLevel[] | null {
@@ -82,32 +87,39 @@ function xmlLevels(path: string): readonly XmlLevel[] | null {
     if (key === '' || (key === '*' && last !== undefined)) return null;
     if (!/^\d+$/.test(key)) levels.push({ name: key, index: null });
     else if (last === undefined || last.index !== null) return null;
-    else levels[levels.length - 1] = { name: last.name, index: Number(key) };
+    else levels[levels.length - 1] = { name: last.name, index: String(Number(key)) };
   }
   return levels;
 }
 
+function levelSource({ name, index, adds = false }: XmlLevel): string {
+  return `{ name: ${JSON.stringify(name)}, index: ${String(index)}, adds: ${String(adds)} }`;
+}
+
 /** Elements above the field are made when they are not there. One with text only keeps its text beside the field. */
-function xmlWrite(target: WriteTarget): Result<string> {
-  const levels = xmlLevels(target.path);
-  if (levels === null) return refused(`its target field "${target.path}" is not an XML path such as order.id or *.id`);
-  return script([
-    `const levels = ${JSON.stringify(levels)};`,
+export function xmlAssignment(levels: readonly XmlLevel[], target: Pick<WriteTarget, 'message' | 'what' | 'path'>): string {
+  return [
+    `const levels = [${levels.map(levelSource).join(', ')}];`,
     `let at = ${target.message};`,
-    'for (const [depth, { name, index }] of levels.entries()) {',
+    'for (const [depth, { name, index, adds }] of levels.entries()) {',
     "  const key = name === '*' ? Object.keys(at).find((other) => !/^[?@#]/.test(other)) : name;",
     '  const found = Object.hasOwn(at, key) ? at[key] : undefined;',
     '  const list = Array.isArray(found) ? found : found === undefined ? [] : [found];',
     '  const last = depth === levels.length - 1;',
     `  ${failWhen('index === null && !last && list.length > 1', target, 'an element above it repeats, and the path does not say which')}`,
-    `  ${failWhen('index !== null && index >= list.length', target, 'the message has no element with that number')}`,
+    `  ${failWhen('index !== null && index >= list.length + Number(adds)', target, 'the message has no element with that number')}`,
     "  const old = list[index ?? 0] ?? '';",
     "  const now = last ? String(value) : typeof old === 'object' ? old : old === '' ? {} : { '#text': old };",
     '  if (index !== null && Array.isArray(found)) found[index] = now;',
-    '  else at[key] = now;',
+    '  else at[key] = index === null || index === 0 ? now : [...list, now];',
     '  at = now;',
     '}',
-  ].join('\n  '));
+  ].join('\n  ');
+}
+
+function xmlWrite(target: WriteTarget): Result<string> {
+  const levels = xmlLevels(target.path);
+  return levels === null ? refused(`its target field "${target.path}" is not an XML path such as order.id or *.id`) : script(xmlAssignment(levels, target));
 }
 
 /** JavaScript that uses `value`, or why the field cannot be set. */

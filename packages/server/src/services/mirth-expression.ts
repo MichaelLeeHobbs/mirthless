@@ -1,18 +1,29 @@
-// The JavaScript expressions of Mirth's Mapper and Message Builder steps, in GalvaniGraph's API. An expression is read
+// The JavaScript expressions of Mirth's steps and rules, in GalvaniGraph's API. An expression is read
 // token by token and refused, with the reason, at the first thing whose meaning here is not certain.
 
 import { tokenize, type Token } from './mirth-expression-tokens.js';
-import { fieldRead, fieldTarget, type FieldRead, type FieldTarget, type MessageView, type Part, type ValueKind } from './mirth-fields.js';
+import {
+  fieldRead, fieldTarget, isLoopIndex, type FieldRead, type FieldTarget, type MessageView, type Part, type Requirement, type ValueKind,
+} from './mirth-fields.js';
+
+/** An Iterator around the expression. */
+export interface Loop {
+  readonly variable: string;
+  readonly message: 'msg' | 'tmp';
+  /** What it goes through, with its variable, as {@link Requirement.part} has it: that is always there. Null when nothing needs to know. */
+  readonly part: string | null;
+}
 
 export interface MessageViews {
   readonly msg: MessageView;
   readonly tmp: MessageView;
+  readonly loops?: readonly Loop[];
 }
 
 export type ConvertedExpression =
   | { readonly kind: 'text'; readonly text: string }
-  /** The whole expression is one field of `msg`: `script` is null where only a step can read it. */
-  | { readonly kind: 'field'; readonly path: string; readonly script: string | null }
+  /** The whole expression is one field of `msg`. */
+  | { readonly kind: 'field'; readonly path: string; readonly script: string; readonly canThrow: boolean }
   | { readonly kind: 'script'; readonly script: string; readonly canThrow: boolean }
   | { readonly kind: 'refused'; readonly why: string };
 
@@ -21,6 +32,8 @@ export type OnMissing = 'empty' | 'throw';
 
 export interface MessageTarget extends FieldTarget {
   readonly message: 'msg' | 'tmp';
+  /** The names and numbers it has inside an Iterator, which makes what is not there; else null. */
+  readonly loopParts: readonly Part[] | null;
 }
 
 const TEXT_METHODS: Readonly<Record<string, ValueKind>> = {
@@ -75,10 +88,6 @@ function joinsText(operator: Token | undefined, text: Token | undefined): boolea
   return operator?.text === '+' || ((operator?.text === '==' || operator?.text === '!=') && text.value !== '');
 }
 
-function isFirstRepetition(path: string): boolean {
-  return path.endsWith('[1]') && path.includes('.');
-}
-
 interface Frame {
   readonly call: boolean;
   readonly result: ValueKind;
@@ -108,14 +117,28 @@ class ExpressionReader {
     private readonly onMissing: OnMissing,
   ) {}
 
+  private get loops(): readonly Loop[] {
+    return this.views.loops ?? [];
+  }
+
   /** The field that the whole expression is, to be set. */
   target(): MessageTarget | string {
     const message = this.tokens[0]?.text;
     if (message !== 'msg' && message !== 'tmp') return `is ${this.source}, which is no field of msg or tmp`;
     const { parts, length } = this.namedField();
     if (length !== this.tokens.length) return `is ${this.source}, which is not only a field`;
-    const target = fieldTarget(this.views[message], parts, this.source);
-    return typeof target === 'string' ? target : { message, ...target };
+    const view = this.views[message];
+    // Inside an Iterator, Mirth makes the objects above a field of JSON too.
+    if (parts.some(isLoopIndex) || (this.loops.length > 0 && view.kind === 'object')) return { message, path: null, isOnlyRow: false, loopParts: parts };
+    const target = fieldTarget(view, parts, this.source);
+    return typeof target === 'string' ? target : { message, loopParts: null, ...target };
+  }
+
+  list(): { readonly message: 'msg' | 'tmp'; readonly parts: readonly Part[]; readonly source: string } | string {
+    const message = this.tokens[0]?.text;
+    const { parts, length } = message === 'msg' || message === 'tmp' ? this.namedField() : { parts: [], length: 0 };
+    if ((message !== 'msg' && message !== 'tmp') || length !== this.tokens.length) return `goes through ${this.source}, which is no part of msg or tmp`;
+    return { message, parts, source: this.source };
   }
 
   read(): ConvertedExpression {
@@ -130,7 +153,7 @@ class ExpressionReader {
 
   private result(): ConvertedExpression {
     const script = this.guarded(this.out.join('').trim());
-    if (this.field !== null) return { kind: 'field', path: this.field, script: script === '' ? null : script };
+    if (this.field !== null) return { kind: 'field', path: this.field, script, canThrow: this.canThrow };
     return { kind: 'script', script, canThrow: this.canThrow };
   }
 
@@ -195,6 +218,7 @@ class ExpressionReader {
     if (name === 'msg' || name === 'tmp') { this.message(name); return; }
     if (isLookup(name)) { this.lookup(name); return; }
     if (CONSTANTS.has(name)) { this.emit(1); this.wantsValue = false; return; }
+    if (this.isLoopVariable(name)) { this.emit(1); this.after('number'); return; }
     if (Object.hasOwn(FUNCTIONS, name) && this.is(1, '(')) {
       this.frames.push({ call: true, result: FUNCTIONS[name]! });
       this.emit(2);
@@ -240,23 +264,29 @@ class ExpressionReader {
   private emitField(name: 'msg' | 'tmp', read: FieldRead, { source, count }: { readonly source: string; readonly count: number }): void {
     const whole = this.at === 0 && count === this.tokens.length;
     if (whole && name === 'msg') this.field = read.path;
-    if (read.script === null && this.field === null) { this.why = `reads ${source} of an XML message inside a larger expression`; return; }
+    // An element with elements in it has no text, and here the whole expression would be empty then and say nothing.
+    if (!whole && this.onMissing === 'empty' && this.views[name].kind === 'xml') { this.why = `reads ${source} of an XML message inside a larger expression`; return; }
     this.require(name, this.mustHave(read, whole), source);
-    this.emit(count, read.script ?? '');
+    this.emit(count, read.script);
     this.after(read.kind);
   }
 
-  /** A field that is the whole expression is only empty when what it names is not there, unless that fails. */
-  private mustHave({ requires = [] }: FieldRead, whole: boolean): readonly string[] {
-    if (!whole) return requires;
-    return this.onMissing === 'throw' ? requires.filter((path) => !isFirstRepetition(path)) : [];
+  private isLoopVariable(name: string): boolean {
+    return this.loops.some(({ variable }) => variable === name);
   }
 
-  private require(name: string, paths: readonly string[], source: string): void {
-    for (const path of paths) {
-      // An empty first repetition is there in Mirth and a field past the end of its segment is not; here they look the same.
-      if (isFirstRepetition(path)) this.why = `reads ${source} by the index of its first repetition inside a larger expression`;
-      this.failsWhen.add(`${name}.getRaw('${path}') === undefined`);
+  /** A field that is the whole expression is only empty when what it names is not there, unless that fails. */
+  private mustHave({ requires = [] }: FieldRead, whole: boolean): readonly Requirement[] {
+    if (!whole) return requires;
+    return this.onMissing === 'throw' ? requires.filter(({ unclear }) => unclear !== 'first') : [];
+  }
+
+  private require(name: 'msg' | 'tmp', requirements: readonly Requirement[], source: string): void {
+    for (const { part, missing, unclear } of requirements) {
+      if (this.loops.some((loop) => loop.message === name && loop.part === part)) continue;
+      if (unclear === 'first') this.why = `reads ${source} by the index of its first repetition inside a larger expression`;
+      if (unclear === 'loop') this.why = `reads ${source}, which its Iterator does not go through`;
+      this.failsWhen.add(missing);
     }
   }
 
@@ -277,6 +307,7 @@ class ExpressionReader {
     if (this.is(offset, '.')) return this.isMember(offset, next) ? { value: next.text, tokens: 2 } : null;
     if (!this.is(offset, '[') || !this.is(offset + 2, ']')) return null;
     if (next.type === 'string') return { value: next.value ?? '', tokens: 3 };
+    if (next.type === 'name' && this.isLoopVariable(next.text)) return { value: { variable: next.text }, tokens: 3 };
     return next.type === 'number' && /^\d+$/.test(next.text) ? { value: Number(next.text), tokens: 3 } : null;
   }
 
@@ -360,6 +391,13 @@ export function convertTarget(expression: string, views: MessageViews): MessageT
   const source = withoutSemicolon(expression);
   const tokens = tokenize(source);
   return typeof tokens === 'string' ? tokens : new ExpressionReader(tokens, source, views, 'throw').target();
+}
+
+/** The list that an Iterator goes through: which message it is of, and what names it there. Or why it is none. */
+export function convertList(expression: string, views: MessageViews): { readonly message: 'msg' | 'tmp'; readonly parts: readonly Part[]; readonly source: string } | string {
+  const source = withoutSemicolon(expression);
+  const tokens = tokenize(source);
+  return typeof tokens === 'string' ? tokens : new ExpressionReader(tokens, source, views, 'throw').list();
 }
 
 export function convertExpression(expression: string, views: MessageViews, onMissing: OnMissing = 'empty'): ConvertedExpression {

@@ -163,19 +163,15 @@ export function stepFields({ mapping, fallback, replacements }: ConvertedValue):
   return text === null ? null : { sourceField: null, defaultValue: text, ...rest };
 }
 
-/** The script that does the same, or why none can. `onMissing` is what the expressions were converted with. */
-export function stepScript({ mapping, fallback, replacements }: ConvertedValue, store: string, onMissing: OnMissing): { readonly script: string } | string {
-  const [value, otherwise] = [mapping, fallback].map((read) => (read.kind === 'text' ? JSON.stringify(read.text) : read.script));
-  if (value == null || otherwise == null) return `its ${value == null ? 'mapping' : 'default value'} reads an XML field, which only a step with a fixed default value can`;
-  return {
-    script: mappedValueScript({
-      expression: value,
-      failsEmpty: onMissing === 'empty' && mapping.kind === 'script' && mapping.canThrow,
-      trims: false,
-      fallback: fallback.kind === 'text' ? otherwise : `(${otherwise}) ?? ''`,
-      replacements,
-    }, store),
-  };
+/** The script that does the same. `onMissing` is what the expressions were converted with. */
+export function stepScript({ mapping, fallback, replacements }: ConvertedValue, store: string, onMissing: OnMissing): string {
+  return mappedValueScript({
+    expression: mapping.kind === 'text' ? JSON.stringify(mapping.text) : mapping.script,
+    failsEmpty: onMissing === 'empty' && mapping.kind !== 'text' && mapping.canThrow,
+    trims: false,
+    fallback: fallback.kind === 'text' ? JSON.stringify(fallback.text) : `(${fallback.script}) ?? ''`,
+    replacements,
+  }, store);
 }
 
 function variableProblem(variable: string): string | null {
@@ -186,17 +182,29 @@ function variableProblem(variable: string): string | null {
 
 export const noFields = { sourceField: null, targetField: null, targetMap: null, defaultValue: null, replacements: null, script: null } as const;
 
-/** The step as GalvaniGraph runs it, or why it cannot. `asScript` is for a response transformer, which has no steps. */
-export function convertMapper(node: Record<string, unknown>, views: MessageViews, asScript: boolean): StepFields | string {
+interface MapperValue {
+  readonly variable: string;
+  readonly map: MapperTargetMap;
+  readonly value: ConvertedValue;
+}
+
+/** What a Mapper step puts where, or why GalvaniGraph cannot tell. */
+export function mapperValue(node: Record<string, unknown>, views: MessageViews): MapperValue | string {
   const mapper = stepSettings(node, 'variable');
   const { target: variable, map } = mapper;
   const problem = variableProblem(variable);
   if (problem !== null) return problem;
   if (!isMap(map)) return `it puts its value in ${map}, which is no map here`;
-  const converted = convertExpressions(mapper, views, 'empty');
-  if (typeof converted === 'string') return converted;
-  const fields = asScript ? null : stepFields(converted);
+  const value = convertExpressions(mapper, views, 'empty');
+  return typeof value === 'string' ? value : { variable, map, value };
+}
+
+/** The step as GalvaniGraph runs it, or why it cannot. `asScript` is for a response transformer, which has no steps. */
+export function convertMapper(node: Record<string, unknown>, views: MessageViews, asScript: boolean): StepFields | string {
+  const mapper = mapperValue(node, views);
+  if (typeof mapper === 'string') return mapper;
+  const { variable, map, value } = mapper;
+  const fields = asScript ? null : stepFields(value);
   if (fields) return { ...noFields, type: 'MAPPER', targetField: variable, targetMap: map, ...fields };
-  const written = stepScript(converted, putInMap(map, variable), 'empty');
-  return typeof written === 'string' ? written : { ...noFields, type: 'JAVASCRIPT', ...written };
+  return { ...noFields, type: 'JAVASCRIPT', script: stepScript(value, putInMap(map, variable), 'empty') };
 }

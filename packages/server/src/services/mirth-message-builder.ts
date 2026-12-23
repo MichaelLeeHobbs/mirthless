@@ -4,6 +4,7 @@
 import { fieldWrite } from '@galvanigraph/engine';
 import { convertTarget, type MessageTarget, type MessageViews } from './mirth-expression.js';
 import { convertExpressions, noFields, stepFields, stepScript, stepSettings, type ConvertedValue, type StepFields } from './mirth-mapper.js';
+import { iteratedWrite } from './mirth-iterated-write.js';
 import { dataTypes, templateText } from './mirth-outbound.js';
 
 export interface BuilderContext {
@@ -27,9 +28,13 @@ function canFail({ mapping }: ConvertedValue, views: MessageViews): boolean {
   }
 }
 
-function storeScript(target: MessageTarget, { transformer, dataType, name }: BuilderContext): { readonly store: string } | string {
-  if (target.path === null) return { store: `${target.message} = String(value);` };
+function storeScript(target: MessageTarget, { transformer, views, dataType, name }: BuilderContext, source: string): { readonly store: string } | string {
   const what = `The step "${name}" (Message Builder)`;
+  if (target.loopParts !== null) {
+    const store = iteratedWrite(views[target.message], target.loopParts, { message: target.message, what, path: source });
+    return store === null ? `its target is ${source}, which is not one field of the message here` : { store };
+  }
+  if (target.path === null) return { store: `${target.message} = String(value);` };
   const write = fieldWrite({ path: target.path, message: target.message, dataType: target.message === 'msg' ? dataType : dataTypes(transformer)[1], what });
   if (!write.ok) return write.error.message;
   const guard = target.isOnlyRow ? `if (${target.message}.length > 1) throw new Error(${JSON.stringify(`${what} does not say which row it sets, and the message has more than one`)});\n  ` : '';
@@ -39,17 +44,14 @@ function storeScript(target: MessageTarget, { transformer, dataType, name }: Bui
 /** Null when a step with fields does not say the same. */
 function asFields(target: MessageTarget, value: ConvertedValue, { transformer, views, asScript }: BuilderContext): StepFields | null {
   const isSent = target.message === (templateText(transformer, 'outboundTemplate') === null ? 'msg' : 'tmp');
-  if (target.path === null || asScript || !isSent || target.isOnlyRow || canFail(value, views)) return null;
+  if (target.path === null || target.loopParts !== null || asScript || !isSent || target.isOnlyRow || canFail(value, views)) return null;
   const fields = stepFields(value);
   return fields === null ? null : { ...noFields, type: 'MESSAGE_BUILDER', targetField: target.path, ...fields };
 }
 
-function asJavaScript(target: MessageTarget, value: ConvertedValue, context: BuilderContext): StepFields | string {
-  const stored = storeScript(target, context);
-  if (typeof stored === 'string') return stored;
-  if (context.views.msg.kind === 'xml' && canFail(value, context.views)) return 'its mapping reads an XML element by its number, and without one the message fails in Mirth';
-  const written = stepScript(value, stored.store, 'throw');
-  return typeof written === 'string' ? written : { ...noFields, type: 'JAVASCRIPT', ...written };
+function asJavaScript(target: MessageTarget, value: ConvertedValue, context: BuilderContext, source: string): StepFields | string {
+  const stored = storeScript(target, context, source);
+  return typeof stored === 'string' ? stored : { ...noFields, type: 'JAVASCRIPT', script: stepScript(value, stored.store, 'throw') };
 }
 
 /** The step as GalvaniGraph runs it, or why it cannot. */
@@ -60,5 +62,5 @@ export function convertMessageBuilder(node: Record<string, unknown>, context: Bu
   const target = convertTarget(settings.target, views);
   if (typeof target === 'string') return `its target ${target}`;
   const converted = convertExpressions(settings, views, 'throw');
-  return typeof converted === 'string' ? converted : asFields(target, converted, context) ?? asJavaScript(target, converted, context);
+  return typeof converted === 'string' ? converted : asFields(target, converted, context) ?? asJavaScript(target, converted, context, settings.target.trim());
 }

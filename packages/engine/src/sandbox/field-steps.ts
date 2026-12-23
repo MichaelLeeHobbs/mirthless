@@ -76,23 +76,33 @@ function hl7PathError(path: string): string | null {
   }
 }
 
-/**
- * JavaScript that reads a dotted path of an XML message: the first text that is not blank among the
- * elements it names. A number picks one of them, and `*` at the start is the root, whatever its name.
- */
-function xmlRead(path: string): string {
-  const lists = path.split('.').map((key, at) => {
-    if (/^\d+$/.test(key)) return `.slice(${key}, ${String(Number(key) + 1)})`;
+/** A name, or the number of one of the elements before it: `from` is JavaScript, such as `1` or a loop's `i`. */
+export type XmlKey = string | { readonly from: string };
+
+/** JavaScript of the list of elements that the keys name. `*` at the start is the root, whatever its name. */
+export function xmlElements(message: string, keys: readonly XmlKey[]): string {
+  const lists = keys.map((key, at) => {
+    if (typeof key !== 'string') return `.slice(${key.from}, ${key.from} + 1)`;
     if (at === 0 && key === '*') return ".flatMap((e) => Object.keys(e).filter((name) => !/^[?@#]/.test(name)).map((name) => e[name]))";
     const name = JSON.stringify(key);
     return `.flatMap((e) => (typeof e === 'object' && Object.hasOwn(e, ${name}) ? e[${name}] : []))`;
   });
-  return `[msg]${lists.join('')}.reduce((found, e) => {
+  return `[${message}]${lists.join('')}`;
+}
+
+/** JavaScript of the first text that is not blank among those elements, or undefined. `path` names them in an error. */
+export function xmlText(message: string, keys: readonly XmlKey[], path: string): string {
+  const isAttribute = keys.some((key) => typeof key === 'string' && key.startsWith('@_'));
+  return `${xmlElements(message, keys)}.reduce((found, e) => {
     if (found !== undefined) return found;
     if (typeof e === 'object' && Object.keys(e).some((name) => name !== '#text' && !name.startsWith('@_'))) throw new Error(${JSON.stringify(`the element at ${path} has elements in it and no text of its own`)});
     const text = String(typeof e === 'object' ? e['#text'] ?? '' : e);
-    return ${path.includes('@_') ? 'text' : 'text.trim()'} === '' ? undefined : text;
+    return ${isAttribute ? 'text' : 'text.trim()'} === '' ? undefined : text;
   }, undefined)`;
+}
+
+function xmlKeys(path: string): readonly XmlKey[] {
+  return path.split('.').map((key) => (/^\d+$/.test(key) ? { from: key } : key));
 }
 
 /** JavaScript that reads a field of `msg`, or why none can. */
@@ -108,7 +118,7 @@ function fieldRead(path: string, dataType: string): Result<string> {
     case 'DELIMITED':
       return script(`${JSON.stringify(path.split('.'))}.reduce((at, key) => at?.[key], msg)`);
     case 'XML':
-      return script(xmlRead(path));
+      return script(xmlText('msg', xmlKeys(path), path));
     default:
       return refused(`a ${dataType} message is text and has no fields; use a script step`);
   }
