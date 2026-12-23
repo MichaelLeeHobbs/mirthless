@@ -4,7 +4,7 @@ import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { ChannelReceiver, SmtpDispatcher, clearChannelRegistry, getChannelDispatcher } from '../../index.js';
 import { deployChannel, teardownAll, type DeployedChannel } from './support/e2e-harness.js';
 
-interface Taken { readonly recipients: string[]; data: string }
+interface Taken { sender: string; readonly recipients: string[]; data: string }
 
 /**
  * A mail server that refuses every recipient whose address starts with `gone`, as Postfix answers RCPT TO for a
@@ -14,8 +14,9 @@ interface Taken { readonly recipients: string[]; data: string }
  */
 async function startRefusingSmtpServer(): Promise<{ readonly port: number; readonly taken: Taken[]; close(): void }> {
   const taken: Taken[] = [];
+  const nothing = (): Taken => ({ sender: '', recipients: [], data: '' });
   const server = net.createServer((socket) => {
-    let current: Taken = { recipients: [], data: '' };
+    let current = nothing();
     let inData = false;
     let buffer = '';
     socket.write('220 test ESMTP\r\n');
@@ -25,14 +26,14 @@ async function startRefusingSmtpServer(): Promise<{ readonly port: number; reado
         const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 2);
         if (inData) {
-          if (line === '.' && current.data.includes('REFUSE')) { inData = false; current = { recipients: [], data: '' }; socket.write('554 5.7.1 content refused\r\n'); }
-          else if (line === '.') { inData = false; taken.push(current); current = { recipients: [], data: '' }; socket.write('250 2.0.0 queued\r\n'); } else current.data += `${line}\n`;
+          if (line === '.' && current.data.includes('REFUSE')) { inData = false; current = nothing(); socket.write('554 5.7.1 content refused\r\n'); }
+          else if (line === '.') { inData = false; taken.push(current); current = nothing(); socket.write('250 2.0.0 queued\r\n'); } else current.data += `${line}\n`;
           continue;
         }
         const verb = line.slice(0, 4).toUpperCase();
         if (verb === 'EHLO') socket.write('250-test\r\n250 PIPELINING\r\n');
         else if (verb === 'HELO') socket.write('250 test\r\n');
-        else if (verb === 'MAIL') socket.write('250 2.1.0 ok\r\n');
+        else if (verb === 'MAIL') { current.sender = /<([^>]*)>/.exec(line)?.[1] ?? ''; socket.write('250 2.1.0 ok\r\n'); }
         else if (verb === 'RCPT') {
           const address = /<([^>]*)>/.exec(line)?.[1] ?? '';
           if (address.startsWith('gone')) socket.write(`550 5.1.1 <${address}>: Recipient address rejected: User unknown\r\n`);
@@ -63,13 +64,13 @@ afterEach(async () => {
   clearChannelRegistry();
 });
 
-const mailTo = (to: string, bcc = ''): SmtpDispatcher => new SmtpDispatcher({
+const mailTo = (to: string, bcc = '', from = 'engine@example.com'): SmtpDispatcher => new SmtpDispatcher({
   host: '127.0.0.1', port: mailServer?.port ?? 0, secure: false, requireTLS: false,
-  from: 'engine@example.com', to, cc: '', bcc,
+  from, to, cc: '', bcc,
   subject: 'Result', bodyTemplate: '${msg}', contentType: 'text/plain', attachContent: false,
 });
 
-async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILURE' | 'ALWAYS', bcc = ''): Promise<DeployedChannel> {
+async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILURE' | 'ALWAYS', bcc?: string, from?: string): Promise<DeployedChannel> {
   const CH = `00000000-0000-0000-0000-${id}`;
   const channel = await deployChannel({
     channelId: CH,
@@ -77,7 +78,7 @@ async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILU
     source: new ChannelReceiver({ channelId: CH }),
     destinations: [{
       metaDataId: 1, name: 'Mail', queueMode, retryIntervalMs: 50,
-      connector: mailTo(to, bcc),
+      connector: mailTo(to, bcc, from),
     }],
   });
   deployed.push(channel);
@@ -176,6 +177,34 @@ describe('an SMTP destination with a recipient that cannot be read as an address
     expect(statusOf(channel)).toBe('SENT');
     expect(mailServer.taken.map((mail) => mail.recipients)).toEqual([['lab@example.com']]);
     expect(mailServer.taken[0]?.data).toMatch(/^To: "undisclosed-recipients":;$/m);
+  });
+});
+
+describe('CONN-SMTP-02: the sender of an SMTP destination (#869)', () => {
+  it.each([
+    ['is no address', 'smtpsender01', 'lab at example.com'],
+    ['is the empty sender of a bounce', 'smtpsender02', '<>'],
+    ['has nothing before the @, as an empty variable leaves it', 'smtpsender05', '@example.com'],
+    ['is two addresses', 'smtpsender03', 'lab@example.com, icu@example.com'],
+  ])('sends nothing, and does not queue, when it %s', async (_what, id, from) => {
+    mailServer = await startRefusingSmtpServer();
+
+    const channel = await deployMail(id, 'ward@example.com', 'ON_FAILURE', '', from);
+
+    expect(statusOf(channel)).toBe('ERROR');
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toBe('The sender cannot be read as one address, so nothing was sent; the response names it');
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.RESPONSE)).toContain(`from=${from}`);
+    expect(mailServer.taken).toEqual([]);
+  });
+
+  it('may have a name, which stays in the header', async () => {
+    mailServer = await startRefusingSmtpServer();
+
+    const channel = await deployMail('smtpsender04', 'ward@example.com', 'NEVER', '', 'The Lab <lab@example.com>');
+
+    expect(statusOf(channel)).toBe('SENT');
+    expect(mailServer.taken[0]?.sender).toBe('lab@example.com');
+    expect(mailServer.taken[0]?.data).toMatch(/^From: The Lab <lab@example.com>$/m);
   });
 });
 
