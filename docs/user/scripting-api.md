@@ -5,10 +5,17 @@ run inside a sandbox for each message. This reference documents the surface **ac
 exposed** to your scripts, sourced from `packages/engine/src/sandbox/sandbox-executor.ts`,
 `sandbox-context.ts`, and `bridge-functions.ts`.
 
-> **Execution model.** Scripts run under `VmSandboxExecutor`, a `node:vm`-based sandbox.
+> **Execution model.** Scripts run in a `node:vm`-based sandbox, in processes of their own beside the server.
 > Your code is wrapped in a `'use strict'` IIFE and executed with a timeout. The value you
 > `return` becomes the script result (a filter returns a boolean; a transformer typically
 > mutates `msg`/`tmp` and the maps).
+>
+> A script that loops, uses too much memory or crashes costs its own message and leaves the other channels alone:
+>
+> - One that reaches the channel's script timeout fails, and its message is an ERROR. One that does not stop then is ended 5 seconds later.
+> - One that uses more memory than the server allows for scripts is ended, and its message is an ERROR. Unless `SCRIPT_MEMORY_LIMIT_MB` is set, the limit is a quarter of the server's memory, between 256 and 1,024 MB.
+> - A script may leave 134 million characters in its message, its maps and what it returns together. It may wait for 10,000 calls at once (`dbQuery`, `httpFetch` and the like), which may carry as many characters together.
+> - A script that was ended may have sent something before, so no queue tries its message again. Look at what it did, then reprocess the message yourself.
 >
 > Channel scripts are isolated on a best-effort basis. The sandbox blocks accidental and casual access to the host, but it is not a security boundary. Treat anyone who can create or edit a channel, code template or global script as able to run code on the GalvaniGraph server.
 >
@@ -112,7 +119,7 @@ A step that cannot set its field fails the message. It never leaves the field ou
 - A script that changes nothing passes the original bytes through.
 >
 > Design doc `docs/design/04` describes the original `isolated-vm` plan and says so at the
-> top. The engine uses `node:vm` (`VmSandboxExecutor`). Treat this page as current.
+> top. The engine uses `node:vm`. Treat this page as current.
 
 ## Message data
 

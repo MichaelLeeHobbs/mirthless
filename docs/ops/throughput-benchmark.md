@@ -1,7 +1,7 @@
 # Throughput Benchmark & Baseline
 
 `scripts/bench-throughput.mjs` drives real HL7v2 messages through the **actual engine
-pipeline** (`@galvanigraph/engine` `MessageProcessor` + `VmSandboxExecutor`) and reports
+pipeline** (`@galvanigraph/engine` `MessageProcessor` + `ProcessSandboxExecutor`) and reports
 sustained throughput (messages/sec) and per-message latency percentiles. It is the first
 concrete answer to the ROADMAP's long-standing "throughput: untested".
 
