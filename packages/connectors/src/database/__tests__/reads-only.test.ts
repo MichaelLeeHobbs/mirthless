@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { hasSecondStatement, readsOnly, refusedStatement } from '../reads-only.js';
+import { appendLockClause } from '../lock-clause.js';
+import { hasSecondStatement, readsOnly, unpollable } from '../reads-only.js';
 
 const BOTH = ['postgresql', 'mysql'] as const;
 
@@ -92,7 +93,7 @@ describe('readsOnly', () => {
   });
 });
 
-describe('refusedStatement', () => {
+describe('unpollable', () => {
   it.each(BOTH.flatMap((vendor) => ([
     ['CALL due()', 'CALL'],
     ['/* orders */ (call due(1));', 'CALL'],
@@ -102,10 +103,15 @@ describe('refusedStatement', () => {
     ['UPDATE t SET done = true WHERE id IN (SELECT id FROM t FOR NO KEY UPDATE) RETURNING *', 'UPDATE'],
     ['WITH due AS (SELECT id FROM t) UPDATE t SET done = true FROM due WHERE t.id = due.id RETURNING t.*', 'UPDATE'],
     ['WITH a AS MATERIALIZED (SELECT 1), b (id) AS (SELECT (2)) DELETE FROM t USING b RETURNING *', 'DELETE'],
+    ['WITH a AS (SELECT 1 AS id) INSERT INTO log (id) SELECT id FROM a RETURNING *', 'INSERT'],
+    ['MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE RETURNING *', 'MERGE'],
+    ['EXECUTE due', 'EXECUTE'],
+    ['FETCH 10 FROM due', 'FETCH'],
     ['SHOW TABLES', 'SHOW'],
   ] as const).map(([query, word]) => [vendor, query, word] as const)))('names what gets no lock (%s): %s', (vendor, query, word) => {
-    expect(refusedStatement(query, vendor, 'EACH_ROW')).toBe(word);
-    expect(refusedStatement(query, vendor, 'ONCE')).toBe(vendor === 'postgresql' ? word : null);
+    expect(appendLockClause(query, vendor)).toMatch(/ FOR UPDATE SKIP LOCKED$/);
+    expect(unpollable(query, vendor, 'EACH_ROW')?.word).toBe(word);
+    expect(unpollable(query, vendor, 'ONCE')?.word).toBe(vendor === 'postgresql' ? word : undefined);
   });
 
   it.each(BOTH.flatMap((vendor) => [
@@ -124,32 +130,43 @@ describe('refusedStatement', () => {
     'WITH"a" AS (SELECT 1) SELECT * FROM a',
     'SET STATEMENT max_statement_time=60 FOR SELECT id FROM t',
     'EXPLAIN SELECT * FROM t',
+    'INSERT INTO batch (note) SELECT note FROM t',
+    'WITH a AS (SELECT 1 AS id) INSERT INTO batch (id) SELECT id FROM a',
+    'REPLACE INTO batch (note) SELECT note FROM t',
     "CALL due('",
     '',
   ].map((query) => [vendor, query] as const)))('is null for a query, and in doubt (%s): %s', (vendor, query) => {
-    expect([refusedStatement(query, vendor, 'EACH_ROW'), refusedStatement(query, vendor, 'ONCE')]).toEqual([null, null]);
+    expect([unpollable(query, vendor, 'EACH_ROW'), unpollable(query, vendor, 'ONCE')]).toEqual([null, null]);
   });
 
   it.each(['SELECT`id`,`name` FROM `orders`', '/*!50000 SELECT */ id FROM t', '/*!50000 SELECT */ replace (a, b, c) FROM t'])('is null for what only MySQL reads as a query: %s', (query) => {
-    expect(refusedStatement(query, 'mysql', 'EACH_ROW')).toBeNull();
+    expect(unpollable(query, 'mysql', 'EACH_ROW')).toBeNull();
   });
 
   it('is null for a query after a comment in a comment, which PostgreSQL allows', () => {
-    expect(refusedStatement('/* a /* b */ call it */ SELECT id FROM t', 'postgresql', 'EACH_ROW')).toBeNull();
-    expect(refusedStatement('/* /* */ call */ SELECT id FROM t', 'postgresql', 'ONCE')).toBeNull();
+    expect(unpollable('/* a /* b */ call it */ SELECT id FROM t', 'postgresql', 'EACH_ROW')).toBeNull();
+    expect(unpollable('/* /* */ call */ SELECT id FROM t', 'postgresql', 'ONCE')).toBeNull();
+    expect(unpollable("/* /* */ call don't */ SELECT id FROM t -- it's", 'postgresql', 'ONCE')).toBeNull();
   });
 
   it.each(['UPDATE', 'SHARE'])('is null for a statement with a FOR %s of its own, which gets no lock added, but not for a cursor', (strength) => {
     const query = `UPDATE t SET done = true WHERE id IN (SELECT id FROM t FOR ${strength} SKIP LOCKED) RETURNING *`;
-    expect(refusedStatement(query, 'postgresql', 'EACH_ROW')).toBeNull();
-    expect(refusedStatement(query, 'postgresql', 'ONCE')).toBe('UPDATE');
+    expect(appendLockClause(query, 'postgresql')).toBe(query.replace('SHARE', 'UPDATE'));
+    expect(unpollable(query, 'postgresql', 'EACH_ROW')).toBeNull();
+    expect(unpollable(query, 'postgresql', 'ONCE')?.word).toBe('UPDATE');
+  });
+
+  it('names only what sends rows on that database', () => {
+    expect(unpollable('CALL due()', 'postgresql', 'EACH_ROW')?.whatWorks).toBe('On PostgreSQL a procedure returns at most one row, of its OUT values: use NEVER and select from a function that marks its rows and returns them (SELECT * FROM due()), or write a SELECT whose rows the update statement marks');
+    expect(unpollable('UPDATE t SET a = 1', 'postgresql', 'ONCE')?.whatWorks).toBe('Use NEVER when the statement marks its rows and returns them, or write a SELECT whose rows the update statement marks');
+    expect(unpollable('CALL due()', 'mysql', 'EACH_ROW')?.whatWorks).toBe('Use NEVER when the statement marks its rows and returns them, ONCE when it only returns them, or write a SELECT whose rows the update statement marks');
   });
 
   it('reads a long text in little time, also one with a lock in each parenthesis', () => {
     const started = performance.now();
     for (const text of [`SELECT 1 ${'from (for share '.repeat(20_000)}`, `WITH a AS ${'('.repeat(100_000)}`, `WITH a ${') '.repeat(100_000)}`, `WITH a AS ()${' '.repeat(200_000)}`]) {
-      refusedStatement(text, 'postgresql', 'EACH_ROW');
-      refusedStatement(text, 'mysql', 'ONCE');
+      unpollable(text, 'postgresql', 'EACH_ROW');
+      unpollable(text, 'mysql', 'ONCE');
     }
     expect(performance.now() - started).toBeLessThan(1_000);
   });

@@ -258,11 +258,17 @@ describe('a Database Reader', () => {
     });
 
     it.each([
-      ['PostgreSQL', '3', {}, /reads with a statement \(CALL\) that is not a query, and has an update statement that runs after each row.*the deploy refuses it: set the update mode to NEVER .*, or write a SELECT/],
-      ['PostgreSQL', '2', {}, /runs once per poll.*the deploy refuses it: set the update mode to NEVER .*, or write a SELECT/],
-      ['MySQL', '3', { url: 'jdbc:mysql://localhost/d' }, /runs after each row.*the deploy refuses it: set the update mode to NEVER .*, or set it to ONCE/],
+      ['PostgreSQL', '3', {}, /reads with a statement \(CALL\) that is not a query, and has an update statement that runs after each row.*the deploy refuses it. On PostgreSQL a procedure returns at most one row/],
+      ['PostgreSQL', '2', {}, /runs once per poll.*the deploy refuses it. On PostgreSQL a procedure returns at most one row/],
+      ['MySQL', '3', { url: 'jdbc:mysql://localhost/d' }, /runs after each row.*the deploy refuses it. Use NEVER .*, ONCE when it only returns them/],
     ] as const)('and reads with a CALL on %s says that the deploy refuses it, and what works there (update mode %s, #795)', (_database, updateMode, changed, text) => {
-      expect(databaseReader({ select: 'CALL due()', update: 'UPDATE t SET done = 1', updateMode, ...changed }).warnings).toEqual([expect.stringMatching(text)]);
+      expect(databaseReader({ select: 'CALL due()', update: 'UPDATE t SET done = 1', updateMode, ...changed }).warnings[0]).toMatch(text);
+    });
+
+    it('and reads with a CALL still names what the update statement cannot be filled with', () => {
+      expect(databaseReader({ select: 'CALL due()', update: 'UPDATE t SET seen = ${SYSTIME}', updateMode: '3' }).warnings).toEqual([
+        expect.stringContaining('the deploy refuses it'), expect.stringContaining('names ${SYSTIME} in its update statement'),
+      ]);
     });
 
     it('and reads with a CALL is not refused where the two run together', () => {

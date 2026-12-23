@@ -5,7 +5,7 @@ import { SNAPSHOT_CONFLICT, toPoolConfig, type DatabasePool, type QueryResult, t
 import { appendLockClause, skipsLockedRows, unheldRowsReason, withoutLocks } from './lock-clause.js';
 import { prepare } from './query-builder.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
-import { hasSecondStatement, readsOnly, refusedStatement } from './reads-only.js';
+import { hasSecondStatement, readsOnly, unpollable } from './reads-only.js';
 import { isRefusedStatement } from './refused-statement.js';
 import { SentRows } from './sent-rows.js';
 import { UnmarkedRows, rowKey, type Row, type TakenRow } from './unmarked-rows.js';
@@ -171,11 +171,10 @@ export class DatabaseReceiver implements SourceConnectorRuntime {
     const { updateMode, selectQuery } = this.config;
     if (updateMode === UPDATE_MODE.NEVER) return;
     const once = updateMode === UPDATE_MODE.ONCE;
-    const word = refusedStatement(selectQuery, this.vendor, once ? 'ONCE' : 'EACH_ROW');
-    if (word === null) return;
+    const found = unpollable(selectQuery, this.vendor, once ? 'ONCE' : 'EACH_ROW');
+    if (found === null) return;
     const does = once ? 'reads the rows through a cursor' : 'adds a lock to it';
-    const other = this.vendor === DATABASE_VENDOR.MYSQL ? 'ONCE to mark all rows of a poll with one updateQuery' : 'write a SELECT whose rows updateQuery marks';
-    throw new Error(`selectQuery is a statement (${word}) and not a query. updateMode ${updateMode} ${does}, which the database refuses for a statement, so every poll would fail. Use NEVER when the statement marks its rows itself, or ${other}`);
+    throw new Error(`selectQuery is a statement (${found.word}) and not a query. updateMode ${updateMode} ${does}, which the database refuses for a statement, so every poll would fail. ${found.whatWorks}`);
   }
 
   private refuseLostRows(): void {

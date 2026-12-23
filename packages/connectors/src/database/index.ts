@@ -2,7 +2,7 @@ export { prepare, type PreparedQuery, type PlaceholderStyle } from './query-buil
 export { ConnectionPool, toPoolConfig, type DatabasePool, type PoolConfig, type QueryResult } from './connection-pool.js';
 export { resultColumns } from './result-columns.js';
 export { skipsLockedRows } from './lock-clause.js';
-export { refusedStatement } from './reads-only.js';
+export { unpollable } from './reads-only.js';
 export { MysqlPool } from './mysql-pool.js';
 export { DATABASE_VENDOR, createPool, type DatabaseVendor } from './database-vendor.js';
 export {
