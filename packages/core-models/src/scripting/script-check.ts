@@ -23,7 +23,10 @@ export function wrapScriptBody(code: string): string {
   return `${SCRIPT_BODY_OPEN}\n${code}\n}`;
 }
 
-const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
+/** The lines of a script, ended by whatever ends one in JavaScript. */
+export function scriptLines(text: string): string[] {
+  return text.split(/\r\n|[\n\r\u2028\u2029]/);
+}
 
 /**
  * Maps a 1-based position in {@link wrapScriptBody}'s output onto the script's
@@ -31,7 +34,7 @@ const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
  * lines clamp to the script's start or end.
  */
 export function scriptBodyPosition(code: string, line: number, column: number): { readonly line: number; readonly column: number } {
-  const lines = code.split(LINE_BREAK);
+  const lines = scriptLines(code);
   if (line < 2) return { line: 1, column: 1 };
   if (line > lines.length + 1) return { line: lines.length, column: (lines.at(-1) ?? '').length + 1 };
   return { line: line - 1, column };

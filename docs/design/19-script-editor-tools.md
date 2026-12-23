@@ -40,7 +40,7 @@ No product read offered a breakpoint debugger; Iguana's per-line values fill tha
 ## Ranked shortlist for GalvaniGraph
 
 1. **Run the script against a sample message**: show the result, `logger` output and errors as editor problems. Medium (a dry-run endpoint on the sandbox, no message stored, audited because the sample can be PHI). **Built 2026-11-15 (D-286)**, except showing a script error as an editor problem: it shows in the result panel.
-2. **Saved test messages per channel or script, with expected output**: regression checks instead of clicking. Medium.
+2. **Saved test messages per channel or script, with expected output**: regression checks instead of clicking. Medium. **Built 2026-12-23 for a whole channel (D-603 to D-605)**, not for a single script.
 3. **HL7 message tree from the sample**: click to insert a path, typed against `msg`. Medium.
 4. **Diff the editor against the deployed revision** (CodeDiffEditor already exists), then revision history per script. Small for the diff, medium for history.
 5. **Slim Monaco**: upgrade to 0.57, import `monaco-editor/editor` with only TypeScript, JavaScript, JSON and HL7, and drop the CSS and HTML workers (about 1.8 MB minified we never load, plus most of 80 languages). Small.

@@ -40,6 +40,8 @@ The `then`, `catch` and `finally` of a promise subclass give a plain promise, no
 
 The word `import` in a script shows up as `i\u006dport` where a script reads source text: `regex.source`, a function's `toString()`, and the raw strings of a tag function of its own. `String.raw` gives it back unchanged.
 
+`notConverted(mirth, why)` is in the drafts that the import makes of Mirth's scripts, for each piece that you have to write. It throws, and a script with one does not deploy. See [Scripts from Mirth](mirth-scripts.md).
+
 ### What a script returns
 
 - **Filter.** Return `true` to accept the message. Anything else rejects it: `false`,
@@ -419,6 +421,10 @@ const [order] = await dbQuery('reporting-db',
   and MariaDB, `@p1, @p2, …` for SQL Server); never build SQL by string concatenation.
 - **Read-only by default** — a data source rejects writes unless an admin marks it read-write.
 - Bounded by a per-source statement timeout and a max-rows cap (a larger result set fails loud).
+- What a statement sets for its session (`SET`, a lock, a temporary table) is gone for the next one, but for what a trigger, a view, the default of a column or the like does.
+  A statement that begins a transaction must end it, or it fails and what it wrote in it is undone.
+  Read an id that PostgreSQL made with `RETURNING`: `lastval()` in a query of its own can give another message's.
+- PostgreSQL takes several statements in one text only without `params`, and gives the rows of the first that returns some.
 - Dates, times and large numbers come back as text, as they stand in a DATABASE source's message
   ([connector reference](connector-reference.md#database-what-it-does)).
 
@@ -433,8 +439,7 @@ const [slot] = await dbQuery('ris-schedule',
 - A read-only data source takes one query: `SELECT`, which may start with `WITH`, or `TABLE`, `VALUES`, `SHOW`, `DESCRIBE` or `EXPLAIN`.
   It refuses a `CALL`, also of a procedure that only reads, the words `OUTFILE` and `DUMPFILE`, also in quoted text (pass that text as a parameter),
   and comments that the server runs (`/*! */`). Mark the data source read-write for those, and give it a login that may do no more than it needs.
-- A read-write data source runs one statement at a time. What it sets for its session (`SET`, `USE`, `LOCK TABLES`, a temporary table) is gone
-  for the next one, but for what a trigger of a table sets, and a role that a procedure chooses. A statement or procedure that begins a transaction must end it, or it fails and what it wrote is undone.
+- A read-write data source runs one statement at a time. A role that a procedure chooses can stay for a later statement.
 - What the server works out, such as `COUNT(*)`, `SUM(...)` or a comparison, is a large number to MySQL, so it is text: `Number(row.n)`.
 - Pass a date or time as text in MySQL's own form, such as `'2026-01-15 08:30:00'`. An ISO text that ends in `Z` is refused for a `DATETIME`.
 - A write returns `[{ insertId }]` when it made a new id, and otherwise `[]`. A `CALL` returns the rows of its first result.

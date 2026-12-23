@@ -51,7 +51,7 @@ export type MessageSearchQuery = z.infer<typeof messageSearchQuerySchema>;
 export const messageExportQuerySchema = messageFilterSchema.extend({
   format: z.enum(['csv', 'json']).default('csv'),
   limit: z.coerce.number().int().positive().max(MESSAGE_EXPORT_MAX).default(MESSAGE_EXPORT_MAX),
-  // Decrypted raw content (PHI), audited. Parsed explicitly so the query string "false" is not coerced to true.
+  // Decrypted raw content and attachments (PHI), audited. Parsed explicitly so the query string "false" is not coerced to true.
   includeContent: z
     .preprocess((v) => v === 'true' || v === true || v === '1', z.boolean())
     .default(false),

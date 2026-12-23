@@ -221,6 +221,68 @@ const billingDetail = {
   }],
 };
 
+// Two steps as the import makes them of Mirth's (#819): one to check, one with a piece to write.
+const DRAFT_TO_CHECK = [
+  '// MIRTH DRAFT: made from the Mirth script below, and not in use until someone has checked and accepted it.',
+  '// What differs from Mirth:',
+  '// - PID.3.1, PID.7.1, OBX.8.1, OBX.5.1: where the field or its segment is there more than once, or has subcomponents, Mirth has the XML of all of it, and this the first text that is not blank',
+  '// - $c(\'results\'): Mirth writes a number from a map with its decimals, as 1.0, and GalvaniGraph as 1',
+  '// - OBX.5.1: Mirth fails the message when it is there more than once, and this writes the first',
+  'var obx;',
+  'var pid /* msg[\'PID\'], written out where it is used */;',
+  '$c(\'mrn\', (msg.find(\'PID.3.1\') ?? \'\').trim());',
+  '$c(\'born\', Dates.convert((msg.find(\'PID.7.1\') ?? \'\').trim(), \'yyyyMMdd\', \'MM/dd/yyyy\', { ignoreRest: true }));',
+  '$c(\'results\', msg.segments(\'OBX\').length);',
+  'msg.segments(\'ZBD\').forEach((segment) => segment.remove());',
+  '',
+  'for (obx of msg.segments(\'OBX\')) {',
+  '\tif ((obx.find(\'OBX.8.1\') ?? \'\').trim() == \'H\') {',
+  '\t\tobx.set(\'OBX.5.1\', \'*\' + (obx.find(\'OBX.5.1\') ?? \'\').trim());',
+  '\t}',
+  '}',
+  '// The script in Mirth:',
+  '//| var pid = msg[\'PID\'];',
+  '//| channelMap.put(\'mrn\', pid[\'PID.3\'][\'PID.3.1\'].toString());',
+  '//| channelMap.put(\'born\', DateUtil.convertDate(\'yyyyMMdd\', \'MM/dd/yyyy\', pid[\'PID.7\'][\'PID.7.1\'].toString()));',
+  '//| channelMap.put(\'results\', msg[\'OBX\'].length());',
+  '//| delete msg[\'ZBD\'];',
+  '//|',
+  '//| for each (obx in msg[\'OBX\']) {',
+  '//| \tif (obx[\'OBX.8\'][\'OBX.8.1\'].toString() == \'H\') {',
+  '//| \t\tobx[\'OBX.5\'][\'OBX.5.1\'] = \'*\' + obx[\'OBX.5\'][\'OBX.5.1\'].toString();',
+  '//| \t}',
+  '//| }',
+].join('\n');
+
+const DRAFT_TO_WRITE = [
+  '// MIRTH DRAFT: made from the Mirth script below, and not in use until someone has checked and accepted it.',
+  '// What differs from Mirth:',
+  '// - OBX.6.1: where the field or its segment is there more than once, or has subcomponents, Mirth has the XML of all of it, and this the first text that is not blank',
+  '// - OBX.6.1: Mirth fails the message when it is there more than once, and this writes the first',
+  'var seg;',
+  'var units = notConverted(\'new Packages.com.example.UnitTable()\', \'a Java class: use JavaScript, or Dates, Base64, Hex, Hash and newUUID\');',
+  'for (seg of msg.segments(\'OBX\')) {',
+  '\tseg.set(\'OBX.6.1\', units.lookup((seg.find(\'OBX.6.1\') ?? \'\').trim()));',
+  '}',
+  '// The script in Mirth:',
+  '//| var units = new Packages.com.example.UnitTable();',
+  '//| for each (seg in msg[\'OBX\']) {',
+  '//| \tseg[\'OBX.6\'][\'OBX.6.1\'] = units.lookup(seg[\'OBX.6\'][\'OBX.6.1\'].toString());',
+  '//| }',
+].join('\n');
+
+const mirthDetail = {
+  ...channelDetail,
+  id: 'c12', name: 'Lab Results from Mirth', enabled: false,
+  transformers: [{
+    id: 'x8', connectorId: null, inboundDataType: 'HL7V2', outboundDataType: 'HL7V2', inboundTemplate: null, outboundTemplate: null,
+    inboundProperties: {}, outboundProperties: {},
+    steps: [['s81', 'Demographics', DRAFT_TO_CHECK], ['s82', 'Units', DRAFT_TO_WRITE]].map(([id, name, script], sequenceNumber) => ({
+      id, sequenceNumber, enabled: true, name, type: 'JAVASCRIPT', script, language: 'JAVASCRIPT', sourceField: null, targetField: null, defaultValue: null, targetMap: null, replacements: null,
+    })),
+  }],
+};
+
 const messages = Array.from({ length: 14 }, (_, i) => ({
   messageId: 48211 - i, correlationId: `corr-${String(48211 - i)}`, receivedAt: ago(i * 3 + 1), processed: true,
   processedAt: ago(i * 3), metaData: i % 6 === 4 ? {} : { MRN: String(4821193 + i * 137), ACCESSION: `ACC-2026-${String(5510 - i)}`, STAT: i % 4 === 0 },
@@ -462,6 +524,46 @@ const collectionRecords = Array.from({ length: 12 }, (_, i) => ({
   createdAt: ago(i * 7 + 2),
 }));
 
+const TEST_INPUT = 'MSH|^~\\&|EPIC|MAIN|HUB|MAIN|20261026091400||ADT^A08|TEST0001|T|2.5\rEVN|A08|20261026091400\rPID|1||4821^^^MAIN^MR||TESTPATIENT^ADA||19700101|F|||1 TEST STREET^^TESTVILLE\rPV1|1|I|ICU^2^1\r';
+const TEST_SENT = 'MSH|^~\\&|GALVANI|HUB|EHR|MAIN|||ADT^A08|TEST0001|P|2.5\rEVN|A08\rPID|1||0000004821||TESTPATIENT\r';
+
+const testCases = [
+  { id: 't1', name: 'Update of an inpatient', description: 'The MRN goes out with 10 digits.', revision: 2, updatedAt: ago(1500) },
+  { id: 't2', name: 'Outpatients are left out', description: '', revision: 1, updatedAt: ago(1510) },
+  { id: 't3', name: 'The EHR refuses the message', description: 'It waits in the queue and is sent again.', revision: 1, updatedAt: ago(1520) },
+  { id: 't4', name: 'A facility the lookup does not know', description: '', revision: 1, updatedAt: ago(1530) },
+];
+const testCaseDetail = {
+  ...testCases[0],
+  case: {
+    input: TEST_INPUT, sourceMap: {}, time: '2026-10-26T09:14:00.000Z', maps: { global: {}, globalChannel: {}, configuration: { 'epic.facility': 'MAIN' } },
+    answers: [{ metaDataId: 1, status: 'SENT', content: 'MSH|^~\\&|EHR|MAIN|HUB|MAIN|20261026091401||ACK^A08|1|P|2.5\rMSA|AA|TEST0001\r', final: false }], calls: [],
+  },
+  expected: { outcome: 'PROCESSED', destinations: [{ metaDataId: 1, status: 'SENT', content: TEST_SENT, variables: { mrn: '0000004821' } }], metadata: { MRN: '0000004821' } },
+};
+
+const testResult = {
+  outcome: 'PROCESSED', error: null, reply: { status: 'PROCESSED', response: 'MSH|^~\\&|HUB|MAIN|EPIC|MAIN|20261026091400||ACK^A08|1|T|2.5\rMSA|AA|TEST0001\r', queued: false },
+  destinations: [{ metaDataId: 1, name: 'To EHR', status: 'SENT', content: TEST_SENT.replace('0000004821', '4821'), variables: { mrn: '4821' }, response: 'MSA|AA|TEST0001', error: null }],
+  metadata: { MRN: '4821' }, calls: [{ at: 0, kind: 'collectionFind', target: 'facilities', passed: {} }],
+  logs: [{ at: 'DEPLOY', script: 'Deploy script', level: 'INFO', text: 'ADT channel deployed' }],
+  missing: { calls: [], answers: [], configuration: [] }, timeZone: 'America/Chicago', durationMs: 214,
+};
+/** What the server answers a try of one test case with. */
+export const TRIED_TEST_CASE = { verdict: 'FAILED', differences: [], result: testResult };
+export const TRIED_WITHOUT_ALL = {
+  verdict: null, differences: [],
+  result: { ...testResult, missing: { calls: [{ at: 0, kind: 'collectionFind', target: 'facilities' }, { at: 1, kind: 'httpFetch', target: 'GET https://codes.example.test/v2/facilities' }], answers: [1], configuration: ['epic.facility'] } },
+};
+const ran = (i, verdict, more = {}) => ({ id: testCases[i].id, name: testCases[i].name, revision: testCases[i].revision, verdict, error: null, differences: [], missing: 0, durationMs: 200, ...more });
+export const TEST_CASES_RUN = {
+  passed: false,
+  cases: [
+    ran(0, 'FAILED', { differences: [{ metaDataId: 1, what: 'content' }, { metaDataId: 1, what: 'variables.mrn' }, { metaDataId: null, what: 'metadata.MRN' }] }), ran(1, 'PASSED'),
+    ran(2, 'NOT_RUN', { error: 'The time for all the cases was used up' }), ran(3, 'INCOMPLETE', { missing: 2 }),
+  ],
+};
+
 const page = (data) => ({ data, pagination: { page: 1, pageSize: 25, total: data.length, totalPages: 1 } });
 
 /** The `data` to answer a GET with; `undefined` answers an empty list. */
@@ -472,11 +574,14 @@ export function route(pathname, search) {
   if (p === '/channels/status') return status;
   if (p === '/channels/c1') return channelDetail;
   if (p === '/channels/c1/revisions') return revisions;
+  if (p === '/channels/c1/test-cases') return testCases;
+  if (p === '/channels/c1/test-cases/t1') return testCaseDetail;
   const rev = /^\/channels\/c1\/revisions\/(\d)$/.exec(p);
   if (rev) return revisionDetail(Number(rev[1]));
 
   if (p === '/channels/c8') return queueChannelDetail;
   if (p === '/channels/c6') return billingDetail;
+  if (p === '/channels/c12') return mirthDetail;
   if (p === '/channels/c9') return scriptedDetail;
   if (p === '/channels/c10') return databaseSourceDetail;
   if (p === '/channels/c11') return mailDetail;

@@ -1,7 +1,9 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
-import { DiffEditor } from '@monaco-editor/react';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import type { Theme } from '@mui/material/styles';
+import { DiffEditor, type MonacoDiffEditor } from '@monaco-editor/react';
 import { EditorFrame } from './EditorFrame.js';
 import { BASE_EDITOR_OPTIONS } from './editor-options.js';
 import { useEditorTheme } from './editor-hooks.js';
@@ -13,7 +15,7 @@ export interface CodeDiffEditorProps {
   readonly originalLabel: string;
   readonly modifiedLabel: string;
   readonly label: string;
-  readonly language?: TextLanguage;
+  readonly language?: TextLanguage | 'javascript';
   readonly height?: string | number;
 }
 
@@ -21,8 +23,22 @@ export function CodeDiffEditor({
   original, modified, originalLabel, modifiedLabel, label, language = 'json', height = '60vh',
 }: CodeDiffEditorProps): ReactNode {
   const theme = useEditorTheme();
+  // Monaco's own choice by width starts inline, and the original pane then never wraps its lines again.
+  const sideBySide = useMediaQuery((t: Theme) => t.breakpoints.up('md'), { noSsr: true });
   const [expanded, setExpanded] = useState(false);
   const [changes, setChanges] = useState<number | null>(null);
+  const mounted = useRef<MonacoDiffEditor | null>(null);
+
+  // @monaco-editor/react 4.7.0 disposes the models while the editor still shows them, and Monaco throws for that. A diff
+  // that is being computed is cancelled in the task after `setModel(null)`, and throws too when its models go before that.
+  useEffect(() => () => {
+    const models = mounted.current?.getModel();
+    mounted.current?.setModel(null);
+    setTimeout(() => {
+      models?.original.dispose();
+      models?.modified.dispose();
+    }, 0);
+  }, []);
 
   return (
     <EditorFrame
@@ -51,11 +67,13 @@ export function CodeDiffEditor({
         original={original}
         modified={modified}
         onMount={(ed) => {
+          mounted.current = ed;
           const count = (): void => { setChanges(ed.getLineChanges()?.length ?? null); };
           ed.onDidUpdateDiff(count);
         }}
         options={{
-          ...BASE_EDITOR_OPTIONS, readOnly: true, renderSideBySide: true, ignoreTrimWhitespace: false, ariaLabel: label,
+          ...BASE_EDITOR_OPTIONS, readOnly: true, ariaLabel: label, ignoreTrimWhitespace: false,
+          renderSideBySide: sideBySide, useInlineViewWhenSpaceIsLimited: false, diffWordWrap: 'on',
           // Before it has a width, Monaco turns this off for the left side, and never on again.
           wordWrapOverride2: 'on',
         }}

@@ -26,6 +26,60 @@ const NEW_CHANNEL_GROUP = {
   description: 'The channel group new channels join; needs channels:write in it. Without it: Default for a caller who can change every channel, else their only such group.',
 } as const;
 
+const STRINGS = { type: 'array', items: { type: 'string' } } as const;
+
+const IMPORT_COUNTS = { created: { type: 'integer' }, updated: { type: 'integer' }, skipped: { type: 'integer' } } as const;
+
+/** Of the importer's MirthConvertResult. */
+const MIRTH_REPORT = {
+  type: 'object',
+  required: ['reports', 'general', 'channels', 'codeTemplateLibraries', 'warnings', 'holds', 'isBackup'],
+  properties: {
+    channels: { type: 'array', items: { type: 'object' }, description: 'The channels as they are imported, with the credentials that are in the file' },
+    codeTemplateLibraries: { type: 'array', items: { type: 'object' } },
+    warnings: { ...STRINGS, description: 'All there are, each naming its channel' },
+    holds: { type: 'object', additionalProperties: STRINGS, description: 'Those of `reports`, by channel id' },
+    isBackup: { type: 'boolean', description: 'Whether the file is a backup of a whole server' },
+    general: { ...STRINGS, description: 'What belongs to no channel' },
+    reports: {
+      type: 'array',
+      description: 'One for each channel of the file, in its order',
+      items: {
+        type: 'object',
+        required: ['id', 'name', 'isHere', 'disabledInMirth', 'holds', 'warnings', 'drafts', 'outcome'],
+        properties: {
+          id: { type: 'string', format: 'uuid', description: 'Its id here. In a preview, a copy has the id of the original' },
+          name: { type: 'string' },
+          isHere: { type: ['boolean', 'null'], description: 'Whether a channel with the file\'s id was here before; a deleted one is not. Null from the preview route, which looks at the file alone' },
+          disabledInMirth: { type: 'boolean' },
+          holds: { ...STRINGS, description: 'Why it is disabled until someone decides' },
+          warnings: { ...STRINGS, description: 'What differs from Mirth besides, without the name of the channel' },
+          drafts: { type: 'array', items: { type: 'object', required: ['name', 'left'], properties: { name: { type: 'string' }, left: { type: 'integer', description: 'Pieces the import could not convert' } } } },
+          outcome: { enum: ['created', 'updated', 'skipped', 'failed', null], description: 'Null in a preview' },
+        },
+      },
+    },
+  },
+} as const;
+
+const MIRTH_IMPORT_BODY = {
+  required: true,
+  content: {
+    'application/json': {
+      schema: {
+        type: 'object',
+        required: ['xml', 'collisionMode'],
+        properties: {
+          xml: { type: 'string', description: 'An export of a channel, several channels or a channel group, or a backup of the server, as Mirth Connect wrote it' },
+          collisionMode: { type: 'string', enum: ['SKIP', 'OVERWRITE', 'RENAME'], description: 'For a channel that is here already: leave it, replace it, or import a copy under a new id' },
+          dryRun: { type: 'boolean', default: false, description: 'Import nothing, and answer what an import would make' },
+          groupId: NEW_CHANNEL_GROUP,
+        },
+      },
+    },
+  },
+} as const;
+
 function successResponse(description: string, dataSchema: Record<string, unknown>): Record<string, unknown> {
   return {
     description,
@@ -538,28 +592,37 @@ export function generateOpenAPISpec(): OpenAPISpec {
       '/channels/import/mirth': {
         post: {
           tags: ['Channels'],
-          summary: 'Import channel from Mirth Connect XML',
+          summary: 'Import channels from Mirth Connect XML',
           operationId: 'channelImportMirth',
           security: bearerSecurity,
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  required: ['xml'],
-                  properties: {
-                    xml: { type: 'string', description: 'Mirth Connect channel XML' },
-                    groupId: NEW_CHANNEL_GROUP,
-                  },
-                },
-              },
-            },
-          },
+          requestBody: MIRTH_IMPORT_BODY,
           responses: {
-            '201': successResponse('Channel imported', { $ref: '#/components/schemas/Channel' }),
+            '200': successResponse('What was imported, and what a person has to know of each channel', {
+              type: 'object',
+              required: ['convertResult', 'importResult', 'codeTemplates'],
+              properties: {
+                convertResult: MIRTH_REPORT,
+                importResult: { type: 'object', properties: { ...IMPORT_COUNTS, errors: STRINGS, notices: STRINGS } },
+                codeTemplates: { type: 'object', properties: IMPORT_COUNTS },
+              },
+            }),
             '400': openApiErrorResponse('Invalid Mirth XML, or an import the server refused'),
             '500': openApiErrorResponse('The import failed for a reason that is not in the file'),
+            '401': openApiErrorResponse('Not authenticated'),
+          },
+        },
+      },
+      '/channels/import/mirth/preview': {
+        post: {
+          tags: ['Channels'],
+          summary: 'Preview an import from Mirth Connect XML',
+          description: 'For a caller who may read channels but not write them. It looks at the file alone: unlike the import with dryRun, it does not use the choices or say which channels are here.',
+          operationId: 'channelPreviewMirth',
+          security: bearerSecurity,
+          requestBody: MIRTH_IMPORT_BODY,
+          responses: {
+            '200': successResponse('What an import would make', MIRTH_REPORT),
+            '400': openApiErrorResponse('Invalid Mirth XML'),
             '401': openApiErrorResponse('Not authenticated'),
           },
         },
@@ -751,7 +814,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             { name: 'reason', in: 'query', required: true, schema: { type: 'string' }, description: 'Recorded in the audit log and in the file' },
             { name: 'format', in: 'query', schema: { type: 'string', enum: ['csv', 'json'], default: 'csv' } },
             ...messageFilterParameters,
-            { name: 'includeContent', in: 'query', schema: { type: 'boolean', default: false }, description: 'Add the received content' },
+            { name: 'includeContent', in: 'query', schema: { type: 'boolean', default: false }, description: 'Add the received content and the attachments' },
             { name: 'limit', in: 'query', schema: { type: 'integer', default: MESSAGE_EXPORT_MAX, maximum: MESSAGE_EXPORT_MAX }, description: 'The newest so many messages' },
           ],
           responses: {

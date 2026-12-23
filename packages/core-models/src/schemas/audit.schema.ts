@@ -37,6 +37,9 @@ export const AUDIT_ACTION = {
   SCRIPT_TEST_RUN: 'SCRIPT_TEST_RUN',
   /** A message through a whole channel, with nothing sent. Fail-closed. */
   CHANNEL_TEST_RUN: 'CHANNEL_TEST_RUN',
+  /** A test case was saved with a channel, by someone who confirmed that it holds no patient data. Written in the change's transaction. */
+  CHANNEL_TEST_CASE_SAVED: 'CHANNEL_TEST_CASE_SAVED',
+  CHANNEL_TEST_CASE_DELETED: 'CHANNEL_TEST_CASE_DELETED',
   // Best-effort reads: a lost record does not refuse the request, and is counted.
   CONFIG_MAP_READ: 'CONFIG_MAP_READ',
   GLOBAL_MAP_READ: 'GLOBAL_MAP_READ',
@@ -56,6 +59,8 @@ export const AUDIT_ACTION = {
   ROLE_DELETED: 'ROLE_DELETED',
   /** A channel's group memberships changed: who can reach it changed (D-310). Written in the change's transaction. */
   CHANNEL_GROUPS_CHANGED: 'CHANNEL_GROUPS_CHANGED',
+  /** A script that the Mirth import made as a draft was accepted or replaced, and may run (D-532). Written in the transaction of the save or import. */
+  MIRTH_DRAFT_ACCEPTED: 'MIRTH_DRAFT_ACCEPTED',
   /** An API key was issued, with its permissions, scope and end (D-313); its role and assignment rows follow the usual grant actions. */
   API_KEY_ISSUED: 'API_KEY_ISSUED',
   /** An API key's read was refused at its daily row ceiling; recorded once a day per key (D-313). */

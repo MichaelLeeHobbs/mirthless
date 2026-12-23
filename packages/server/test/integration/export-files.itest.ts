@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { createChannelSchema, updateChannelSchema } from '@galvanigraph/core-models';
+import { createChannelSchema, createTestCaseSchema, updateChannelSchema } from '@galvanigraph/core-models';
 import {
   apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole,
   type ServerModules, type TestUser,
@@ -94,6 +94,21 @@ describeIntegration('files for Git (real Postgres)', () => {
     expect(tar.includes('itest-secret')).toBe(false);
   });
 
+  async function saveTestCase(channelId: string): Promise<void> {
+    const { ChannelTestCaseService } = await import('../../src/services/channel-test-case.service.js');
+    unwrap(await ChannelTestCaseService.create(channelId, createTestCaseSchema.parse({
+      name: 'Admit', description: '', madeUp: true, case: { input: 'MSH|a\rPID|b\r', time: '2026-12-01T10:00:00Z' }, expected: { outcome: 'PROCESSED' },
+    }), { userId: admin.id, ipAddress: null }));
+  }
+
+  it('has the test cases of the channel', async () => {
+    await saveTestCase(labChannel);
+    const files = await filesOf(await archive(admin, `/channels/${labChannel}/export/files`));
+    const folder = folderOf(NAME, labChannel);
+    expect(JSON.parse(files[`${folder}/channel.json`]!)).toMatchObject({ testCases: [{ file: 'cases/admit.json' }] });
+    expect(JSON.parse(files[`${folder}/cases/admit.json`]!)).toMatchObject({ name: 'Admit', case: { input: { lines: ['MSH|a\r', 'PID|b\r'] } } });
+  });
+
   it('gives the same bytes after a save that changes nothing, and after a JSON import over the channel', async () => {
     const path = `/channels/${labChannel}/export/files`;
     const before = await archive(admin, path);
@@ -115,6 +130,7 @@ describeIntegration('files for Git (real Postgres)', () => {
 
   it('makes the channel again on a server that has never had it, and exports the same bytes from there', async () => {
     const id = await createChannel(`${NAME} again`);
+    await saveTestCase(id);
     const path = `/channels/${id}/export/files`;
     const before = await archive(admin, path);
     await deleteTestChannel(mods, id);

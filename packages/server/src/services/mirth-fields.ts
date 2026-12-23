@@ -42,7 +42,7 @@ export interface FieldRead {
   readonly requires?: readonly Requirement[];
 }
 
-const HL7_SEGMENT = /^[A-Z][A-Z0-9]{2}$/;
+export const HL7_SEGMENT = /^[A-Z][A-Z0-9]{2}$/;
 
 interface Level {
   readonly name: string;
@@ -62,7 +62,7 @@ export function levelsOf(parts: readonly Part[]): readonly Level[] | null {
 }
 
 /** Whether the name is the one above it and a number, as `PID.3.1` is below `PID.3`. */
-function isBelow(name: string, above: string): boolean {
+export function isBelow(name: string, above: string): boolean {
   return name.startsWith(`${above}.`) && /^[1-9]\d*$/.test(name.slice(above.length + 1));
 }
 

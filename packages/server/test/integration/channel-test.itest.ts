@@ -6,7 +6,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Server } from 'node:http';
-import { CONTENT_TYPE, channelTestCaseSchema, createChannelSchema, type ChannelTestCaseInput, type ChannelTestResult } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, channelTestCaseSchema, createChannelSchema, type ChannelTestCaseInput, type ChannelTestResult, type TriedTestCase } from '@galvanigraph/core-models';
 import {
   adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, userWithRole, WAIT,
   type ServerModules, type TestActor,
@@ -211,12 +211,12 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
     const id = await channel(sample.channel());
     const given = channelTestCaseSchema.parse({ input, time: '2026-12-01T10:00:00Z', answers, calls: sample.calls ?? [] });
     const before = requests;
-    const saved = unwrap(await tests.run(id, { version: 'SAVED', case: given }, actor, new AbortController().signal));
+    const { result: saved } = unwrap(await tests.try(id, { version: 'SAVED', case: given }, actor, new AbortController().signal));
     expect(saved.missing).toEqual({ calls: [], answers: [], configuration: [] });
     expect(requests).toBe(before);
 
     unwrap(await deployment.deploy(id, actor));
-    const deployed = unwrap(await tests.run(id, { version: 'DEPLOYED', case: given }, actor, new AbortController().signal));
+    const { result: deployed } = unwrap(await tests.try(id, { version: 'DEPLOYED', case: given }, actor, new AbortController().signal));
     expect(outcomeOf(deployed)).toEqual(outcomeOf(saved));
 
     const { messageId, status, response, queued } = unwrap(await engineMod.getEngine().sendMessage(id, input));
@@ -267,11 +267,12 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
     };
     const before = { rows: await rows(), requests };
 
-    const res = await apiCall<ChannelTestResult>(api.base, token, 'POST', `/channels/${id}/test-cases/run`, body);
+    const res = await apiCall<TriedTestCase>(api.base, token, 'POST', `/channels/${id}/test-cases/try`, body);
 
     expect(res.status).toBe(200);
-    expect(res.json.data).toMatchObject({ outcome: 'PROCESSED', missing: { calls: [], answers: [], configuration: [] } });
-    expect(res.json.data!.destinations.map((d) => [d.status, d.content])).toEqual(Array.from({ length: 4 }, () => ['SENT', 'a patient']));
+    const { result } = res.json.data!;
+    expect(result).toMatchObject({ outcome: 'PROCESSED', missing: { calls: [], answers: [], configuration: [] } });
+    expect(result.destinations.map((d) => [d.status, d.content])).toEqual(Array.from({ length: 4 }, () => ['SENT', 'a patient']));
     expect(await added(before.rows)).toEqual({ audit_log: 1 });
     expect(requests).toBe(before.requests);
     expect(await fs.readdir(folder)).toEqual([]);

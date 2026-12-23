@@ -6,6 +6,7 @@ import Typography from '@mui/material/Typography';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { ScriptLanguageCode } from '@galvanigraph/core-models';
 import { ScriptEditor } from '../editors/ScriptEditor.js';
+import { DraftMark } from './common/DraftMark.js';
 
 // Deploy and undeploy run without a message, so msg is not typed there.
 const SCRIPT_SECTIONS = [
@@ -48,6 +49,7 @@ export function ScriptsTab({ scripts, onChange }: ScriptsTabProps): ReactNode {
               color: 'text.secondary'
             }}>
               {section.description}
+              <DraftMark script={scripts[section.key]} />
             </Typography>
           </AccordionSummary>
           <AccordionDetails sx={{ px: { xs: 1, sm: 2 }, pt: 0, pb: 2 }}>

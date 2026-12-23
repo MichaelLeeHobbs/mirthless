@@ -1,9 +1,10 @@
-// A channel as files for Git (D-622): `channel.json`, and one file per script.
+// A channel as files for Git (D-622): `channel.json`, and one file per script and per test case.
 
-import type { ChannelExportEntry } from '@galvanigraph/core-models';
+import { createHash } from 'node:crypto';
+import type { ChannelExportEntry, ImportedTestCase } from '@galvanigraph/core-models';
 import { byText } from './by-text.js';
 import { fileNamesOf, folderNameOf, plainName } from './file-names.js';
-import { FORMAT_VERSION, ScriptFiles } from './script-files.js';
+import { FORMAT_VERSION, ScriptFiles, type FileRef } from './script-files.js';
 import { stableJson } from './stable-json.js';
 import type { ExportedFile } from './tar.js';
 
@@ -61,6 +62,13 @@ function partFiles<T extends Part>(files: ScriptFiles, folder: string, parts: re
   return parts.map((part, i) => ({ ...part, script: files.put(`${folder}/${names[i] ?? fallback}`, part.language, part.script) }));
 }
 
+/** By name, which no two cases of a channel share. An id would differ on each server. */
+function caseFiles(files: ScriptFiles, cases: readonly ImportedTestCase[]): readonly FileRef[] {
+  const named = byText(cases, (c) => c.name).map((testCase) => ({ name: testCase.name, key: createHash('sha256').update(testCase.name).digest('hex'), testCase }));
+  const names = fileNamesOf(named, 'case');
+  return named.map(({ testCase }, i) => files.putJson(`cases/${names[i] ?? 'case'}`, testCase));
+}
+
 function withoutRowId<T extends { readonly connectorId: string | null }>({ connectorId: _connectorId, ...part }: T): Omit<T, 'connectorId'> {
   return part;
 }
@@ -83,6 +91,7 @@ function channelJson(entry: ChannelExportEntry, files: ScriptFiles): object {
       .map((filter) => ({ ...filter, rules: partFiles(files, `${folderOf(filter)}/filter`, filter.rules, 'rule') })),
     transformers: byConnector(entry.transformers.map(withoutRowId))
       .map((transformer) => ({ ...transformer, steps: partFiles(files, `${folderOf(transformer)}/transformer`, transformer.steps, 'step') })),
+    ...(entry.testCases === undefined ? {} : { testCases: caseFiles(files, entry.testCases as readonly ImportedTestCase[]) }),
   };
 }
 

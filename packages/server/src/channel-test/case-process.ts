@@ -5,12 +5,10 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { workerEntry } from '@galvanigraph/engine';
 import type { ChannelTestResult } from '@galvanigraph/core-models';
-import { TEST_RUN_START_LIMIT_MS } from '../lib/test-run-limits.js';
+import { CASE_LIMIT_MS, TEST_RUN_START_LIMIT_MS } from '../lib/test-run-limits.js';
 import { TOO_MUCH_MEMORY, type CaseMessage } from './case-messages.js';
 import { notRun, type CaseJob } from './run-case.js';
 
-/** Every script of the channel, each within its own limit. */
-const CASE_LIMIT_MS = 15_000;
 /** The engine and the connectors take about 40 MB of it. */
 const HEAP_MB = 128;
 /** The time zone and the language of what a script writes. Nothing else of the server's environment, which holds its database URL and JWT secret. */

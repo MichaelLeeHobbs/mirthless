@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { CONTENT_TYPE } from '@galvanigraph/core-models';
+import { CONTENT_TYPE, type MessageStorageMode } from '@galvanigraph/core-models';
 import { bundleOf } from '../../../test/deployment-bundle.js';
 
 const cfg: { CONTENT_ENCRYPTION_KEY: string | undefined } = {
@@ -39,6 +39,7 @@ vi.mock('@galvanigraph/connectors', () => ({
 }));
 
 const mockStoreContent = vi.fn();
+const mockStoreAttachment = vi.fn();
 const mockInitializeMessage = vi.fn();
 const mockWarn = vi.fn();
 
@@ -48,6 +49,7 @@ vi.mock('../message.service.js', () => ({
     createConnectorMessage: vi.fn(),
     updateConnectorMessageStatus: vi.fn(),
     storeContent: mockStoreContent,
+    storeAttachment: mockStoreAttachment,
     markProcessed: vi.fn(),
     enqueue: vi.fn(),
     enqueueBehind: vi.fn(),
@@ -95,6 +97,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   cfg.CONTENT_ENCRYPTION_KEY = 'a'.repeat(64);
   mockStoreContent.mockResolvedValue(ok(undefined));
+  mockStoreAttachment.mockResolvedValue(ok(undefined));
   mockInitializeMessage.mockResolvedValue(ok({ messageId: 1, correlationId: 'c1' }));
 });
 
@@ -224,6 +227,41 @@ describe('message store adapter — encryptData disabled', () => {
     const args = mockStoreContent.mock.calls[0]!;
     expect(args[4]).toBe(PHI);
     expect(args[6]).toBe(false);
+  });
+});
+
+describe('MSG-ENC-01: message store adapter — attachments', () => {
+  const adapter = (encryptData: boolean, messageStorageMode: MessageStorageMode = 'PRODUCTION'): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
+    messageStorageMode, removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData,
+  });
+  const store = (from: ReturnType<typeof createMessageStoreAdapter>): Promise<{ readonly ok: boolean }> =>
+    from.storeAttachment!('ch1', 7, 'att-1', 'application/pdf', PHI, 53);
+
+  it('are stored encrypted on a channel that encrypts, with the size of the original', async () => {
+    expect((await store(adapter(true))).ok).toBe(true);
+
+    const [channelId, messageId, id, mimeType, content, size, isEncrypted] = mockStoreAttachment.mock.calls[0]! as [string, number, string, string, string, number, boolean];
+    expect([channelId, messageId, id, mimeType, size, isEncrypted]).toEqual(['ch1', 7, 'att-1', 'application/pdf', 53, true]);
+    expect(isEncryptedEnvelope(content)).toBe(true);
+    expect(decryptContent(content)).toMatchObject({ ok: true, value: PHI });
+  });
+
+  it('are refused, and not stored readable, when they cannot be encrypted', async () => {
+    cfg.CONTENT_ENCRYPTION_KEY = undefined;
+
+    expect((await store(adapter(true))).ok).toBe(false);
+    expect(mockStoreAttachment).not.toHaveBeenCalled();
+  });
+
+  it('are stored as they are on a channel that does not encrypt', async () => {
+    await store(adapter(false));
+
+    expect(mockStoreAttachment).toHaveBeenCalledExactlyOnceWith('ch1', 7, 'att-1', 'application/pdf', PHI, 53, false);
+  });
+
+  it.each(['METADATA', 'DISABLED'] as const)('are not kept in the %s mode, which keeps no content', async (mode) => {
+    expect((await store(adapter(false, mode))).ok).toBe(true);
+    expect(mockStoreAttachment).not.toHaveBeenCalled();
   });
 });
 

@@ -29,6 +29,7 @@ describeIntegration('Content removal after queued delivery (real Postgres)', () 
       unwrap(await mods.MessageService.createConnectorMessage(channelId, messageId, metaDataId, `c${String(metaDataId)}`, status as 'SENT'));
     }
     unwrap(await mods.MessageService.storeContent(channelId, messageId, 0, 1, 'MSH|raw', 'HL7V2', false));
+    unwrap(await mods.MessageService.storeAttachment(channelId, messageId, randomUUID(), 'application/pdf', 'PHI', 3, false));
     return { channelId, messageId };
   }
 
@@ -37,6 +38,10 @@ describeIntegration('Content removal after queued delivery (real Postgres)', () 
       mods.and(mods.eq(mods.schema.messageContent.channelId, channelId), mods.eq(mods.schema.messageContent.messageId, messageId)),
     );
     return rows.length;
+  }
+
+  async function attachmentRows(channelId: string, messageId: number): Promise<number> {
+    return (await mods.pool.query('SELECT 1 FROM message_attachments WHERE channel_id = $1 AND message_id = $2', [channelId, messageId])).rows.length;
   }
 
   const keep = { messageStorageMode: 'DEVELOPMENT', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: false } as const;
@@ -59,13 +64,22 @@ describeIntegration('Content removal after queued delivery (real Postgres)', () 
     expect(unwrap(await mods.MessageService.isFullyDelivered(randomUUID(), 1))).toBe(false);
   });
 
-  it('removes the content once the last queued destination is delivered', async () => {
+  it('MSG-RET-08: removes the content, attachments with it, once the last queued destination is delivered', async () => {
     const m = await seed('SENT', ['SENT', 'SENT']);
     const store = createMessageStoreAdapter(removing);
 
     unwrap(await store.removeContentIfDelivered!(m.channelId, m.messageId));
 
-    expect(await contentRows(m.channelId, m.messageId)).toBe(0);
+    expect([await contentRows(m.channelId, m.messageId), await attachmentRows(m.channelId, m.messageId)]).toEqual([0, 0]);
+  });
+
+  it('MSG-RET-08: removes only the attachments where the channel asks for just that', async () => {
+    const m = await seed('SENT', ['SENT']);
+    const store = createMessageStoreAdapter({ ...keep, removeAttachmentsOnCompletion: true });
+
+    unwrap(await store.removeContentIfDelivered!(m.channelId, m.messageId));
+
+    expect([await contentRows(m.channelId, m.messageId), await attachmentRows(m.channelId, m.messageId)]).toEqual([1, 0]);
   });
 
   it('keeps the content while another destination is still queued', async () => {
@@ -74,7 +88,7 @@ describeIntegration('Content removal after queued delivery (real Postgres)', () 
 
     unwrap(await store.removeContentIfDelivered!(m.channelId, m.messageId));
 
-    expect(await contentRows(m.channelId, m.messageId)).toBe(1);
+    expect([await contentRows(m.channelId, m.messageId), await attachmentRows(m.channelId, m.messageId)]).toEqual([1, 1]);
   });
 
   it('keeps the content when a destination failed, so it can be investigated', async () => {

@@ -10,6 +10,7 @@ import { maskedProperties } from '../lib/pending-credentials.js';
 import { channelFiles } from '../lib/channel-files/channel-files.js';
 import { gitArchive } from '../lib/channel-files/git-archive.js';
 import { ChannelService, type ChannelDetail, type ChannelImportState } from './channel.service.js';
+import { ChannelTestCaseService, type WholeTestCase } from './channel-test-case.service.js';
 import type { ChannelScope } from '../lib/channel-scope.js';
 
 /** A null connectorId is the source. */
@@ -18,7 +19,7 @@ function destinationMetaDataId(detail: ChannelDetail, connectorId: string | null
   return detail.destinations.find((d) => d.id === connectorId)?.metaDataId ?? null;
 }
 
-function channelToExportEntry(detail: ChannelDetail, { nextMetaDataId, pending }: ChannelImportState): ChannelExportEntry {
+function channelToExportEntry(detail: ChannelDetail, { nextMetaDataId, pending }: ChannelImportState, testCases: readonly WholeTestCase[]): ChannelExportEntry {
   return {
     id: detail.id,
     name: detail.name,
@@ -108,6 +109,7 @@ function channelToExportEntry(detail: ChannelDetail, { nextMetaDataId, pending }
         replacements: s.replacements === null ? null : [...s.replacements],
       })),
     })),
+    testCases: testCases.map(({ id: _id, revision: _revision, ...testCase }) => testCase),
   };
 }
 
@@ -117,7 +119,10 @@ const MAX_CHANNELS = 10000;
 export async function exportEntryOf(id: string, reader: DbReader): Promise<ChannelExportEntry | null> {
   const detail = foundOrThrow(await ChannelService.getById(id, reader));
   const state = foundOrThrow(await ChannelService.getImportState(id, reader));
-  return detail === null || state === null ? null : channelToExportEntry(detail, state);
+  if (detail === null || state === null) return null;
+  const testCases = await ChannelTestCaseService.listWhole(id, reader);
+  if (!testCases.ok) throw testCases.error;
+  return channelToExportEntry(detail, state, testCases.value);
 }
 
 function entryOf(id: string): Promise<ChannelExportEntry | null> {
