@@ -1,6 +1,7 @@
 // Prefetch 1, for each connection. Losing the connection returns the unacknowledged message to the head, marked
 // redelivered, as RabbitMQ does.
 
+import { RefusedError } from '../base.js';
 import type { AmqpConsume, AmqpConsumer, AmqpDelivery, AmqpOutbound, AmqpPublisher } from '../amqp/amqp-client.js';
 
 interface QueuedMessage {
@@ -157,8 +158,11 @@ export class FakeAmqpPublisher implements AmqpPublisher {
   async publish(message: AmqpOutbound): Promise<void> {
     if (this.failPublishes > 0) {
       this.failPublishes -= 1;
-      if (this.dropOnFail) this.isOpen = false;
-      throw new Error('No queue is bound to exchange "hl7" with routing key "nowhere"; the broker returned the message');
+      if (this.dropOnFail) {
+        this.isOpen = false;
+        throw new Error('AMQP connection lost');
+      }
+      throw new RefusedError('No queue is bound to exchange "hl7" with routing key "nowhere"; the broker returned the message');
     }
     this.published.push(message);
   }

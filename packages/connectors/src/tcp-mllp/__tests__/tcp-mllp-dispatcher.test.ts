@@ -287,6 +287,17 @@ describe('TcpMllpDispatcher acknowledgement validation', () => {
     expect(result.value.status).toBe('ERROR');
   });
 
+  it('CPI-DST-22: gives an empty acknowledgement frame as the partner\'s answer (#763)', async () => {
+    mockServer = createMockServer(DEST_PORT, () => '');
+    await new Promise<void>((r) => mockServer!.server.once('listening', r));
+    dispatcher = new TcpMllpDispatcher(makeConfig());
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+
+    expect(result.value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining('Unparseable') as string });
+  });
+
   it('marks an unparseable response as ERROR with a clear message', async () => {
     mockServer = createMockServer(DEST_PORT, () => 'not-an-hl7-ack');
     await new Promise<void>((r) => mockServer!.server.once('listening', r));

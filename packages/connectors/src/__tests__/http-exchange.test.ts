@@ -47,6 +47,7 @@ const refusal = (status: number, why: string): Sent => ({
     content: '',
     errorMessage: `HTTP ${String(status)}: the partner received the message, but its answer ${why}. None of the answer was stored, and the message is not sent again.`,
     final: true,
+    answered: true,
   },
   problems: [],
 });
@@ -107,7 +108,7 @@ describe('CONN-DST-15: an answer that is not stored', () => {
     ['has a chunk without a size', 'Transfer-Encoding: chunked\r\n\r\nno size', /^HTTP 200: the partner received the message, but its answer is not valid HTTP \(Parse Error: .+\)\. None/],
   ])('is one that %s', async (_what, rest, text) => {
     const { response } = await answered((res) => { res.socket?.write(`HTTP/1.1 200 OK\r\n${rest}`); });
-    expect(response).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: expect.stringMatching(text) as string });
+    expect(response).toEqual({ status: 'ERROR', content: '', final: true, answered: true, errorMessage: expect.stringMatching(text) as string });
   });
 });
 
