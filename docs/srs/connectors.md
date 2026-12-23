@@ -365,7 +365,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-NEW-07 | The system shall receive and send SOAP 1.1 and 1.2 messages from a service's WSDL, and shall record a SOAP fault as an error with its code and text. | P2 | Test | Proposed |
 | CONN-NEW-08 | The system shall have a destination that writes a message as a PDF or RTF document from a template, with a page size and, for PDF, a password when set. | P2 | Test | Proposed |
 | CONN-NEW-09 | The system shall send and receive messages over JMS. | P3 | Test | Proposed |
-| CONN-NEW-10 | The Email source shall read a mailbox over POP3. | P3 | Test | Proposed |
+| CONN-NEW-10 | The Email source shall read a mailbox over POP3, and shall remove an email from the server only after its message is recorded without an error. | P3 | Test | Proposed |
 
 - CONN-NEW-01: source: docs/user/capabilities.md "Read and write files over FTP or FTPS" (No); ROADMAP connector gap 2; docs/design/12-connector-parity-gap-analysis.md rank 2; D-182.
 - CONN-NEW-02: source: docs/user/capabilities.md "Read and write files on SMB shares" (No); ROADMAP connector gap 2; docs/design/03-connectors.md "Resolved Decisions" 2 (no OS mount needed). The SMB versions are assumed; Mirth offers SMB 1 as well.
@@ -376,7 +376,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-NEW-07: source: docs/user/capabilities.md "Web Service (SOAP) listener and sender" (No); ROADMAP connector gap 6; docs/design/12-connector-parity-gap-analysis.md section 2.8. conflict: docs/design/09-feature-comparison-and-vision.md 1.4 skips SOAP; doc 12 and the ROADMAP are later and plan it, kept.
 - CONN-NEW-08: source: docs/user/capabilities.md "Write PDF or RTF documents" (No, no workaround); ROADMAP connector gap 7; docs/design/12-connector-parity-gap-analysis.md section 2.8. conflict: docs/design/09-feature-comparison-and-vision.md 1.4 skips it; the later sources plan it, kept.
 - CONN-NEW-09: source: docs/user/capabilities.md "Send and receive JMS messages" (No); ROADMAP connector gap 11; D-182 (deferred until a customer needs it). conflict: D-261 says "JMS stays out", as does docs/design/09-feature-comparison-and-vision.md 1.4; the later D-261 is the intent, and the row exists for the owner to refuse or defer.
-- CONN-NEW-10: source: docs/user/capabilities.md "Read email over POP3" (No); #172 ("deciding not to build it is a fair answer").
+- CONN-NEW-10: source: docs/user/capabilities.md "Read email over POP3"; #172; D-615.
 
 ## Who may connect (INB)
 

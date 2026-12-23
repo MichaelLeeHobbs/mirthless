@@ -98,6 +98,7 @@ const PAGES = {
   'source-kafka': { url: '/channels/c8', click: 'Source' },
   'destination-amqp': { url: '/channels/c8', click: 'Destinations' },
   'source-email': { url: '/channels/c11', click: 'Source' },
+  'source-email-pop3': { url: '/channels/c11', click: ['Source', { list: 'Protocol' }, 'POP3'] },
   'destination-smtp': { url: '/channels/c11', click: 'Destinations' },
   'source-javascript': { url: '/channels/c9', click: 'Source' },
   'source-database': { url: '/channels/c10', click: 'Source', scrollTo: 'Query' },

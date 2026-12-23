@@ -55,8 +55,8 @@ describe('registry EMAIL factory', () => {
     })).not.toThrow();
   });
 
-  it('refuses POP3 and a switch stored as text, naming the key', () => {
-    expect(() => createSourceConnector('EMAIL', { host: 'h', username: 'u', password: 'p', protocol: 'POP3' })).toThrow(/protocol/);
+  it('refuses POP3 without DELETE and a switch stored as text, naming the key', () => {
+    expect(() => createSourceConnector('EMAIL', { host: 'h', username: 'u', password: 'p', protocol: 'POP3' })).toThrow(/postAction/);
     expect(() => createSourceConnector('EMAIL', { host: 'h', username: 'u', password: 'p', secure: 'false' })).toThrow(/secure/);
   });
 });

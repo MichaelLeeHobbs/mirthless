@@ -340,7 +340,7 @@ An EMAIL channel now fails to deploy when it has:
 - any other key its table doesn't list. Before, such a key was ignored.
 - a `secure` that is not `true` or `false`. Before, any text, `"false"` included, turned it on.
 - a `postAction` other than `DELETE`, `MARK_READ` or `MOVE`, or a `pollingIntervalMs` above 2147483647.
-- a `host`, `username`, `password` or `folder` of only spaces. An empty one, `POP3`, a polling interval below 1000 ms, and `MOVE` without `moveToFolder` failed before as well, when the connector deployed, without naming the key.
+- a `host`, `username`, `password` or `folder` of only spaces. An empty one, a polling interval below 1000 ms, and `MOVE` without `moveToFolder` failed before as well, when the connector deployed, without naming the key.
 
 ```sql
 SELECT id, name, k AS unknown_key FROM channels, jsonb_object_keys(source_connector_properties) k
