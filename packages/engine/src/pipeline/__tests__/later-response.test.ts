@@ -3,7 +3,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import type { Result } from '@galvanigraph/core-util';
-import { MessageProcessor, type DestinationConfig, type MessageStore, type PipelineConfig, type StoreReadFailure } from '../message-processor.js';
+import { MessageProcessor, type DestinationConfig, type MessageMapChanges, type MessageStore, type PipelineConfig, type StoreReadFailure } from '../message-processor.js';
 import { QueueConsumer } from '../../runtime/queue-consumer.js';
 import { DestinationRedispatcher } from '../../runtime/destination-redispatcher.js';
 import { DEFAULT_EXECUTION_OPTIONS, VmSandboxExecutor } from '../../sandbox/sandbox-executor.js';
@@ -91,13 +91,13 @@ interface Run {
 }
 
 /** The message routed, and not sent yet unless it is sent directly. */
-async function routed(delivery: Delivery, destination: DestinationConfig, overrides: Partial<PipelineConfig> = {}): Promise<Run> {
+async function routed(delivery: Delivery, destination: DestinationConfig, overrides: Partial<PipelineConfig> = {}, mapChanges?: MessageMapChanges): Promise<Run> {
   const store = memoryStore();
   const alerts: string[] = [];
   const unread: StoreReadFailure[] = [];
   const onError: PipelineConfig['onError'] = async ({ errorMessage }) => { alerts.push(errorMessage); };
   const destinations = [{ ...destination, queueMode: delivery === 'from the queue' ? 'ALWAYS' as const : 'NEVER' as const }];
-  const send = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: 'ACK' }));
+  const send = vi.fn().mockResolvedValue(ok({ status: 'SENT', content: 'ACK', ...(mapChanges ? { mapChanges } : {}) }));
   if (delivery === 'after a server stop') send.mockImplementationOnce(() => { throw new Error('the server stopped'); });
   const processor = new MessageProcessor(new VmSandboxExecutor(), store, send, {
     channelId: CHANNEL, serverId: 's', dataType: 'RAW', scripts: { sourceTransformer: { code: "channelMap.mrn = 'of the source';" } }, destinations, onError, onReadFailure: (failure) => { unread.push(failure); }, ...overrides,
@@ -130,6 +130,16 @@ describe('A response transformer', () => {
     expect(store.of(LAB, CONTENT_TYPE.RESPONSE)).toBe('ACK');
     expect(store.status.get(LAB)).toBe('SENT');
     expect(alerts).toEqual([]);
+  });
+
+  it.each(['direct', ...LATER] as const)('reads what the script of a JavaScript destination changed, with the answer of the destination in place: %s (#728)', async (delivery) => {
+    const set = (key: string, value: unknown): MessageMapChanges['channelMap'] => ({ set: [[key, value]], removed: [] });
+    const { store, deliver } = await routed(delivery, lab("return [$c('mrn') ?? 'gone', $c('orderId'), $co('mrn'), $co('step'), $r('earlier'), $r('Lab').content].join('|');"), {}, {
+      channelMap: { set: [['orderId', 7]], removed: ['mrn'] }, connectorMap: set('step', 'ordered'), responseMap: set('Lab', 'of the script'),
+    });
+    await deliver();
+
+    expect(store.of(LAB, CONTENT_TYPE.RESPONSE_TRANSFORMED)).toBe('gone|7|of the destination|ordered|kept|ACK');
   });
 
   it.each(['direct', ...LATER] as const)('that fails leaves the message delivered, with the reason and an alert: %s', async (delivery) => {

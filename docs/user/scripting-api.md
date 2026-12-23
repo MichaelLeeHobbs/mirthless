@@ -94,18 +94,24 @@ A channel whose response mode is `POSTPROCESSOR` answers the sender with whateve
 
 It runs on the answer to every delivery: a direct one, one from the destination's queue (Resend too), and one by crash recovery. Its message is delivered by then, so an error in it leaves the destination SENT, keeps the reason with the message and raises an alert.
 
-A delivery after the message was routed gives it `channelMap`, `connectorMap` and `responseMap` as they were when the message was routed, never values read again. Such a delivery differs in three ways:
+A delivery after the message was routed gives it `channelMap`, `connectorMap` and `responseMap` as they were when the message was routed, with what the script of a JavaScript destination changed in them, never values read again. Such a delivery differs in three ways:
 
 - `sourceMap` is empty where the storage mode does not keep it. Production keeps it only for a channel that takes messages from other channels. Put what the script needs in `connectorMap` in the destination's transformer.
-- What the script puts in those three maps is gone when it ends: the later destinations and the postprocessor have run. `globalChannelMap` and `globalMap` keep what it puts there.
+- What the script puts in those three maps is gone when it ends: the later destinations and the postprocessor have run, or do not run after a server stop. `globalChannelMap` and `globalMap` keep what it puts there.
 - A script that began to use the maps after a message was routed fails for that message, and the reason names the maps it uses.
 
 ## Maps
 
 All maps are plain objects. What a script that ends without an error did to the read/write
-maps is carried to later pipeline stages. Of the script of a JavaScript destination, only
-changes to the two global maps are carried
-([#728](https://github.com/MichaelLeeHobbs/mirthless/issues/728)).
+maps is carried to later pipeline stages.
+
+The script of a JavaScript destination has the maps of its message as the destination's
+transformer left them. What it changes in them goes to the destination's own response
+transformer, and what it changes in `channelMap` and `responseMap` also to the destinations that
+wait for it and to the postprocessor. That is for a direct send. After a send from the queue or
+by crash recovery only the response transformer gets the changes: the other two have run without
+them, or do not run after a server stop. Each retry starts with the maps as they were when the
+message was routed, and those are the maps that the message browser shows.
 
 Destinations that do not wait for each other run at the same time, so, as in Mirth, each starts
 with the channel and response maps as the source left them and does not see what another puts

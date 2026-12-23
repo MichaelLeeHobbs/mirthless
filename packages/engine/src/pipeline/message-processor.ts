@@ -7,7 +7,7 @@ import { scriptReturnText } from '../sandbox/sandbox-value.js';
 import { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from '../sandbox/script-run-log.js';
 import type { ChannelErrorEvent, RaisedErrorType } from '../alerts/alert-evaluator.js';
 import type { GlobalChannelMap } from '../runtime/global-channel-map.js';
-import { applyMapChanges } from '../runtime/map-diff.js';
+import { applyMapChanges, makeChanges, type MapChanges } from '../runtime/map-diff.js';
 import type { GlobalMapProxy } from '../runtime/global-map-proxy.js';
 import { DestinationSet, createDestinationSetProxy } from './destination-set.js';
 import { parseForSandbox, responseDataTypeOptions, serializeFromSandbox, serializeTransformed, type DataTypeOptions } from './data-type-handler.js';
@@ -55,6 +55,8 @@ export interface DestinationConfig {
   readonly waitForPrevious?: boolean | undefined;
   /** Sent instead of the transformed message, with `${...}` references filled. */
   readonly template?: string | undefined;
+  /** Its connector runs a script, which gets the maps of the message apart, as every other script does (D-544). */
+  readonly runsScript?: boolean | undefined;
 }
 
 export function groupDestinationChains(
@@ -73,7 +75,7 @@ export function groupDestinationChains(
 }
 
 /** Runs the destination's response transformer, if it has one, on what a delivery after the pipeline was answered. */
-export type TransformResponse = (messageId: number, metaDataId: number, response: string, signal: AbortSignal) => Promise<void>;
+export type TransformResponse = (messageId: number, metaDataId: number, delivered: DestinationResponse, signal: AbortSignal) => Promise<void>;
 
 /** Limits how long the send may take; the signal is only a halt's. */
 export type SendToDestination = (
@@ -83,6 +85,8 @@ export type SendToDestination = (
   signal: AbortSignal,
   correlationId?: string,
   variables?: Readonly<Record<string, unknown>>,
+  /** Only from the pipeline, for a destination that runs a script. A later send reads them from the store. */
+  maps?: DestinationMaps,
 ) => Promise<Result<DestinationResponse>>;
 
 /** The message variables that sending this content to the destination looks up. */
@@ -94,6 +98,14 @@ export interface DestinationResponse {
   readonly errorMessage?: string;
   /** Sending it again would do harm or cannot help: no queue sends it again (D-393, D-401). */
   readonly final?: true;
+  /** Of a SENT: what the destination's own script changed in the message's maps (D-544). */
+  readonly mapChanges?: MessageMapChanges;
+}
+
+export interface MessageMapChanges {
+  readonly channelMap: MapChanges;
+  readonly connectorMap: MapChanges;
+  readonly responseMap: MapChanges;
 }
 
 export interface ContentRow {
@@ -314,6 +326,13 @@ interface ChainMaps {
 interface PipelineMapState extends ChainMaps {
   /** Scoped to one connector: the source, or a single destination. */
   readonly connectorMap: Record<string, unknown>;
+}
+
+function changeMaps(maps: PipelineMapState, changes: MessageMapChanges | undefined): void {
+  if (!changes) return;
+  makeChanges(maps.channelMap, changes.channelMap);
+  makeChanges(maps.connectorMap, changes.connectorMap);
+  makeChanges(maps.responseMap, changes.responseMap);
 }
 
 /**
@@ -777,6 +796,7 @@ export class MessageProcessor {
       const sendResult = await this.sendFn(
         dest.metaDataId, messageId, destContent, signal, correlationId,
         Object.keys(variables).length > 0 ? variables : undefined,
+        ...(dest.runsScript ? [destMaps] : []),
       );
 
       if (!sendResult.ok) {
@@ -800,6 +820,7 @@ export class MessageProcessor {
           this.store.storeContent(channelId, messageId, dest.metaDataId, CONTENT_TYPE.RESPONSE, response.content, 'TEXT'),
         ]);
 
+        changeMaps(destMaps, response.mapChanges);
         chainMaps.responseMap[dest.name] = { status: response.status, content: response.content };
 
         const responseContent = await this.transformResponse(messageId, dest, response.content, input, signal, destMaps);
@@ -851,7 +872,7 @@ export class MessageProcessor {
   }
 
   /** For a delivery from the queue, or after a server stop. What the script puts in the message's maps ends with it. */
-  readonly transformLaterResponse: TransformResponse = async (messageId, metaDataId, response, signal) => {
+  readonly transformLaterResponse: TransformResponse = async (messageId, metaDataId, { content: response, mapChanges }, signal) => {
     const dest = this.config.destinations.find((d) => d.metaDataId === metaDataId);
     if (!dest?.scripts.responseTransformer) return;
     // Of an earlier delivery of the same message (Resend).
@@ -864,11 +885,12 @@ export class MessageProcessor {
     const stored = await tryCatch(() => this.storedForResponse(messageId, dest));
     if (!stored.ok) return this.responseTransformerFailed(messageId, metaDataId, stored.error.message, 'The responseTransformer did not run');
     const { input, maps } = stored.value;
-    await this.transformResponse(messageId, dest, response, input, signal, {
-      channelMap: { ...maps.channelMap },
-      connectorMap: { ...maps.connectorMap },
-      responseMap: { ...maps.responseMap, [dest.name]: { status: 'SENT', content: response } },
-    });
+    const mapState: PipelineMapState = {
+      channelMap: { ...maps.channelMap }, connectorMap: { ...maps.connectorMap }, responseMap: { ...maps.responseMap },
+    };
+    changeMaps(mapState, mapChanges);
+    mapState.responseMap[dest.name] = { status: 'SENT', content: response };
+    await this.transformResponse(messageId, dest, response, input, signal, mapState);
   };
 
   private async storedForResponse(messageId: number, dest: DestinationConfig): Promise<{ readonly input: PipelineInput; readonly maps: DestinationMaps }> {
@@ -1020,8 +1042,8 @@ export class MessageProcessor {
    * later, from the store, when the message's maps are gone. A destination that
    * never queues gets them from memory. An empty set is kept only for one that
    * uses variables, whose later send must tell none from none kept.
-   * For a response transformer the maps are kept apart, as the script reads them,
-   * whatever the queue mode: crash recovery delivers for each (D-494).
+   * The maps are kept apart too for a script that reads them so: that of a destination that runs one,
+   * and a response transformer, whatever the queue mode: crash recovery delivers for each (D-494).
    */
   private async storeVariables(
     messageId: number, dest: DestinationConfig, variables: Readonly<Record<string, unknown>>, content: string, maps: DestinationMaps,
@@ -1032,7 +1054,7 @@ export class MessageProcessor {
       && (Object.keys(variables).length > 0 || (this.config.variablesUsed?.(dest.metaDataId, messageId, content) ?? []).length > 0);
     const written = await Promise.all([
       ...(kept ? [store(CONTENT_TYPE.CHANNEL_MAP, variables)] : []),
-      ...((dest.scripts.responseTransformerReads ?? []).length > 0
+      ...((dest.scripts.responseTransformerReads ?? []).length > 0 || (kept && dest.runsScript)
         ? [store(CONTENT_TYPE.DESTINATION_MAPS, { channelMap: maps.channelMap, connectorMap: maps.connectorMap, responseMap: maps.responseMap })]
         : []),
     ]);

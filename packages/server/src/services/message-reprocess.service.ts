@@ -1,5 +1,5 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, inArray, sql } from 'drizzle-orm';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
 import { errorResponse } from '../lib/controller-helpers.js';
@@ -47,7 +47,9 @@ export interface ResendResult {
   readonly status: 'QUEUED';
 }
 
-async function hasStoredVariables(channelId: string, messageId: number, metaDataId: number): Promise<boolean> {
+/** A JavaScript destination's script reads the maps apart (D-544). A message routed before they were kept for it has the merged variables only. */
+async function hasStoredVariables(channelId: string, messageId: number, { metaDataId, connectorType }: { readonly metaDataId: number; readonly connectorType: string }): Promise<boolean> {
+  const needed = connectorType === 'JAVASCRIPT' ? [CONTENT_TYPE.CHANNEL_MAP, CONTENT_TYPE.DESTINATION_MAPS] : [CONTENT_TYPE.CHANNEL_MAP];
   const rows = await db
     .select({ contentType: messageContent.contentType })
     .from(messageContent)
@@ -55,9 +57,9 @@ async function hasStoredVariables(channelId: string, messageId: number, metaData
       eq(messageContent.channelId, channelId),
       eq(messageContent.messageId, messageId),
       eq(messageContent.metaDataId, metaDataId),
-      eq(messageContent.contentType, CONTENT_TYPE.CHANNEL_MAP),
+      inArray(messageContent.contentType, needed),
     ));
-  return rows.length > 0;
+  return rows.length === needed.length;
 }
 
 /**
@@ -245,7 +247,7 @@ export class MessageReprocessService {
       const decrypted = decryptIfEncrypted(content.content);
       if (!decrypted.ok) throw decrypted.error;
       const used = deployed.variablesUsed(metaDataId, messageId, decrypted.value ?? '');
-      if (used.length > 0 && !(await hasStoredVariables(channelId, messageId, metaDataId))) {
+      if (used.length > 0 && !(await hasStoredVariables(channelId, messageId, dest))) {
         throw new ServiceError('CONFLICT', `Destination ${String(metaDataId)} uses the message's variables (${used.join(', ')}), and none are stored for message ${String(messageId)}; a resend would go without them. Reprocess the whole message instead.`);
       }
 
