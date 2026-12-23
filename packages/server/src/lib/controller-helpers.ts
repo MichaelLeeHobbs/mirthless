@@ -39,6 +39,12 @@ export function errorResponse(error: unknown): { code: string; message: string }
   return body;
 }
 
+export function sendTar(res: Response, name: string, archive: Buffer): void {
+  res.setHeader('Content-Type', 'application/x-tar');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}.tar"`);
+  res.status(200).send(archive);
+}
+
 /** What an `error` body that `errorResponse` made for a 500 was made from. */
 export function internalCause(body: unknown): { readonly cause: unknown } | undefined {
   return typeof body === 'object' && body !== null ? internalCauses.get(body) : undefined;

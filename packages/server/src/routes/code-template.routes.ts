@@ -14,6 +14,12 @@ import { validate } from '../middleware/validate.middleware.js';
 const router: IRouter = Router();
 
 router.get(
+  '/export/files',
+  requirePermission('code_templates:read'),
+  CodeTemplateController.exportFiles,
+);
+
+router.get(
   '/libraries',
   requirePermission('code_templates:read'),
   CodeTemplateController.listLibraries,

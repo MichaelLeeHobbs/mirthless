@@ -1,0 +1,84 @@
+// A channel as files for Git (D-622): `channel.json`, and one file per script.
+
+import type { ChannelExportEntry } from '@galvanigraph/core-models';
+import { byText } from './by-text.js';
+import { fileNamesOf, folderNameOf, plainName } from './file-names.js';
+import { ScriptFiles } from './script-files.js';
+import { stableJson } from './stable-json.js';
+import type { ExportedFile } from './tar.js';
+
+export const FORMAT_VERSION = 1;
+
+type Properties = Readonly<Record<string, unknown>>;
+
+/** The settings of a connector that are code, with the name of the file each goes in. */
+const CODE_SETTINGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  JAVASCRIPT: { script: 'script' },
+  DATABASE: { selectQuery: 'select-query', updateQuery: 'update-query', query: 'query' },
+};
+
+interface Connector {
+  readonly metaDataId?: number | null | undefined;
+}
+
+function folderOf({ metaDataId }: Connector): string {
+  return metaDataId === null || metaDataId === undefined ? 'source' : `destinations/${String(metaDataId)}`;
+}
+
+/** The source first. Two for one connector go by what they hold: their rows have no order of their own. */
+function byConnector<T extends Connector>(parts: readonly T[]): readonly T[] {
+  return [...byText(parts, stableJson)].sort((a, b) => (a.metaDataId ?? 0) - (b.metaDataId ?? 0));
+}
+
+function propertyFiles(files: ScriptFiles, folder: string, connectorType: string, properties: Properties): Properties {
+  const names = CODE_SETTINGS[connectorType] ?? {};
+  const language = connectorType === 'DATABASE' ? 'SQL' : String(properties['scriptLanguage']);
+  return Object.fromEntries(Object.entries(properties).map(([key, value]) => {
+    const name = Object.hasOwn(names, key) ? names[key] : undefined;
+    return [key, name !== undefined && typeof value === 'string' ? files.put(`${folder}/${name}`, language, value) : value];
+  }));
+}
+
+interface Part {
+  readonly key?: string | undefined;
+  readonly name: string | null;
+  readonly script: string | null;
+  readonly language?: string | undefined;
+}
+
+function partFiles<T extends Part>(files: ScriptFiles, folder: string, parts: readonly T[], fallback: string): readonly object[] {
+  const names = fileNamesOf(parts.map(({ name, key }) => ({ name, key: key ?? '' })), fallback);
+  return parts.map((part, i) => ({ ...part, script: files.put(`${folder}/${names[i] ?? fallback}`, part.language, part.script) }));
+}
+
+function withoutRowId<T extends { readonly connectorId: string | null }>({ connectorId: _connectorId, ...part }: T): Omit<T, 'connectorId'> {
+  return part;
+}
+
+function channelJson(entry: ChannelExportEntry, files: ScriptFiles): object {
+  const { revision: _revision, ...settings } = entry;
+  return {
+    ...settings,
+    formatVersion: FORMAT_VERSION,
+    scripts: byText(entry.scripts, (s) => s.scriptType)
+      .map((s) => ({ ...s, script: files.put(`scripts/${plainName(s.scriptType) || 'script'}`, s.language, s.script) })),
+    sourceConnectorProperties: propertyFiles(files, 'source', entry.sourceConnectorType, entry.sourceConnectorProperties),
+    destinations: entry.destinations.map((d) => ({
+      ...d,
+      properties: propertyFiles(files, folderOf(d), d.connectorType, d.properties),
+      responseTransformer: files.put(`${folderOf(d)}/response-transformer`, d.responseTransformerLanguage, d.responseTransformer),
+    })),
+    metadataColumns: byText(entry.metadataColumns, (c) => c.name),
+    filters: byConnector(entry.filters.map(withoutRowId))
+      .map((filter) => ({ ...filter, rules: partFiles(files, `${folderOf(filter)}/filter`, filter.rules, 'rule') })),
+    transformers: byConnector(entry.transformers.map(withoutRowId))
+      .map((transformer) => ({ ...transformer, steps: partFiles(files, `${folderOf(transformer)}/transformer`, transformer.steps, 'step') })),
+  };
+}
+
+/** The entry's credentials must be masked already, as an export's are. */
+export function channelFiles(entry: ChannelExportEntry): readonly ExportedFile[] {
+  const scripts = new ScriptFiles();
+  const json = channelJson(entry, scripts);
+  return scripts.in(`channels/${folderNameOf(entry.name, entry.id, 'channel')}`, 'channel.json', json);
+}
