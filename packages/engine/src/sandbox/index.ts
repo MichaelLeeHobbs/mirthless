@@ -8,6 +8,7 @@ export { uuidFrom, type FixedRun } from './run-clock.js';
 export type { SandboxContext, SandboxLogger } from './sandbox-context.js';
 export { ScriptRunLog, type ScriptLogSink, type ScriptRunAt } from './script-run-log.js';
 export { createSandboxContext } from './sandbox-context.js';
+export { MessageText } from './script-input.js';
 export type { CompileOptions, FilterRuleInput, TransformerStepInput } from './script-compiler.js';
 export { compileScript, globalsNamed, compileErrorMessages, clearScriptCache, scriptCacheSize, compileFilterRulesToScript, compileTransformerStepsToScript } from './script-compiler.js';
 export { mappedValueScript, putInMap, xmlElements, xmlText, type MappedValue, type XmlKey } from './field-steps.js';

@@ -2,7 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
-import { parseForSandbox } from '../../pipeline/data-type-handler.js';
+import { MessageText } from '../script-input.js';
 import { createSandboxContext } from '../sandbox-context.js';
 import { VmSandboxExecutor } from '../sandbox-executor.js';
 import { checkScriptTypes } from '../script-type-check.js';
@@ -21,9 +21,8 @@ const ORU = [
 ].join('\r');
 
 async function outcome(code: string): Promise<{ error: string | undefined; message: string }> {
-  const msg = parseForSandbox(ORU, 'HL7V2');
-  const result = await new VmSandboxExecutor().execute({ code }, createSandboxContext(msg, ORU), { timeout: 10_000 });
-  return { error: result.ok ? undefined : result.error.message, message: String(msg) };
+  const result = await new VmSandboxExecutor().execute({ code }, createSandboxContext(new MessageText(ORU, 'HL7V2'), ORU), { timeout: 10_000 });
+  return result.ok ? { error: undefined, message: String(result.value.msg) } : { error: result.error.message, message: '' };
 }
 
 describe('docs/user/script-helpers.md', () => {
