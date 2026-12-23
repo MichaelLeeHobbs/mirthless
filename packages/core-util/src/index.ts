@@ -14,4 +14,5 @@ export * from './survive-connection-loss.js';
 export * from './csv.js';
 export * from './single-byte.js';
 export * from './trim-end-of.js';
+export * from './charset-flag.js';
 export * from './lone-surrogate.js';

@@ -7,6 +7,7 @@ import * as https from 'node:https';
 import type { Duplex } from 'node:stream';
 import { trimEndOf } from '@galvanigraph/core-util';
 import { readAnswer } from './answer.js';
+import { unreadAnswer } from './encoding.js';
 import type { ConnectorMessage, ConnectorResponse } from './base.js';
 import type { ConnectorLogger } from './logger.js';
 import { connectFailureText } from './nested-errors.js';
@@ -186,12 +187,12 @@ export async function exchange(request: OutboundRequest, context: SendContext, o
   const { text, problem, lost } = await readAnswer(bytes, { contentType, contentEncoding }, maxResponseBytes);
   if (lost === 'tooLarge') return notStored(answer, tooLarge(maxResponseBytes), outcome);
   if (lost === 'damaged') return notStored(answer, `is compressed (${contentEncoding ?? ''}) and is damaged or ends too early`, outcome);
-  if (problem !== null) {
-    const { channelId, messageId, metaDataId } = message;
-    logger.warn(
-      { channelId, messageId, metaDataId, status: answer.status, contentType, problem },
-      'The answer to a message could not be read as it was sent; bytes that could not be read are stored as U+FFFD',
-    );
-  }
-  return outcome({ ...answer, content: text });
+  const response = outcome({ ...answer, content: text });
+  if (problem === null) return response;
+  const { channelId, messageId, metaDataId } = message;
+  logger.warn(
+    { channelId, messageId, metaDataId, status: answer.status, contentType, problem },
+    'The answer to a message could not be read as it was sent; it is stored flagged (charsetError), with U+FFFD for bytes that could not be read',
+  );
+  return { ...response, ...unreadAnswer(problem) };
 }

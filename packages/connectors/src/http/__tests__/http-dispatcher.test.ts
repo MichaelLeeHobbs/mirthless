@@ -681,16 +681,19 @@ describe('HttpDispatcher answer charset (#415)', () => {
     expect(result.value).toEqual({ status: 'ERROR', content: 'ü', errorMessage: 'HTTP 422' });
   });
 
-  it('keeps a delivered message SENT when its answer cannot be read, and logs it without the answer', async () => {
+  it.each([
+    [200, { status: 'SENT' }],
+    [422, { status: 'ERROR', errorMessage: 'HTTP 422' }],
+  ])('CONN-DST-17: an answer it cannot read changes nothing about HTTP %i, is flagged, and is logged without its content', async (status, outcome) => {
     const { logger, warnings } = makeMockLogger();
-    dispatcher = new HttpDispatcher(makeConfig({ url: await answering(200, 'text/plain', Buffer.from([0x4d, 0xfc, 0x6c])) }), logger);
+    dispatcher = new HttpDispatcher(makeConfig({ url: await answering(status, 'text/plain', Buffer.from([0x4d, 0xfc, 0x6c])) }), logger);
     await dispatcher.onStart();
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result.value).toEqual({ status: 'SENT', content: 'M�l' });
+    expect(result.value).toEqual({ ...outcome, content: 'M�l', charsetError: 'The answer could not be read as it was sent: it is not valid utf-8. Bytes that could not be read are U+FFFD.' });
     expect(warnings).toEqual([{
-      obj: { channelId: makeMessage().channelId, messageId: 1, metaDataId: 1, status: 200, contentType: 'text/plain', problem: 'it is not valid utf-8' },
+      obj: { channelId: makeMessage().channelId, messageId: 1, metaDataId: 1, status, contentType: 'text/plain', problem: 'it is not valid utf-8' },
       msg: expect.stringContaining('U+FFFD') as string,
     }]);
   });

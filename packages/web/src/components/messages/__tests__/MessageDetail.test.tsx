@@ -66,6 +66,17 @@ describe('the maps of a message', () => {
   });
 });
 
+describe('an answer that could not be read as it was sent (#722)', () => {
+  it('has a tab beside the response that says so', () => {
+    open({ sent: 'MSH|^~', response: 'MSA|AA|1|P\ufffd', responseError: 'Payload is not valid UTF-8' });
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Sent', 'Response', 'Response Error']);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Response Error' }));
+
+    expect(screen.getByText('Payload is not valid UTF-8')).toBeTruthy();
+  });
+});
+
 describe('the script log of a message', () => {
   it('has a tab after the contents, which shows its lines', () => {
     open({ raw: 'MSH|^~', scriptLog: LOG });

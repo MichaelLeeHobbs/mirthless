@@ -2,6 +2,8 @@ import type { QueueCharset } from '@galvanigraph/core-models';
 import type { ConnectorLogger } from './logger.js';
 import { codePointName, decodeAscii, decodeWindows1252, singleByteDecoder, trimEndOf } from '@galvanigraph/core-util';
 
+export { charsetFlag } from '@galvanigraph/core-util';
+
 // fs.readFile/writeFile reject IANA names like 'ISO-8859-1' or 'US-ASCII' with ERR_UNKNOWN_ENCODING.
 const ALIASES: Readonly<Record<string, BufferEncoding>> = {
   'utf8': 'utf8',
@@ -38,7 +40,7 @@ export function isKnownEncoding(charset: string | undefined | null): boolean {
 
 export interface DecodedPayload {
   readonly text: string;
-  /** Bytes that are not valid in the charset became U+FFFD. For the source map, so it holds none of the content (D-270, D-483). */
+  /** Bytes that are not valid in the charset became U+FFFD. Kept with the message and logged, so it holds none of the content (D-270, D-483, D-514). */
   readonly charsetError?: string;
 }
 
@@ -60,7 +62,7 @@ function decodeStrictly(bytes: Buffer, strict: InstanceType<typeof TextDecoder>,
   }
 }
 
-/** What a source reads as text. */
+/** What a source reads as text. A destination says {@link unreadAnswer} instead: its charset is also what it sends in, so the advice for a source would garble what it sends. */
 export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncoding): DecodedPayload {
   switch (charset) {
     case 'utf-8':
@@ -79,14 +81,19 @@ export function decodePayload(bytes: Buffer, charset: QueueCharset | BufferEncod
   }
 }
 
-/** For the source map of a message, which says so when bytes of it could not be read. */
-export function charsetFlag({ charsetError }: DecodedPayload): Readonly<Record<string, string>> {
-  return charsetError === undefined ? {} : { charsetError };
+/** Why a partner's answer is flagged (D-514). `problem` holds none of the answer. */
+export function unreadAnswer(problem: string): { readonly charsetError: string } {
+  return { charsetError: `The answer could not be read as it was sent: ${problem}. Bytes that could not be read are U+FFFD.` };
 }
 
 /** `where` names the input, never its content. */
-export function warnOfCharset(logger: Pick<ConnectorLogger, 'warn'>, { charsetError }: { readonly charsetError?: unknown }, where: Readonly<Record<string, unknown>>): void {
-  if (typeof charsetError === 'string') logger.warn({ ...where }, `${charsetError} The message is flagged with this in its source map (charsetError)`);
+export function warnOfCharset(
+  logger: Pick<ConnectorLogger, 'warn'>,
+  { charsetError }: { readonly charsetError?: unknown },
+  where: Readonly<Record<string, unknown>>,
+  flagged = 'The message is flagged with this in its source map (charsetError)',
+): void {
+  if (typeof charsetError === 'string') logger.warn({ ...where }, `${charsetError} ${flagged}`);
 }
 
 export interface CharsetDecoder {

@@ -37,6 +37,8 @@ export type DispatchStatus = typeof DISPATCH_STATUS[keyof typeof DISPATCH_STATUS
 export interface DispatchResult {
   readonly messageId: number;
   readonly response?: string;
+  /** Of `response`, as {@link ConnectorResponse.charsetError}. */
+  readonly charsetError?: string;
   /** Absent means PROCESSED. */
   readonly status?: DispatchStatus | undefined;
   /**
@@ -155,6 +157,8 @@ export interface ConnectorResponse {
   readonly status: 'SENT' | 'ERROR';
   readonly content: string;
   readonly errorMessage?: string;
+  /** Why `content` may not be what the partner answered: bytes that could not be read are U+FFFD in it. Holds none of the content (D-514). */
+  readonly charsetError?: string;
   /**
    * On an ERROR: sending it again would do harm or cannot help. The partner has the message although
    * something failed after that, so it would get a second copy (D-393, D-474), or the message can never be sent as it is (D-401).
