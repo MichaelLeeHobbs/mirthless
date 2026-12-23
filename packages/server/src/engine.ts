@@ -691,18 +691,21 @@ async function storedSourceMap(store: MessageStore, channelId: string, messageId
 async function onStoredHops<T>(
   store: MessageStore, key: { readonly channelId: string; readonly messageId: number; readonly metaDataId: number }, run: () => Promise<T>,
 ): Promise<T> {
-  const [sourceMap, correlationId] = await Promise.all([
+  const [sourceMap, row] = await Promise.all([
     storedSourceMap(store, key.channelId, key.messageId),
     MessageService.correlationIdOf(key.channelId, key.messageId),
   ]);
-  if (!correlationId.ok) {
-    logger.error({ ...key, ...errorInfo(correlationId.error) }, 'Could not read the correlation id of a message; what it hands on gets one of its own');
+  // The source map of a message that names a stored input has the id too.
+  const inSourceMap = sourceMap.ok ? sourceMap.value['correlationId'] : undefined;
+  const correlationId = row.ok ? row.value : inSourceMap;
+  if (!row.ok && typeof inSourceMap !== 'string') {
+    logger.error({ ...key, ...errorInfo(row.error) }, 'Could not read the correlation id of a message; what it hands on gets one of its own');
   }
   if (!sourceMap.ok) {
     // Run all the same: a message that is not delivered is worse than a loop that is stopped some hops later.
     logger.error({ ...key, ...errorInfo(sourceMap.error) }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
   }
-  return withHopsOf(sourceMap.ok ? sourceMap.value : {}, () => withCorrelationId(correlationId.ok ? correlationId.value : undefined, run));
+  return withHopsOf(sourceMap.ok ? sourceMap.value : {}, () => withCorrelationId(typeof correlationId === 'string' ? correlationId : undefined, run));
 }
 
 function toBridgeRecord(v: CollectionRecordResult): {

@@ -2,13 +2,10 @@
 // DICOM Receiver Tests
 // ===========================================
 
-import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
-import * as fs from 'node:fs/promises';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import * as os from 'node:os';
-import * as path from 'node:path';
 import { stderr, type Result } from '@galvanigraph/core-util';
 import type { MessageDispatcher, RawMessage, DispatchResult } from '../../base.js';
-import { exists } from '../../__fixtures__/exists.js';
 import {
   DicomReceiver,
   type DicomReceiverConfig,

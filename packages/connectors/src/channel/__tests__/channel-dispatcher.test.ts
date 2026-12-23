@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { stderr } from '@galvanigraph/core-util';
 import type { ConnectorMessage } from '../../base.js';
 import { ChannelDispatcher, resolveTarget, type ChannelDispatcherConfig } from '../channel-dispatcher.js';
-import { hopRefusal, onNextHop, withHopsOf } from '../channel-hops.js';
+import { hopRefusal, onNextHop, withCorrelationId, withHopsOf } from '../channel-hops.js';
 
 // The target channel id is a template like the others, filled by the shared rule (D-275).
 describe('resolveTarget', () => {
@@ -208,6 +208,25 @@ describe('ChannelDispatcher.send', () => {
 
     expect(received.map((sourceMap) => sourceMap['channelHops'])).toEqual([2, 25]);
     expect(refused.value).toMatchObject({ status: 'ERROR', final: true, errorMessage: withHopsOf({ connectorType: 'SCRIPT', channelHops: 25 }, () => hopRefusal('target-ch-001')) });
+  });
+
+  it('hands on the correlation id of the message being worked on, a script in between included, and keeps its hops (#753)', async () => {
+    const received: Readonly<Record<string, unknown>>[] = [];
+    registerChannel('target-ch-001', async (raw) => {
+      received.push(raw.sourceMap);
+      return { ok: true as const, value: { messageId: 1 }, error: null };
+    });
+    const dispatcher = new ChannelDispatcher(makeConfig());
+    await dispatcher.onStart();
+    const send = (): ReturnType<ChannelDispatcher['send']> => dispatcher.send(makeMessage(), makeSignal());
+
+    await withHopsOf({ connectorType: 'CHANNEL', channelHops: 3 }, () => withCorrelationId('corr-1', () => onNextHop(async (from) => {
+      expect(from).toEqual({ channelHops: 4, correlationId: 'corr-1' });
+      await send();
+    })));
+    await withCorrelationId(undefined, send);
+
+    expect(received.map(({ channelHops, correlationId }) => [channelHops, correlationId])).toEqual([[5, 'corr-1'], [1, undefined]]);
   });
 
   it.each([

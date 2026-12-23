@@ -367,6 +367,19 @@ describe('EngineManager recovery', () => {
       await engine.dispose();
     });
 
+    it('hands on the correlation id in the source map of its message when the message cannot be read', async () => {
+      const logger = (await import('../../lib/logger.js')).default;
+      unfinished([0, 'TRANSFORMED'], [1, 'RECEIVED']);
+      ms.loadContent.mockImplementation(stored({ [SENT]: 'payload', [SOURCE_MAP]: JSON.stringify({ correlationId: 'corr-stored' }) }));
+      ms.correlationIdOf.mockResolvedValue(FAILED);
+
+      const engine = await deployAndRecover(TO_CHANNEL);
+
+      expect(mockWithCorrelationId).toHaveBeenCalledExactlyOnceWith('corr-stored', expect.any(Function));
+      expect(logger.error).not.toHaveBeenCalled();
+      await engine.dispose();
+    });
+
     it.each([
       ['source map', 'its hops are counted from the start'],
       ['correlation id', 'what it hands on gets one of its own'],

@@ -23,7 +23,7 @@ type ConnectorErrorCode =                             // planned
 
 | ID | Requirement | Pri | Verify | Status |
 |---|---|---|---|---|
-| CPI-RES-01 | Every method of a connector that returns a promise, and every `MessageDispatcher` the engine supplies, shall resolve to a `Result` and shall never throw or reject; the exceptions are `onMessageDelivered`, whose rejection CPI-SRC-06 defines, and the factories of CPI-REG-01. | P1 | Test | Proposed |
+| CPI-RES-01 | Every method of a connector that returns a promise, and every `MessageDispatcher` the engine supplies, shall resolve to a `Result` and shall never throw or reject; the exceptions are the factories of CPI-REG-01. | P1 | Test | Proposed |
 | CPI-RES-02 | When a connector throws, rejects or resolves to anything that is not a `Result`, the engine shall treat that one call as `{ ok: false }` with code `INTERNAL`, and the outcome of the same message at its other destinations, and every other channel, shall be what it would have been without the fault. | P1 | Test | Proposed |
 | CPI-RES-03 | The `error` of every `{ ok: false }` a connector returns shall carry one `code` from `ConnectorErrorCode`, and the same failure shall carry the same code in every connector: `CONFIG_INVALID` for settings, `UNREACHABLE` when no connection was made, `AUTH_FAILED` when the partner refused the credentials, `TIMEOUT` when a time limit passed, `ABORTED` when `signal` or `onHalt` ended the call, `NOT_STARTED` for a call before `onStart`, `PERMISSION_DENIED` when the partner or the file system refused the action, `PROTOCOL_ERROR` for an answer that cannot be read, `INTERNAL` otherwise. | P2 | Test | Proposed |
 
@@ -89,8 +89,10 @@ interface SourceConnectorRuntime extends ConnectorLifecycle {
   setFatalHandler?(handler: SourceFatalHandler): void;
   setHealthHandler?(handler: (failure: Error | null) => void): void; // each poll and connection, null when it worked (D-391)
   setErrorReporter(reportError: (error: ConnectorError) => void): void; // planned (CPI-SRC-14); before onStart
-  onMessageDelivered?(content: string): Promise<void>;
+  setInputLookup?(lookup: InputLookup): void;               // before onStart (D-551)
 }
+// By correlation id: DONE or NEEDED; absent when the source's channel has no message with it.
+type InputLookup = (correlationIds: readonly string[]) => Promise<Result<ReadonlyMap<string, 'DONE' | 'NEEDED'>>>;
 ```
 
 | ID | Requirement | Pri | Verify | Status |
@@ -99,8 +101,8 @@ interface SourceConnectorRuntime extends ConnectorLifecycle {
 | CPI-SRC-02 | On `{ ok: false }` a source shall not acknowledge, commit, delete, move or mark its input, and shall either offer the input again or tell the waiting sender that it failed (MLLP `AE`, the HTTP `errorStatusCode`, a C-STORE failure). | P1 | Test | Proposed |
 | CPI-SRC-03 | On `{ ok: true }` with status `ERROR` a source shall not answer success to a waiting sender, shall not run its after-processing action, and shall not dispatch that input again by itself, also after a restart. | P1 | Test | Proposed |
 | CPI-SRC-04 | A source shall give its protocol's acceptance (MLLP `AA`, an HTTP 2xx, a C-STORE `Success`, a Kafka commit, an AMQP ack, a deleted, moved or marked input) only after the dispatcher resolved ok, or after it has itself kept the input where a restart dispatches it. | P1 | Test | Proposed |
-| CPI-SRC-05 | A source whose `content` is a reference to its input, such as a file path, shall keep that input when the result has `queued` or `destinationFailed` set, until `onMessageDelivered` is called for it. | P1 | Test | Proposed |
-| CPI-SRC-06 | `onMessageDelivered` shall act on the `content` it is given without state from the instance that dispatched it, shall do nothing for input already removed, and when its action fails shall reject, upon which the engine shall raise an alert naming the channel and the message. | P1 | Test | Proposed |
+| CPI-SRC-05 | A source whose `content` is a reference to its input, such as a file path, shall set `sourceMap.correlationId`, and shall keep that input until its `InputLookup` answers `DONE` for that id: when every message with it, in any channel, has ended, none is queued, and each destination that failed one has delivered one. A lookup that fails, or does not name the id, keeps the input. | P1 | Test | Proposed |
+| CPI-SRC-06 | Such a source shall also act on an input whose last delivery came from a queue, a resend, a reprocess or another channel, or while it was stopped, shall do nothing for one already removed, shall never act on an input of another channel, and shall report an action that failed to its health handler and try it again. | P1 | Test | Proposed |
 | CPI-SRC-07 | A source whose transport gives an input an identity shall put it in `sourceMap` under documented keys with the same values at every delivery of that input, and shall set `sourceMap.redelivered` to `true` when the transport says the input was delivered before. | P2 | Test | Proposed |
 | CPI-SRC-08 | A source shall stop reading from an ordered stream (one MLLP connection, Kafka partition, AMQP queue, or polled directory, mailbox or query) while a dispatch from that stream is unresolved, so inputs are dispatched one at a time in stream order and unread input waits with the sender. | P1 | Test | Proposed |
 | CPI-SRC-09 | A source that offers the same input again by itself shall, after `maxStoreAttempts` results of `{ ok: false }` in a row for that input (1 to 1000, default 5), stop itself with the input unreleased and call its `SourceFatalHandler` exactly once, and shall not count failures that arrive after a stop or halt. | P1 | Test | Proposed |
@@ -121,8 +123,8 @@ interface SourceConnectorRuntime extends ConnectorLifecycle {
 - CPI-SRC-02: source: `dispatchFailure` in `base.ts`, D-266, D-211. Conflict: D-157 says `updateMode` ALWAYS marks a row "unconditionally", so a DATABASE source marks rows the pipeline did not store (`ackRow` in `database/database-receiver.ts`); the rule that nothing is lost is kept. Today a JAVASCRIPT source logs and drops a message that was not stored.
 - CPI-SRC-03: source: `dispatchFailure` in `base.ts`, D-211 and D-266 (Kafka commits such a record, AMQP rejects it without requeue, MLLP answers `AE`). The EMAIL source marks such an email `$GalvaniGraphError` on the mail server (D-382).
 - CPI-SRC-04: source: D-266, `dispatchFailure` in `base.ts`; README User classes, Partner system ("a correct acknowledgement that means the message is safe"). Today the DICOM listener answers `Success` once the file is written and dispatches afterwards (`dicom/dcmjs-dimse-adapter.ts` `handleInstance`), and a restart does not dispatch a file that was written and never dispatched.
-- CPI-SRC-05: source: D-325, `DispatchResult.queued` and `destinationFailed` in `base.ts`, `keepsInput` in `dicom/dicom-receiver.ts`.
-- CPI-SRC-06: source: D-325, `onMessageDelivered` in `base.ts` and `dicom/dicom-receiver.ts`, `notifyDelivered` in `packages/engine/src/runtime/queue-consumer.ts`.
+- CPI-SRC-05: source: D-325, D-551, #753; `InputLookup` in `base.ts`, `inputStates` in `packages/server/src/services/input-state.ts`.
+- CPI-SRC-06: source: D-551, #753; `settleDirectory` in `dicom/dicom-receiver.ts`.
 - CPI-SRC-07: source: D-266 (Kafka `topic`/`partition`/`offset`, AMQP `redelivered`), `channel/channel-dispatcher.ts` (`sourceChannelId`, `sourceMessageId`, `sourceMetaDataId`, the keys #401 would deduplicate on). Today the EMAIL source map carries no UID or Message-ID, and MLLP and HTTP have no transport identity.
 - CPI-SRC-08: source: D-266 ("one message at a time"), `tcp-mllp-receiver.ts` ("HL7 senders assume strict sequential request/response"). Today an MLLP connection goes on reading and holds parsed messages in memory behind the one in hand. HTTP requests are not an ordered stream.
 - CPI-SRC-09: source: D-271, `giveUp` in the Kafka and AMQP receivers, `DEFAULT_MAX_STORE_ATTEMPTS` in `packages/core-models/src/schemas/queue-connector.schema.ts`. Polled file, email and database sources retry at every poll without a limit and do not stop.

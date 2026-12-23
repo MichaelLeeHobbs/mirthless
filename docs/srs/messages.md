@@ -114,7 +114,7 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 - MSG-RET-07: source: ROADMAP N8; docs/user/capabilities.md "Archive messages before pruning" (No); docs/design/13-non-connector-gap-analysis.md "archive-then-prune".
 - MSG-RET-08: source: D-090 as refined by the content rules in D-325 (a message counts as delivered only when every connector is SENT or FILTERED).
 - MSG-RET-09: source: issue #202 (an open choice: mark them as deleted or hide them); docs/user/access-control.md `channels:delete` ("Deleting hides the channel; its messages are kept"). Conflict: D-052 drops a channel's messages when it is deleted; access-control.md and the code keep them, kept here. Pruning on, and removing them all, are this draft's: today nothing removes them.
-- MSG-RET-10: source: srs-debate 2026-11-24, finding C30 (Domain 11, moved here by Scope).
+- MSG-RET-10: source: srs-debate 2026-11-24, finding C30 (Domain 11, moved here by Scope). Not built: such files are counted in the log (D-551), and #761 asks who removes them.
 - MSG-RET-11: source: #671, D-449. Pruning on demand is a person's own act and is not meant, nor are expired collection records, whose deletion SHR-COL-08 asks for also while pruning is off.
 - MSG-RET-12: source: #671, D-449; for a time that the job queue cannot use, #676, D-457.
 - MSG-RET-13: source: #674, D-456.

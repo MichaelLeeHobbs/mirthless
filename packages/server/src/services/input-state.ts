@@ -84,7 +84,7 @@ export async function inputStates(channelId: string, correlationIds: readonly st
     const states = new Map<string, InputState>([...own.keys()].map((id) => [id, INPUT_STATE.NEEDED]));
     let ended = [...own.values()].filter(({ done }) => done);
     if (ended.length === 0) return states;
-    const channelIds = (await db.select({ id: channels.id }).from(channels)).map(({ id }) => id);
+    const channelIds = (await db.select({ id: channels.id }).from(channels).orderBy(channels.id)).map(({ id }) => id);
     while (ended.length > 0) {
       const now = await familiesIn(ended.map(({ correlationId }) => correlationId), channelIds);
       const grown: Family[] = [];

@@ -132,6 +132,17 @@ describeIntegration('A new channel and what reads or writes several message tabl
     expect(state).toMatchObject({ status: 'SENT', routed: true });
   });
 
+  it('whether an input is done with is looked up', async () => {
+    const { inputStates } = await import('../../src/services/input-state.js');
+    const messageId = await message('SENT', 'SENT');
+    unwrap(await mods.MessageService.markProcessed(channelId, messageId));
+    const correlationId = unwrap(await mods.MessageService.correlationIdOf(channelId, messageId));
+
+    const states = unwrap(await duringCreation('messages', () => inputStates(channelId, [correlationId!])));
+
+    expect(states).toEqual(new Map([[correlationId, 'DONE']]));
+  });
+
   it('messages are deleted', async () => {
     const { deleteMessagesByIds } = await import('../../src/services/message-delete-helper.js');
     const messageId = await message('SENT');
