@@ -73,7 +73,7 @@ test.describe('The messages of a deleted channel', () => {
 
     await expect(page.getByRole('alert')).toContainText('This channel is deleted. Its messages are kept');
     await page.locator('table tbody tr').first().click();
-    await expect(page.getByRole('button', { name: 'Reprocess' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Reprocess', exact: true })).toBeDisabled();
     await expect(page.getByText('DELETED^CHANNEL')).toBeVisible();
   });
 

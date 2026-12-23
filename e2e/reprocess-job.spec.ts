@@ -4,7 +4,7 @@ import { adminApi, createMllpChannel, deployAndStart, getData, removeChannel, re
 import { sendMllpMessage } from './fixtures/mllp.js';
 
 const CHANNEL_NAME = 'E2E Reprocess Job';
-const MLLP_PORT = 18674;
+const MLLP_PORT = 18695;
 const message = (id: string, patient: string): string => [`MSH|^~\\&|E2E_LAB|NORTH|E2E_EHR|HOSP|20261223091400||ORU^R01|${id}|P|2.5.1`, `PID|1||${patient}^^^NORTH^MR`].join('\r');
 
 let api: APIRequestContext;
