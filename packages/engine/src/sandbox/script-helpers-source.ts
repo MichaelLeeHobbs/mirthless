@@ -98,6 +98,7 @@ export const SCRIPT_HELPERS_SRC = `
     }
   });
   globalThis.newUUID = function () { return dispatch('help.uuid'); };
+  globalThis.notConverted = function (mirth, why) { throw new Error('The import did not convert this piece of the Mirth script: ' + S(mirth) + ' (' + S(why) + ')'); };
 
   function idOf(v) { return v !== null && typeof v === 'object' && typeof v.__segment === 'number' ? v.__segment : undefined; }
   function makeSegment(id, name) {
@@ -105,6 +106,7 @@ export const SCRIPT_HELPERS_SRC = `
       __segment: id,
       name: name,
       get: function (p) { return dispatch('seg.get', id, text(p)); },
+      find: function (p) { return dispatch('seg.find', id, text(p)); },
       getRaw: function (p) { return dispatch('seg.getRaw', id, text(p)); },
       getText: function (p) { return dispatch('seg.getText', id, text(p)); },
       set: function (p, v) { dispatch('seg.set', id, text(p), text(v)); },
@@ -131,6 +133,7 @@ export const SCRIPT_HELPERS_SRC = `
     var whole = function () { return text(dispatch('seg.getRaw', id, at(field))); };
     return {
       get: function (p) { return dispatch('seg.get', id, at(p)); },
+      find: function (p) { return dispatch('seg.find', id, at(p)); },
       getRaw: function (p) { return dispatch('seg.getRaw', id, at(p)); },
       getText: function (p) { return dispatch('seg.getText', id, at(p)); },
       set: function (p, v) { dispatch('seg.set', id, at(p), text(v)); },
