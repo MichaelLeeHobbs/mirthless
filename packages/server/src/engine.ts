@@ -18,6 +18,7 @@ import {
   RecoveryManager,
   type AlertEventHandler,
   type ReceivedMessage,
+  type RouteMessageResult,
   type RecoveryStore,
   type RedispatchDestinationFn,
   type StoreFailure,
@@ -69,7 +70,7 @@ import {
   type DestinationConnectorRuntime,
 } from '@galvanigraph/connectors';
 import { AUDIT_ACTION, EVENT_NAME, MESSAGE_STORAGE_MODE, CONTENT_TYPE, SOCKET_EVENT, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, destinationTemplate, withScriptLogRun } from '@galvanigraph/core-models';
-import { MessageService } from './services/message.service.js';
+import { MessageService, type StoredSourceState } from './services/message.service.js';
 import { GlobalMapService } from './services/global-map.service.js';
 import { ConfigMapService } from './services/config-map.service.js';
 import { config } from './config/index.js';
@@ -191,6 +192,20 @@ export function toDispatchStatus(
     return DISPATCH_STATUS.PROCESSED;
   }
   return DISPATCH_STATUS.ERROR;
+}
+
+/**
+ * A stored message as `toDispatchStatus` would have had it, for a send that did not hear (D-403).
+ * An ERROR counts as a destination's only when a destination is known to have been tried: one of a
+ * message that went to none may be of its scripts or of its postprocessor, which nothing stored tells.
+ */
+export function reportedState(
+  { processed, status, routed, responseMode }: StoredSourceState,
+): { readonly processed: boolean; readonly status: string | null } {
+  if (status !== 'ERROR') return { processed, status };
+  const errorStage = routed ? 'DESTINATION' : 'SOURCE';
+  const hidden = toDispatchStatus({ status: 'ERROR', errorStage }, responseMode ?? '') !== DISPATCH_STATUS.ERROR;
+  return { processed, status: hidden ? 'SENT' : status };
 }
 
 /**
@@ -729,7 +744,10 @@ export class EngineManager {
   private readonly handOffStore: HandOffStore = {
     handedTo: ({ channelId, messageId, metaDataId }) => MessageService.loadContent(channelId, messageId, metaDataId, CONTENT_TYPE.HAND_OFF),
     forget: ({ channelId, messageId, metaDataId }) => MessageService.removeContent(channelId, messageId, metaDataId, CONTENT_TYPE.HAND_OFF),
-    sourceState: (channelId, messageId) => MessageService.sourceState(channelId, messageId),
+    reported: async (channelId, messageId) => {
+      const state = await MessageService.sourceState(channelId, messageId);
+      return state.ok ? { ok: true, value: state.value === null ? null : reportedState(state.value), error: null } : state;
+    },
     isStarted: (channelId) => {
       const target = this.runtimes.get(channelId);
       return target !== undefined && whyNotTaking(target.runtime) === null;
@@ -754,7 +772,7 @@ export class EngineManager {
       httpFetch: createHttpFetchBridge(),
       httpAllowedHosts: config.SCRIPT_HTTP_ALLOWED_HOSTS,
       dbQuery: createDbQueryBridge(),
-      routeMessage: this.createRouteMessageBridge(),
+      routeMessage: async (channelName, rawData) => forScript('routeMessage', await this.routeMessage(channelName, rawData)),
     });
     this.serverId = serverId ?? 'server-01';
   }
@@ -766,7 +784,7 @@ export class EngineManager {
     return undefined;
   }
 
-  async routeMessage(channelName: string, rawData: string): Promise<Result<SourceDispatchOutcome>> {
+  async routeMessage(channelName: string, rawData: string): Promise<Result<RouteMessageResult>> {
     return tryCatch(async () => {
       const refusal = hopRefusal(channelName);
       if (refusal !== null) throw new RefusedCallError(refusal);
@@ -776,24 +794,16 @@ export class EngineManager {
       }
       const result = await onNextHop((channelHops) => this.sendMessage(targetId, rawData, { connectorType: SCRIPT_HAND_OFF, channelHops }));
       if (!result.ok) throw new Error(result.error.message, { cause: result.error });
-      // The target took the message but could not process it. That is a failed
-      // route, not a success: the calling script must be able to see it.
-      if (result.value.status === DISPATCH_STATUS.ERROR) {
-        throw new Error(`routeMessage: channel "${channelName}" recorded message ${String(result.value.messageId)} with an ERROR status`);
-      }
-      if (result.value.destinationFailed === true) {
-        throw new Error(`routeMessage: channel "${channelName}" recorded message ${String(result.value.messageId)} with an error that its response mode does not report`);
-      }
-      return result.value;
+      const { messageId, status, response } = result.value;
+      const failed = status === DISPATCH_STATUS.ERROR;
+      return {
+        success: !failed,
+        messageId,
+        filtered: status === DISPATCH_STATUS.FILTERED,
+        ...(failed ? { error: `Channel "${channelName}" recorded message ${String(messageId)} with an ERROR status` } : {}),
+        ...(response === undefined ? {} : { response }),
+      };
     });
-  }
-
-  private createRouteMessageBridge(): NonNullable<BridgeDependencies['routeMessage']> {
-    return async (channelName, rawData) => {
-      const { messageId, status, response } = forScript('routeMessage', await this.routeMessage(channelName, rawData));
-      const filtered = status === DISPATCH_STATUS.FILTERED;
-      return response === undefined ? { success: true, messageId, filtered } : { success: true, messageId, filtered, response };
-    };
   }
 
   /**

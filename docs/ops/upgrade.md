@@ -749,8 +749,6 @@ An MLLP source whose `responseMode` is PASSTHROUGH answered a message recorded w
 
 ## A Channel Writer reads what happened in the target channel (#414)
 
-A CHANNEL destination read SENT when its target channel answers before its destinations ("On receipt" or "After source transformer") and something failed there after that. It now reads ERROR and raises its alert (D-393). Under the default response mode of the sending channel, "After destinations", the sending channel's own sender now gets an error for such a message, for example an MLLP NAK, where it got an AA. Look at channels that hand messages to a channel that answers before its destinations.
-
 A CHANNEL destination that queues no longer sends a message again once the target has stored it with an error (an HL7 batch the target stored only in part is still sent again), which made a new message in the target for every retry and delivered it again to the target's destinations that worked. It ends ERROR at once. A failure that has gone away (a partner that was down, a lookup that timed out) used to be cleared by the next retry: reprocess the message in the target channel instead.
 
 ## A FHIR destination sends only a resource of its type, and fills `${name}` (#414)
@@ -937,17 +935,6 @@ Before you upgrade, look for DATABASE connectors with `vendor` `mysql` and `tls`
 
 An HTTP or FHIR destination made a message an ERROR ("terminated") when the partner took it and answered with a body that is not valid in its `Content-Encoding`, such as plain text under `gzip`, and a queue sent the message again. The message is now SENT. What could be decompressed of the answer is stored, often nothing, and a warning in the log names the message. A response transformer on such a destination now runs, with that text. A message of this kind that waits in a queue is sent once more after the upgrade, and then leaves it.
 
-## `routeMessage` throws for an error that the target's response mode hides (D-432, #512)
-
-A script's `routeMessage` returned `success` when the target channel answers before its destinations ("On receipt" or "After source transformer") and something failed there after that. It now throws, as it does for a target that reports the error and as a Channel Writer does (D-393). What an error that the script does not catch does depends on where it runs, and is what it already does for a target that reports its error:
-
-- in a filter, a transformer or a JavaScript destination without a queue, the calling channel's message ends in ERROR. Under the response mode "After destinations" its sender gets an error, for example an MLLP NAK, and may send the message again, which routes it again;
-- in a JavaScript destination that queues, the script runs again at every retry, and each run makes another message in the target, which delivers it again to those of its destinations that work. With `retryCount` 0 that goes on for as long as the target fails;
-- in a JavaScript source, the poll fails and the script runs again at the next one;
-- in a deploy script, the deploy fails.
-
-Look at scripts that route to a channel that answers before its destinations, those of JavaScript destinations that queue first. Catch the error where the script should not run again, and reprocess the failed message in the target channel.
-
 ## A TCP/MLLP destination with TLS names the partner in the handshake (#595)
 
 A TCP/MLLP destination with a `tls` object now sends its `host` in the TLS handshake (SNI), without a dot at its end. A `host` that is an IP address, or no valid host name (one with an underscore, say), is not sent, as before. A partner that serves one certificate and does not look at the name answers as before. One that does look at it can answer differently:
@@ -1063,7 +1050,7 @@ A message that has gone from channel to channel 25 times is not handed on again,
 
 - A chain of more than 25 hand-offs that worked because the two were counted apart, or because a queue began the count again, is now refused. Its error and the alert say `Channel routing loop detected`. Change where a channel sends, or join channels. Then reprocess the messages that were refused, which also sends them again to the channel's other destinations; a Resend is refused again.
 - A CHANNEL destination passes a message on up to 25 times instead of 10, so a loop of CHANNEL destinations alone makes more messages before it ends. One that hands each message on twice doubles them at every turn.
-- A CHANNEL destination that is refused ends in ERROR, and its queue does not try again. `routeMessage` throws, so what ends in ERROR is what a script that throws there fails. For a JavaScript destination that is the send, which its queue does not try again either, whatever the retry count. That goes for its own hand-off only: when the channel it calls is the one that is refused, the queue tries again as after any error of that channel, and each try makes a message there (#582). With a retry count of 0, the default, that does not end, so give such a queue a retry count.
+- A CHANNEL destination that is refused ends in ERROR, and its queue does not try again. `routeMessage` throws, so what ends in ERROR is what a script that throws there fails. For a JavaScript destination that is the send, which its queue does not try again either, whatever the retry count. That goes for its own hand-off only: when the channel it calls is the one that is refused, that is an [error of that channel](#the-target-channels-response-mode-decides-what-a-sending-channel-is-told-d-480-582).
 - A script of the target channel sees a source map for a message that `routeMessage` sent, where it was empty: `connectorType`, which is `SCRIPT`, and `channelHops`. The script of a JavaScript destination does not: `sourceMap` is always empty there. `${connectorType}` and `${channelHops}` in a destination template, and metadata columns mapped to these names, get a value too. Look for scripts that test whether `sourceMap` is empty, and for `$('connectorType')` and `$('channelHops')`, which look there last.
 - A channel whose storage mode keeps raw content now also stores the source map of messages that came from a `routeMessage`, and one with a CHANNEL source that of every message, also where that mode stores no source maps. It holds the count, and for a message from a CHANNEL destination the ids of the message it came from.
 
@@ -1080,6 +1067,27 @@ A destination with queue mode On Failure sent every new message at once, also wh
 - A message that waited gets no response transformer, and the sender no answer from this destination, as with queue mode Always. During an outage that now goes for each message; before, only for those whose own send failed.
 - Messages that several connections bring in at the same time are sent one after the other while any waits.
 - A queue, also with queue mode Always, now goes on at once after messages it delivered. It took at most 10 a second before, so a partner can get a backlog faster than it did.
+
+## The target channel's response mode decides what a sending channel is told (D-480, #582)
+
+What a script's `routeMessage` and a CHANNEL destination are told of an error in the target channel is now what the target's response mode says, as for any other sender.
+
+**`routeMessage` no longer throws for an error in the target.** When the target has the message and answers with an error, the result is `{ success: false, messageId, filtered, error, response? }`, and the script goes on. A script that relied on the exception now treats the message as delivered. Look at every script that calls `routeMessage`, and where the error should fail the script, add the second line:
+
+```js
+const r = await routeMessage('Lab Results', rawData);
+if (!r.success) throw new Error(r.error);
+```
+
+- In a JavaScript destination that queues, a script that throws there is run again at each retry, and each run makes another message in the target. That is what every such error did until now; without the line, the target gets the message once.
+- It still throws when there is no answer: the target is not started, or did not store the message.
+
+**A target that answers early keeps its later errors to itself.** That is a target with response mode "On receipt", which reports no error of a message it stored, or "After source transformer", which reports none of its destinations or its postprocessor. For such an error `routeMessage` gives `success: true`, and a CHANNEL destination reads SENT.
+
+- The sending channel then shows no error and raises no alert, and its own sender gets no error. The target needs an alert of its own: look at each channel that receives messages from another and has one of these response modes, and add one, or set its response mode to "After destinations".
+- It was like this until 2026-11-25 for CHANNEL destinations and until 2026-12-22 for `routeMessage`. Only builds after those dates showed such an error in the sending channel.
+
+A CHANNEL destination whose target reports the error reads ERROR as before, and no queue sends it again.
 
 ## Standard upgrade (Docker)
 

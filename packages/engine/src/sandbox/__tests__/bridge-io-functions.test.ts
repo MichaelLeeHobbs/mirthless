@@ -187,8 +187,8 @@ describe('Bridge IO Functions', () => {
       expect(routeResult['response']).toBe('ACK');
     });
 
-    it('returns failure when channel not found', async () => {
-      mockRouteMessage.mockResolvedValue({ success: false });
+    it('gives the script a target that answers with an error as a result, not an exception (#582)', async () => {
+      mockRouteMessage.mockResolvedValue({ success: false, messageId: 7, error: 'recorded with an ERROR status' });
 
       const script = makeScript('return await routeMessage("Nonexistent", "data");');
       const result = await executor.execute(script, makeContext(), makeOptions());

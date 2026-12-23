@@ -56,15 +56,17 @@ describeIntegration('A send to another channel that a server stop interrupts (re
     /** Run after the wait in the target's transformer. */
     readonly then?: string;
     readonly targetStorage?: string;
+    readonly targetAnswers?: string;
   }
 
   /** A target that writes each message it delivers to the table, and a sender that hands its messages to it, both deployed once and the server stopped. */
-  async function pair({ waitsIn = 'transformer', senderQueue = 'NEVER', then = '', targetStorage = 'DEVELOPMENT' }: PairOptions = {}): Promise<Pair> {
+  async function pair({ waitsIn = 'transformer', senderQueue = 'NEVER', then = '', targetStorage = 'DEVELOPMENT', targetAnswers = 'AUTO_AFTER_DESTINATIONS' }: PairOptions = {}): Promise<Pair> {
     const common = { enabled: true, properties: { initialState: 'STARTED' }, inboundDataType: 'RAW', outboundDataType: 'RAW', responseMode: 'AUTO_AFTER_DESTINATIONS' } as const;
+    const transformer = [...(waitsIn === 'transformer' ? [WAITS_FOR_THE_LOCK] : []), then].join(' ').trim();
     const target = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
-      ...common, name: `itest-401-target-${randomUUID()}`, properties: { ...common.properties, messageStorageMode: targetStorage },
+      ...common, responseMode: targetAnswers, name: `itest-401-target-${randomUUID()}`, properties: { ...common.properties, messageStorageMode: targetStorage },
       sourceConnectorType: 'CHANNEL', sourceConnectorProperties: {},
-      ...(waitsIn === 'transformer' ? { transformers: [{ inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: `${WAITS_FOR_THE_LOCK} ${then}` }] }] } : {}),
+      ...(transformer === '' ? {} : { transformers: [{ inboundDataType: 'RAW', outboundDataType: 'RAW', steps: [{ type: 'JAVASCRIPT', script: transformer }] }] }),
       ...(waitsIn === 'postprocessor' ? { scripts: { postprocessor: WAITS_FOR_THE_LOCK } } : {}),
       destinations: [databaseDestination('Partner', 'NEVER', `INSERT INTO ${TABLE} VALUES (\${messageId}::bigint, \${content})`)],
     }), actor));
@@ -204,6 +206,36 @@ describeIntegration('A send to another channel that a server stop interrupts (re
       { message: messageId, connector: 0, status: 'ERROR' }, { message: messageId, connector: 1, status: 'ERROR' },
     ]);
     expect(unwrap(await mods.MessageService.loadContent(found.sender, messageId, 1, CONTENT_TYPE.ERROR))).toContain(`recorded message ${String(handed)}, from a send a server stop interrupted`);
+  });
+
+  const REFUSES_ALL = `ALTER TABLE ${TABLE} ADD CONSTRAINT refuses CHECK (false)`;
+
+  // Which of its two failures the target reports is read from what it stored (D-480).
+  it.each([
+    ['AUTO_BEFORE', 'its transformer', 'SENT'],
+    ['AUTO_AFTER_TRANSFORMER', 'its transformer', 'ERROR'],
+    ['AUTO_AFTER_TRANSFORMER', 'its destination', 'SENT'],
+    ['AUTO_AFTER_DESTINATIONS', 'its destination', 'ERROR'],
+  ])('reads what a send that returned would have, for a target that answers by %s and failed in %s: %s', async (targetAnswers, failsIn, status) => {
+    const found = await pair({ waitsIn: 'nowhere', senderQueue: 'ALWAYS', targetAnswers, then: failsIn === 'its transformer' ? "throw new Error('refused');" : '' });
+    await mods.pool.query(REFUSES_ALL);
+    await restart();
+    unwrap(await deployment.DeploymentService.sendMessage(found.target, 'order'));
+    const [handed] = await messagesOf(found.target);
+    await shutdown.undeployAll(engineMod.getEngine(), silent);
+    // A send that the stop ended, from the queue.
+    const { MessageService } = mods;
+    const messageId = await received(found.sender);
+    unwrap(await MessageService.updateConnectorMessageStatus(found.sender, messageId, 0, 'SENT'));
+    unwrap(await MessageService.markProcessed(found.sender, messageId));
+    unwrap(await MessageService.createConnectorMessage(found.sender, messageId, 1, 'To target', 'QUEUED'));
+    unwrap(await MessageService.storeContent(found.sender, messageId, 1, CONTENT_TYPE.SENT, 'order', 'RAW'));
+    unwrap(await MessageService.storeContent(found.sender, messageId, 1, CONTENT_TYPE.HAND_OFF, JSON.stringify({ channelId: found.target, messageId: handed!.id }), 'JSON'));
+
+    await restart();
+
+    await vi.waitFor(async () => { expect(await statusesOf(found.sender)).toContainEqual(expect.objectContaining({ connector: 1, status })); }, WAIT);
+    expect(await messagesOf(found.target)).toHaveLength(1);
   });
 
   it('hands it on again when the target\'s message is gone', { timeout: 3 * START_TIMEOUT_MS }, async () => {

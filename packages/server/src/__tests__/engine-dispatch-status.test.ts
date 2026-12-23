@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toDispatchStatus, toResponseSource, toSourceOutcome } from '../engine.js';
+import { reportedState, toDispatchStatus, toResponseSource, toSourceOutcome } from '../engine.js';
 
 const AFTER_SOURCE = ['AUTO_BEFORE', 'AUTO_AFTER_TRANSFORMER'] as const;
 const AFTER_DESTINATIONS = ['AUTO_AFTER_DESTINATIONS', 'POSTPROCESSOR', 'DESTINATION', 'NONE', 'SOMETHING_NEW'] as const;
@@ -56,6 +56,28 @@ describe('toSourceOutcome', () => {
   it('adds nothing for a delivered or filtered message', () => {
     expect(toSourceOutcome({ messageId: 7, status: 'SENT' }, 'AUTO_BEFORE')).toEqual({ messageId: 7, status: 'PROCESSED' });
     expect(toSourceOutcome({ messageId: 7, status: 'FILTERED' }, 'AUTO_BEFORE')).toEqual({ messageId: 7, status: 'FILTERED' });
+  });
+});
+
+describe('reportedState', () => {
+  const failed = { processed: true, status: 'ERROR' };
+
+  it.each(ALL_MODES)('reads the ERROR of a message whose destinations were tried as a send that returned would, under %s', (responseMode) => {
+    const returned = toDispatchStatus({ status: 'ERROR', errorStage: 'DESTINATION' }, responseMode);
+    expect(reportedState({ ...failed, routed: true, responseMode })).toEqual({ processed: true, status: returned === 'ERROR' ? 'ERROR' : 'SENT' });
+  });
+
+  it.each(ALL_MODES)('reads the ERROR of a message that reached no destination as one of its source, under %s', (responseMode) => {
+    const returned = toDispatchStatus({ status: 'ERROR', errorStage: 'SOURCE' }, responseMode);
+    expect(reportedState({ ...failed, routed: false, responseMode })).toEqual({ processed: true, status: returned === 'ERROR' ? 'ERROR' : 'SENT' });
+  });
+
+  it('keeps an ERROR when the response mode is not known', () => {
+    expect(reportedState({ ...failed, routed: true, responseMode: null })).toEqual(failed);
+  });
+
+  it.each(['SENT', 'FILTERED', 'TRANSFORMED', null])('leaves %s as it is', (status) => {
+    expect(reportedState({ processed: false, status, routed: true, responseMode: 'AUTO_BEFORE' })).toEqual({ processed: false, status });
   });
 });
 
