@@ -23,6 +23,12 @@ export interface PoolConfig {
 const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
 /** How much later the client gives up than the server, so the server's answer is the one that arrives. */
 const CLIENT_MARGIN_MS = 5_000;
+const BATCH_ROWS = 1_000;
+const CURSOR = 'galvanigraph_rows';
+/** By name, because `SET` fails for one that an older server does not have. */
+const NO_IDLE_LIMIT = "SELECT set_config(name, '0', true) FROM pg_settings WHERE name IN ('idle_in_transaction_session_timeout', 'transaction_timeout')";
+/** PostgreSQL's code for it. */
+export const SNAPSHOT_CONFLICT = '40001';
 
 export interface ConnectorConnection {
   readonly host: string;
@@ -60,6 +66,12 @@ export interface TxQuery {
   query(sql: string, params: readonly unknown[]): Promise<QueryResult>;
 }
 
+/** A transaction that first reads a result of any size. */
+export interface ReadingTx extends TxQuery {
+  /** Every row the query returns. PostgreSQL gives them in batches; MySQL's driver has no cursor, so all at once (D-518). */
+  batches(sql: string): AsyncIterable<QueryResult['rows']>;
+}
+
 export interface DatabasePool {
   create(config: PoolConfig): Promise<Result<void>>;
   query(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>>;
@@ -67,7 +79,26 @@ export interface DatabasePool {
   queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>>;
   /** Run `fn` in one transaction: committed when it resolves, rolled back when it throws. */
   transaction<T>(fn: (tx: TxQuery) => Promise<T>): Promise<Result<T>>;
+  /**
+   * As `transaction`, for work that is long between two statements. On PostgreSQL each statement sees the rows as they
+   * were at the first, and one that would change a row changed since fails with {@link SNAPSHOT_CONFLICT}.
+   */
+  readingTransaction<T>(fn: (tx: ReadingTx) => Promise<T>): Promise<Result<T>>;
   destroy(): Promise<Result<void>>;
+}
+
+/** Closed at its end, because TRUNCATE refuses a table that a cursor is open on. */
+async function* fetchAll(client: pg.PoolClient, tx: TxQuery, sql: string): AsyncGenerator<QueryResult['rows']> {
+  // The extended protocol takes one statement: of two, the cursor would read only the first.
+  const declare = { text: `DECLARE ${CURSOR} NO SCROLL CURSOR FOR ${sql}`, values: [], queryMode: 'extended' as const };
+  await client.query(declare);
+  let read = BATCH_ROWS;
+  while (read === BATCH_ROWS) {
+    const { rows } = await tx.query(`FETCH ${String(BATCH_ROWS)} FROM ${CURSOR}`, []);
+    read = rows.length;
+    if (read > 0) yield rows;
+  }
+  await tx.query(`CLOSE ${CURSOR}`, []);
 }
 
 export class ConnectionPool implements DatabasePool {
@@ -106,12 +137,19 @@ export class ConnectionPool implements DatabasePool {
     return this.runInTransaction('BEGIN', false, fn);
   }
 
+  async readingTransaction<T>(fn: (tx: ReadingTx) => Promise<T>): Promise<Result<T>> {
+    return this.runInTransaction('BEGIN ISOLATION LEVEL REPEATABLE READ', false, async (tx, client) => {
+      await tx.query(NO_IDLE_LIMIT, []);
+      return fn({ ...tx, batches: (sql) => fetchAll(client, tx, sql) });
+    });
+  }
+
   /** The extended query protocol takes one statement, so `COMMIT; DELETE FROM t` cannot end the read-only transaction. */
   async queryReadOnly(sql: string, params: readonly unknown[]): Promise<Result<QueryResult>> {
     return this.runInTransaction('BEGIN READ ONLY', true, (tx) => tx.query(sql, params));
   }
 
-  private async runInTransaction<T>(begin: string, extended: boolean, fn: (tx: TxQuery) => Promise<T>): Promise<Result<T>> {
+  private async runInTransaction<T>(begin: string, extended: boolean, fn: (tx: TxQuery, client: pg.PoolClient) => Promise<T>): Promise<Result<T>> {
     return tryCatch(async () => {
       if (!this.pool) {
         throw new Error('Pool not initialized — call create() first');
@@ -126,7 +164,7 @@ export class ConnectionPool implements DatabasePool {
       let broken = false;
       try {
         await client.query(begin);
-        const value = await fn(tx);
+        const value = await fn(tx, client);
         await client.query('COMMIT');
         return value;
       } catch (err) {

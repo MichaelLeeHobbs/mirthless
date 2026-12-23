@@ -54,7 +54,7 @@ Six parallel source-reading passes diffed each connector's full option surface. 
 | Multi-vendor target DB | 6 built-in drivers + Custom JDBC | **Postgres only** (`pg`) | 🔴 |
 | JavaScript mode (`useScript`) both R+D | Yes | **Not supported** | 🔴 |
 | SQL mode (receiver + dispatcher) | Yes | Yes | 🟢 |
-| Select-then-update polling | `updateMode` NEVER/ONCE/EACH | NEVER/ALWAYS/ON_SUCCESS | 🟢 |
+| Select-then-update polling | `updateMode` NEVER/ONCE/EACH | NEVER/ONCE/ALWAYS/ON_SUCCESS | 🟢 |
 | Update-**once** (aggregate post-SQL) | Yes (ONCE) | Per-row only | 🟡 |
 | Aggregate results into one message | Yes (`<results>` XML) | **No** (one msg/row) | 🟡 |
 | Cache results | Yes | **No** | 🟡 |

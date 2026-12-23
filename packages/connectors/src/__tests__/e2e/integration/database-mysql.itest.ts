@@ -219,6 +219,30 @@ describeMysql('DATABASE on a real MySQL', () => {
     expect(second.rows.map((row) => row['id'])).toEqual([2]);
   });
 
+it('sends all rows before the statement that marks them once per poll, and marks none after a stop in mid-poll (#775)', async () => {
+    await sql(`DELETE FROM ${TABLE}`);
+    await sql(`INSERT INTO ${TABLE} (id) WITH RECURSIVE n (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 900) SELECT id FROM n`);
+    await sql(`INSERT INTO ${TABLE} (id) SELECT id + 900 FROM ${TABLE} WHERE id <= 600`);
+    const once = { selectQuery: `SELECT id FROM ${TABLE} WHERE done = 0 ORDER BY id`, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE done = 0`, updateMode: 'ONCE' as const };
+    const reached = gate();
+    const stopped = gate();
+    const first = await start(once, async (row) => {
+      if (row['id'] !== 1200) return;
+      reached.open();
+      await stopped.opened;
+    });
+    await reached.opened;
+    const stop = first.receiver.onStop();
+    stopped.open();
+    await stop;
+    expect(first.rows).toHaveLength(1200);
+    expect(await doneIds()).toEqual([]);
+
+    const second = await start(once);
+    await expect.poll(async () => (await doneIds()).length).toBe(1500);
+    expect(second.rows).toHaveLength(1500);
+  });
+
   describe('when the server ends a connection', () => {
     const ID = 'SELECT CONNECTION_ID() AS id';
 

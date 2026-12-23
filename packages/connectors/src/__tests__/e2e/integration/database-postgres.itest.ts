@@ -193,6 +193,63 @@ describeDb('DATABASE source (real PostgreSQL)', () => {
     }
   });
 
+describe('that marks once per poll (#775)', () => {
+    const once = { selectQuery: `SELECT id, name FROM ${TABLE} WHERE NOT done ORDER BY id`, updateQuery: `UPDATE ${TABLE} SET done = true WHERE NOT done`, updateMode: 'ONCE' as const };
+
+    beforeEach(async () => {
+      await sql(`CREATE TABLE ${TABLE} (id int PRIMARY KEY, name text, done boolean NOT NULL DEFAULT false)`);
+      await sql(`INSERT INTO ${TABLE} (id, name) SELECT n, 'row ' || n FROM generate_series(1, 1500) AS n`);
+    });
+
+    it('sends all rows before it marks them, and marks none that came or changed meanwhile without sending it', async () => {
+      const source = await start(once, async (row) => {
+        if (row['id'] !== 1200 || row['name'] !== 'row 1200') return;
+        await sql(`INSERT INTO ${TABLE} (id, name) VALUES (2000, 'new')`);
+        await sql(`UPDATE ${TABLE} SET name = 'changed' WHERE id = 1`);
+      });
+
+      await expect.poll(async () => (await doneIds()).length).toBe(1501);
+      expect(source.rows).toHaveLength(1502);
+      expect(source.rows.slice(1500)).toEqual([{ id: 1, name: 'changed' }, { id: 2000, name: 'new' }]);
+      expect(source.log.errors).toEqual([]);
+    });
+
+    it('is not cut off by a server that ends idle transactions', async () => {
+      const name = 'itest_db_once';
+      await sql(`DROP DATABASE IF EXISTS ${name}`);
+      await sql(`CREATE DATABASE ${name}`);
+      const other = { ...requireDb(), database: name };
+      const direct = new ConnectionPool();
+      try {
+        await sql(`ALTER DATABASE ${name} SET idle_in_transaction_session_timeout = '100ms'`);
+        const created = await direct.create(other);
+        if (!created.ok) throw created.error;
+        await direct.query('CREATE TABLE t (id int, done boolean NOT NULL DEFAULT false)', []);
+        await direct.query('INSERT INTO t (id) VALUES (1)', []);
+        const slow = gate();
+        const source = await startSource(other, { selectQuery: 'SELECT id FROM t WHERE NOT done', updateQuery: 'UPDATE t SET done = true', updateMode: 'ONCE' }, () => slow.opened);
+        sources.push(source);
+        await expect.poll(() => source.rows.length).toBe(1);
+        // Longer than the server lets a transaction idle.
+        await direct.query('SELECT pg_sleep(0.5)', []);
+        slow.open();
+        await expect.poll(async () => { const r = await direct.query('SELECT done FROM t', []); return r.ok ? r.value.rows : r.error; }).toEqual([{ done: true }]);
+        expect(source.log.errors).toEqual([]);
+        await stopSource(source);
+      } finally {
+        await direct.destroy();
+        await sql(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      }
+    });
+
+    it('refuses two statements in the query, of which a cursor would read only the first', async () => {
+      const source = await start({ ...once, selectQuery: `SELECT 1 AS id; SELECT id FROM ${TABLE}` });
+      await expect.poll(() => source.log.errors.length).toBeGreaterThan(0);
+      expect(source.rows).toEqual([]);
+      expect(await doneIds()).toEqual([]);
+    });
+  });
+
   describe('when the server ends a connection', () => {
     let lossy: ConnectionPool;
 
