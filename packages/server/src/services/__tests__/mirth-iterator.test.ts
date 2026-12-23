@@ -138,6 +138,8 @@ describe('the Mapper steps in a Mirth Iterator', () => {
     ['the default for a repetition that is not there', steps("msg['OBX']", 'i', mapper('v', "msg['OBX'][i]['OBX.5'][1]['OBX.5.1'].toString()", "'one'")), { v: ['one', '14', 'one'] }],
     ['in one list, in the order they run, for an Iterator in an Iterator', steps("msg['OBX']", 'i', steps("msg['OBX'][i]['OBX.5']", 'j', mapper('v', "i + '/' + j + '=' + msg['OBX'][i]['OBX.5'][j]['OBX.5.1'].toString()"))), { v: ['0/0=4', '1/0=13.5', '1/1=14', '2/0='] }],
     ['in one list for two names that Mirth writes alike', steps("msg['PID']['PID.3']", 'i', mapper('a-b', "'x'"), mapper('ab', 'i')), { 'a-b': ['x', 0, 'x', 1], ab: ['x', 0, 'x', 1] }],
+    ['from the steps between two others in their place', steps("msg['PID']['PID.3']", 'i', mapper('v', "'a'"), script("_v.push('b');"), mapper('v', "'c'")), { v: ['a', 'b', 'c', 'a', 'b', 'c'] }],
+    ['of an element that a text numbers', steps("msg['l']['1']['q']", 'i', mapper('v', "msg['l']['1']['q'][i].toString()"), mapper('s', "msg['l']['1']['s'].toString()")), { v: ['2', '3'], s: ['B', 'B'] }, { type: 'XML', message: XML_LIST }],
     ['not those of a disabled step', steps("msg['OBX']", 'i', { ...mapper('v', VALUE), enabled: false }, mapper('c', CODE)), { c: ['WBC', 'HGB', 'NOTE'] }],
     ['those of a JSON list', steps("msg['l']", 'i', mapper('v', "msg['l'][i]['s']"), steps("msg.l[i].q", 'j', mapper('q', 'msg.l[i].q[j]'))), { v: ['A', 'B'], q: [1, 2, 3] }, { type: 'JSON', message: JSON_LIST }],
     ['none of a JSON list that is not there', steps("msg['zz']", 'i', mapper('v', "msg['zz'][i]['s']")), { v: [] }, { type: 'JSON', message: JSON_LIST }],
@@ -179,6 +181,12 @@ describe('a Mirth Iterator step that fails the message in Mirth', () => {
     ['goes through a list below a name that is not there', steps("msg['zz']['y']", 'i', mapper('v', 'i')), 'undefined', { type: 'JSON', message: '{}' }],
     ['has a default value that names what is not there', steps("msg['OBX']", 'i', mapper('v', "'x'", "msg['OBX'][i]['OBX.5'][1]['OBX.5.1'].toString()")), 'The message has not all that'],
     ['leaves a repetition out', steps("msg['OBX']", 'i', steps("msg['OBX'][i]['OBX.5']", 'j', builder("tmp['OBX'][j]['OBX.1'][i]['OBX.1.1']", "'x'"))), 'the field has too few repetitions before it', { template: TEMPLATE }],
+    ['leaves a segment out', steps("msg['OBX']", 'i', builder("tmp['NTE'][i]['NTE.1']['NTE.1.1']", "'x'"), steps("msg['PID']['PID.3']", 'j', { ...builder("tmp['NTE'][j]['NTE.1']['NTE.1.1']", "'x'"), enabled: false }), script("tmp = parseHL7('" + MSH.replace(/\\/g, '\\\\') + "');")), 'the message has too few NTE before it', { template: TEMPLATE }],
+    ['does not say which of several segments', steps("msg['PID']['PID.3']", 'i', builder("tmp['OBX']['OBX.5'][i]['OBX.5.1']", "'x'")), 'the message has more than one OBX, and it does not say which', { template: HL7 }],
+    ['sets a segment that is not there by a number', steps("msg['PID']['PID.3']", 'i', builder("tmp['OBX'][3]['OBX.5'][i]['OBX.5.1']", "'x'")), 'the message has no OBX[3]', { template: HL7 }],
+    ['does not say which of several repetitions', steps("msg['OBX']", 'i', builder("tmp['OBX'][i]['OBX.5']['OBX.5.1']", "'x'")), 'the field repeats, and it does not say which repetition', { template: HL7 }],
+    ['leaves a row out', steps("msg['row']", 'i', builder("tmp['row'][i]['column1']", "'x'"), script('tmp.length = 0;')), 'the message has too few rows before it', { type: 'DELIMITED', message: 'a,b\nc,d', template: 'x,y' }],
+    ['numbers the root of an XML message past the first', steps("msg['l']", 'i', builder("tmp[i]['n']", "msg['l'][i]['s'].toString()")), 'the message has no element with that number', { type: 'XML', message: XML_LIST, template: '<t/>' }],
     ['sets a repetition that is not there by a number', steps("msg['OBX']", 'i', builder("tmp['OBX'][i]['OBX.1'][0]['OBX.1.1']", "'x'")), 'the field has no repetition 1', { template: TEMPLATE }],
     ['sets a name of a list, which Mirth sends without it', steps("msg['l']", 'i', builder("tmp['x']['y']", "'v'")), 'what holds it is a list', { type: 'JSON', message: JSON_LIST, template: '{"x":[]}' }],
     ['sets a name of a text, which Mirth sends without it', steps("msg['l']", 'i', builder("tmp['x'][i]['y']", "'v'")), 'what is above it is no object', { type: 'JSON', message: JSON_LIST, template: '{"x":"text"}' }],
@@ -217,6 +225,15 @@ describe('a Mirth Iterator rule', () => {
     expect(await accepts(element)).toBe(expected);
   });
 
+  // Mirth writes no parentheses around a comparison, so an `||` in the field or a value groups with the next comparison.
+  it.each<[string, string, readonly string[], boolean]>([
+    ['the field is the one or the other', `${CODE} || msg['OBX'][i]['OBX.3']['OBX.3.2'].toString()`, ["'WBC'", "'HGB'"], true],
+    ['a value is the one or the other', CODE, ["'' || 'WBC'", "'HGB'"], true],
+    ['the field in parentheses is the one or the other', `(${CODE} || msg['OBX'][i]['OBX.3']['OBX.3.2'].toString())`, ["'WBC'", "'HGB'"], false],
+  ])('compares as Mirth does when %s', async (_what, field, values, expected) => {
+    expect(await accepts(over({}, rule(field, 'NOT_EQUAL', ...values)), { message: `${MSH}\rOBX|1|NM|^WBC||4` })).toBe(expected);
+  });
+
   it('runs its scripts for the rest too, unless it stops at the first that decides', async () => {
     const counting = scriptRule("$c('n', i); return i == 0;");
     const updates = async (early: boolean): Promise<unknown> => {
@@ -248,7 +265,8 @@ describe('a Mirth Iterator that GalvaniGraph cannot run', () => {
     ['goes through tmp without a template', steps("tmp['OBX']", 'i'), 'which is empty in Mirth without an outbound template'],
     ['goes through a message that is text', steps('msg', 'i'), 'the message has no lists here', 'RAW'],
     ['has no name for its variable', steps("msg['OBX']", 'a b'), 'its index variable "a b" is no name for a variable'],
-    ['has a variable that means something else here', steps("msg['OBX']", 'value'), 'its index variable is value, which has another meaning here'],
+    ['sets tmp without a template', steps("msg['OBX']", 'i', builder("tmp['OBX'][i]['OBX.3']['OBX.3.1']", CODE)), 'its target reads tmp, which is empty in Mirth without an outbound template'],
+    ['sets a field of a message that is text', steps("$s", 'i', builder("msg['x']", "'v'")), 'what it goes through', 'RAW'],
     ['has the variable of the Iterator around it, which never ends in Mirth', steps("msg['OBX']", 'i', steps("msg['OBX'][i]['OBX.5']", 'i')), 'its step "Each" (Iterator): its index variable i is that of the Iterator around it too'],
     ['has a step with a function GalvaniGraph does not have', steps("msg['OBX']", 'i', mapper('v', 'DateUtil.now()')), 'its step "v" (Mapper): its mapping uses DateUtil'],
     ['sets the delimiters of a message', steps("msg['OBX']", 'i', builder("msg['MSH'][i]['MSH.2']", "'x'")), 'its step "Set" (Message Builder): its target is'],
@@ -258,6 +276,14 @@ describe('a Mirth Iterator that GalvaniGraph cannot run', () => {
     expect(channelOf(result).enabled).toBe(false);
     expect(reasons(result)).toEqual([expect.stringContaining(step)]);
     expect(reasons(result)[0]).toContain(why);
+  });
+
+  it.each([
+    'msg', 'tmp', 'value', 'otherwise', 'levels', 'at', 'depth', 'key', 'next', 'matched', 'parent', 'String', 'Object', 'Array', 'Number', 'Error', 'RegExp', 'parseInt', '$c', 'channelMap',
+  ])('holds the channel when the index variable is %s, which its scripts use', (name) => {
+    const result = convert({ step: steps("msg['OBX']", name), rule: rules("msg['OBX']", name, {}) });
+    expect(reasons(result)).toEqual([expect.stringContaining('source filter'), expect.stringContaining('source transformer')]);
+    for (const why of reasons(result)) expect(why).toContain(`its index variable is ${name}, which has another meaning here`);
   });
 
   it.each<[string, Element, string]>([
@@ -315,8 +341,33 @@ describe('the script of a Mirth Iterator', () => {
     expect(channelOf(result).destinations[0]?.responseTransformer).toContain("for (var i = 0; i < msg.getSegmentCount('ERR'); i++) {");
   });
 
-  it('that someone wrote is looked through for what decides about the delivery', () => {
-    const result = convert({}, { response: steps("msg['ERR']", 'i', script('responseStatus = SENT;')) });
-    expect(reasons(result)).toEqual([expect.stringContaining('uses responseStatus')]);
+  it('is looked through for what decides about the delivery only where someone wrote it', () => {
+    const response = (text: string): Element => steps("msg['ERR']", 'i', script(text), builder("msg['ERR'][i]['ERR.3']['ERR.3.1']", "'x'"));
+    expect(reasons(convert({}, { response: response('responseStatus = SENT;') }))).toEqual([expect.stringContaining('uses responseStatus')]);
+    expect(reasons(convert({}, { response: response("$c('n', i);") }))).toEqual([]);
+  });
+
+  const constructs = 'Mirth-only constructs';
+  const own = (text: string): Element => steps("msg['OBX']", 'i', script(text), builder("tmp['OBX'][i]['OBX.3']['OBX.3.1']", CODE));
+  it.each<[string, MirthConvertResult]>([
+    ['a step', convert({ step: own("$c('n', i);"), template: TEMPLATE })],
+    ['a step that a disabled Iterator in it has a script of', convert({ step: steps("msg['OBX']", 'i', { ...steps("msg['l']", 'j', script("msg['PID']")), enabled: false }) })],
+    ['a rule', convert({ rule: rules("msg['OBX']", 'i', {}, rule("msg['OBX'][i]['OBX.5'][1]['OBX.5.1'].toString()", 'EXISTS')) })],
+    ['a response transformer', convert({}, { response: steps("msg['ERR']", 'i', builder("msg['ERR'][i]['ERR.3']['ERR.3.1']", "'x'")) })],
+  ])('is not said to use Mirth-only constructs for what the errors of %s name', (_what, { warnings }) => {
+    expect(warnings.join('\n')).not.toContain(constructs);
+  });
+
+  it.each<[string, MirthConvertResult]>([
+    ['step', convert({ step: own("var a = msg['PID']['PID.3'];"), template: TEMPLATE })],
+    ['rule', convert({ rule: rules("msg['OBX']", 'i', {}, scriptRule("return msg['PID']['PID.3'] == i;")) })],
+    ['response transformer', convert({}, { response: steps("msg['ERR']", 'i', script("var a = msg['PID']['PID.3'];")) })],
+  ])('is said to use those in a script someone wrote in a %s', (_what, { warnings }) => {
+    expect(warnings.join('\n')).toContain(constructs);
+  });
+
+  it('is not said to read the rows of a Delimited message as Mirth does', () => {
+    const step = steps("msg['row']", 'i', builder("msg['row'][i]['column1']", "'x'"));
+    expect(convert({ step, type: 'DELIMITED' }).warnings.join('\n')).not.toContain('read msg[0].column');
   });
 });

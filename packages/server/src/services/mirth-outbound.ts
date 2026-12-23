@@ -100,10 +100,10 @@ export function conversionHold(source: Record<string, unknown> | null, destinati
 }
 
 /** Mirth sends `tmp` whatever a step returns. */
-export function returnWarnings({ outboundTemplate, steps }: ChannelExportEntry['transformers'][number], generated: ReadonlySet<unknown>, channelName: string): string[] {
+export function returnWarnings({ outboundTemplate, steps }: ChannelExportEntry['transformers'][number], generated: ReadonlyMap<unknown, string>, channelName: string): string[] {
   if (outboundTemplate === null) return [];
   return steps
-    .filter((step) => step.enabled && !generated.has(step) && /\breturn\b[ \t]*[^\s;}]/.test(step.script ?? ''))
+    .filter((step) => step.enabled && /\breturn\b[ \t]*[^\s;}]/.test(generated.get(step) ?? step.script ?? ''))
     .map(({ name }) => `Channel "${channelName}": the step "${name ?? ''}" returns a value, which GalvaniGraph sends in place of the outbound template and Mirth ignores; write "return;" there, unless it is in a function of the step`);
 }
 

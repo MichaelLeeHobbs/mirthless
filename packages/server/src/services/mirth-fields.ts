@@ -118,9 +118,16 @@ function dotted(parts: readonly Part[]): string | null {
   return parts.some((part) => part === '' || isLoopIndex(part) || String(part).includes('.')) ? null : parts.join('.');
 }
 
+/** E4X takes a text that is a number, as in `['l']['1']`, for the number. */
+function xmlName(part: Part): Part {
+  if (typeof part !== 'string') return part;
+  if (/^(?:0|[1-9]\d*)$/.test(part)) return Number(part);
+  return part.startsWith('@') ? `@_${part.slice(1)}` : part;
+}
+
 /** From the root down, as the names are here; null for one with a namespace or a wildcard. */
 export function xmlNames(parts: readonly Part[]): readonly Part[] | null {
-  const names = parts.map((part) => (typeof part === 'string' && part.startsWith('@') ? `@_${part.slice(1)}` : part));
+  const names = parts.map(xmlName);
   return names.some((name) => typeof name === 'string' && /[:*]/.test(name)) ? null : ['*', ...names];
 }
 

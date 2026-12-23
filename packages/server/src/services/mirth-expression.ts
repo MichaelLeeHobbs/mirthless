@@ -68,6 +68,8 @@ const PREFIXES: ReadonlySet<string> = new Set(['!', '-', '+']);
 /** A Java string is never `===` to text in Rhino, and always true, the empty one too. */
 const WRONG_FOR_JAVA: ReadonlySet<string> = new Set(['===', '!==', '&&', '||', '?', '!']);
 const CONDITIONAL: ReadonlySet<string> = new Set(['&&', '||', '?']);
+/** Whose fields a loop can number. */
+const NUMBERED: ReadonlySet<MessageView['kind']> = new Set(['hl7', 'xml', 'object', 'rows']);
 
 const MAP_SHORTCUTS: Readonly<Record<string, string>> = {
   $: '$', $c: '$c', $co: '$co', $g: '$g', $gc: '$gc', $r: '$r', $s: '$s', $cfg: '$cfg',
@@ -85,6 +87,11 @@ const MIRTH_SOURCE_NAMES: ReadonlySet<string> = new Set([
 
 function isLookup(name: string): boolean {
   return Object.hasOwn(MAP_SHORTCUTS, name) || Object.hasOwn(MAP_OBJECTS, name);
+}
+
+/** Whether an expression has a meaning of its own for the name. */
+export function isKnownName(name: string): boolean {
+  return isLookup(name) || Object.hasOwn(FUNCTIONS, name) || CONSTANTS.has(name);
 }
 
 function isMirthSource(shortcut: string, variable: string): boolean {
@@ -138,7 +145,7 @@ class ExpressionReader {
     if (length !== this.tokens.length) return `is ${this.source}, which is not only a field`;
     const view = this.views[message];
     // Inside an Iterator, Mirth makes the objects above a field of JSON too.
-    if (parts.some(isLoopIndex) || (this.loops.length > 0 && view.kind === 'object')) return { message, path: null, isOnlyRow: false, loopParts: parts };
+    if (NUMBERED.has(view.kind) && (parts.some(isLoopIndex) || (this.loops.length > 0 && view.kind === 'object'))) return { message, path: null, isOnlyRow: false, loopParts: parts };
     const target = fieldTarget(view, parts, this.source);
     return typeof target === 'string' ? target : { message, loopParts: null, ...target };
   }
@@ -412,6 +419,20 @@ export function convertList(expression: string, variable: string, views: Message
   const source = withoutSemicolon(expression);
   const tokens = tokenize(source);
   return typeof tokens === 'string' ? tokens : new ExpressionReader(tokens, source, views, 'throw').list(variable);
+}
+
+/** Whether an expression has an `&&`, `||` or `?` outside of parentheses, which groups with what is written beside it. */
+export function isConditional(expression: string): boolean {
+  const tokens = tokenize(expression);
+  if (typeof tokens === 'string') return false;
+  let depth = 0;
+  for (const { type, text } of tokens) {
+    if (type !== 'punctuation') continue;
+    if (text === '(' || text === '[') depth += 1;
+    if (text === ')' || text === ']') depth -= 1;
+    if (depth === 0 && CONDITIONAL.has(text)) return true;
+  }
+  return false;
 }
 
 export function convertExpression(expression: string, views: MessageViews, onMissing: OnMissing = 'empty'): ConvertedExpression {

@@ -40,7 +40,8 @@ function hl7Write(parts: readonly Part[], place: Place): string | null {
 function xmlWrite(parts: readonly Part[], place: Place): string | null {
   const levels = levelsOf(xmlNames(parts) ?? []) ?? [];
   if (levels.length < 2) return null;
-  return xmlAssignment(levels.map(({ name, index }) => ({ name, ...(isLoopIndex(index) ? { index: index.variable, adds: true } : { index: index === null ? null : String(index) }) })), place);
+  // A second root would be no XML.
+  return xmlAssignment(levels.map(({ name, index }, depth) => ({ name, ...(isLoopIndex(index) ? { index: index.variable, adds: depth > 0 } : { index: index === null ? null : String(index) }) })), place);
 }
 
 function keyText(part: Part): string {

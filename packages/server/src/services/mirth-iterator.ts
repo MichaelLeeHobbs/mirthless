@@ -1,7 +1,7 @@
 // Mirth's Iterator steps and rules (#800), each as one script with a loop (D-523): the same as `IteratorProperties.getScript` makes of what is in it.
 
 import { putInMap } from '@galvanigraph/engine';
-import { convertExpression, convertList, type IteratedList, type MessageViews } from './mirth-expression.js';
+import { convertExpression, convertList, isConditional, isKnownName, type IteratedList, type MessageViews } from './mirth-expression.js';
 import { childElements, linesAfter, ruleType, stepType, type ScriptElement } from './mirth-elements.js';
 import { mapperValue, settingsText, stepScript } from './mirth-mapper.js';
 import { convertMessageBuilder, type BuilderContext } from './mirth-message-builder.js';
@@ -9,7 +9,9 @@ import { RULE_BUILDER_CONDITION, ruleComparisons } from './mirth-rules.js';
 import { getBoolean, getNestedRecord, getString, stringList } from './mirth-xml.js';
 
 /** The names that the scripts of an import have of their own. */
-const TAKEN: ReadonlySet<string> = new Set(['msg', 'tmp', 'value', 'otherwise', 'levels', 'at', 'depth', 'key', 'next', 'matched']);
+const TAKEN: ReadonlySet<string> = new Set([
+  'msg', 'tmp', 'value', 'otherwise', 'levels', 'at', 'depth', 'key', 'next', 'matched', 'parent', 'String', 'Object', 'Array', 'Number', 'Error', 'RegExp',
+]);
 
 interface Child {
   readonly element: ScriptElement;
@@ -41,7 +43,7 @@ function isEnabled({ node }: ScriptElement): boolean {
 
 function variableProblem(variable: string, views: MessageViews): string | null {
   if (!/^[A-Za-z_$][\w$]*$/.test(variable)) return `its index variable "${variable}" is no name for a variable`;
-  if (TAKEN.has(variable)) return `its index variable is ${variable}, which has another meaning here`;
+  if (TAKEN.has(variable) || isKnownName(variable)) return `its index variable is ${variable}, which has another meaning here`;
   return views.loops?.some((loop) => loop.variable === variable) === true ? `its index variable ${variable} is that of the Iterator around it too` : null;
 }
 
@@ -119,7 +121,9 @@ function ruleBuilderTest(node: Record<string, unknown>, views: MessageViews): { 
   if (!Object.hasOwn(RULE_BUILDER_CONDITION, condition)) return `it has the unknown condition "${condition}"`;
   const { tests, join } = ruleComparisons(field, condition, stringList(node['values']));
   const converted: string[] = [];
-  for (const test of tests) {
+  // Mirth puts no parentheses around a comparison.
+  const groups = tests.some(isConditional) ? [tests.join(` ${join} `)] : tests;
+  for (const test of groups) {
     const result = convertExpression(test, views, 'throw');
     if (result.kind === 'refused') return `its comparison ${result.why}`;
     if (result.kind !== 'text') converted.push(`(${result.script})`);
@@ -176,20 +180,21 @@ interface Below {
 }
 
 /** All that is in an Iterator, however deep, in the order it runs. */
-function elementsBelow(node: Record<string, unknown>): readonly Below[] {
+function elementsBelow(node: Record<string, unknown>, childrenOf = childElements): readonly Below[] {
   const found: Below[] = [];
-  const pending: Below[] = reversed(childElements(node).map((element) => ({ element, depth: 1 })));
+  const pending: Below[] = reversed(childrenOf(node).map((element) => ({ element, depth: 1 })));
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     const { depth } = next;
     found.push(next);
-    pending.push(...reversed(childElements(next.element.node).map((element) => ({ element, depth: depth + 1 }))));
+    pending.push(...reversed(childrenOf(next.element.node).map((element) => ({ element, depth: depth + 1 }))));
   }
   return found;
 }
 
-/** Whether a script that someone wrote runs in it. */
-export function hasOwnScript(node: Record<string, unknown>): boolean {
-  return elementsBelow(node).some(({ element }) => element.className?.startsWith('JavaScript') === true && isEnabled(element));
+/** The scripts someone wrote that run in it. */
+export function ownScripts(node: Record<string, unknown>): string {
+  return elementsBelow(node, (parent) => childElements(parent).filter(isEnabled))
+    .flatMap(({ element }) => (element.className?.startsWith('JavaScript') === true ? [getString(element.node, 'script') ?? ''] : [])).join('\n');
 }
 
 function iteratorSettings(node: Record<string, unknown>): string {

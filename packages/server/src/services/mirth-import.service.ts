@@ -36,7 +36,7 @@ import { conversionHold, dataTypes, mirthDataType, returnWarnings, templateHold,
 import { referenceNames, referenceWarnings, renameReferences } from './mirth-references.js';
 import { RESPONDS_ON_RECEIPT, destinationRunHolds, destinationRunWarnings, queueThreads, runWarnings, splitsBatches, storageHolds, storageSettings } from './mirth-running.js';
 import {
-  filterOf, iteratorRule, unrunnableStepWarnings, responseTransformer, responseTransformerWarnings, transforms, transformerSteps,
+  filterOf, iteratorRule, unrunnableStepWarnings, responseTransformer, responseTransformerWarnings, transforms, transformerSteps, type ConvertedSteps,
 } from './mirth-steps.js';
 import { ruleType, scriptElements } from './mirth-elements.js';
 import { RULE_BUILDER_CONDITION, ruleComparisons } from './mirth-rules.js';
@@ -310,7 +310,8 @@ function convertChannel(
     warnings.push(`Channel "${name}": its Database Reader rows arrive as JSON objects here (Mirth: ${mirthInbound}); read columns as msg.column`);
   }
 
-  const destinations = convertDestinations(mirthChannel, { channelName: name, inboundDataType, warnings });
+  const ownText = new Map<string, string>();
+  const destinations = convertDestinations(mirthChannel, { channelName: name, inboundDataType, warnings, ownText });
   const response = mapResponseVariable(sourceConnector, destinations, name, warnings);
   const sourceConnectorProperties = withSourceResponseMode(sourceConnectorResult, response.responseMode);
   const props = isPlainObject(mirthChannel['properties'])
@@ -324,7 +325,9 @@ function convertChannel(
   ];
   const received = { dataType: inboundDataType, rows: sourceConnectorResult.type === 'DATABASE' };
   const { transformers, holds: stepHolds, routed, generated } = convertTransformers(mirthChannel, received);
-  const { filters, holds: ruleHolds } = convertFilters(mirthChannel, { received, routed }, { channelName: name, warnings });
+  const { filters, holds: ruleHolds } = convertFilters(mirthChannel, { received, routed }, { channelName: name, warnings, ownText });
+  generated.forEach((own, { script }) => ownText.set(script ?? '', own));
+  const read = (scripts: readonly string[]): readonly string[] => scripts.map((script) => ownText.get(script) ?? script);
   const allHolds = [...disabling, ...ruleHolds, ...stepHolds, ...refusals.filter((why) => why !== null)];
   const holds = channelEnabled(mirthChannel) ? allHolds : [];
   const enabled = channelEnabled(mirthChannel) && holds.length === 0;
@@ -360,8 +363,9 @@ function convertChannel(
   warnings.push(...runWarnings(mirthChannel, destinationConnectorsById(mirthChannel).map(([, dest]) => dest), name));
   warnings.push(...transformers.flatMap((t) => unrunnableStepWarnings(t, (t.metaDataId ?? null) === null ? inboundDataType : routed.dataType, name)));
   warnings.push(...transformers.flatMap((t) => returnWarnings(t, generated, name)));
-  warnings.push(...delimitedWarnings(entry));
-  const scriptWarning = mirthOnlyWarning(`Channel "${name}": its scripts use`, channelScripts(entry));
+  const written = read(channelScripts(entry));
+  warnings.push(...delimitedWarnings(entry, written));
+  const scriptWarning = mirthOnlyWarning(`Channel "${name}": its scripts use`, written);
   if (scriptWarning) warnings.push(scriptWarning);
   if (holds.length > 0) {
     warnings.push(`Channel "${name}": imported disabled because${reasonList(holds)}Enable it once you have decided how it should run here.`);
@@ -1281,6 +1285,7 @@ function convertDestination(dest: Record<string, unknown>, idx: number, context:
   warnings.push(...referenceWarnings({ type, direction: 'destination', label, properties }, channelName));
   warnings.push(...[...queueWarnings(type, queue), ...destinationRunWarnings(dest)].map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
   const response = responseTransformer(dest, context.inboundDataType);
+  if (response.script !== null) context.ownText.set(response.script, response.own);
   warnings.push(...responseTransformerWarnings(response, {
     channelName, destination: name, dataType: context.inboundDataType,
   }));
@@ -1404,6 +1409,8 @@ function extractDataType(
 interface WarningSink {
   readonly channelName: string;
   readonly warnings: string[];
+  /** By each script the import wrote, what in it someone wrote: the rest is no script to rewrite. */
+  readonly ownText: Map<string, string>;
 }
 
 type MessageReading = Omit<StepReading, 'of'>;
@@ -1467,7 +1474,8 @@ function extractFilterFromConnector(
       values: stringList(rule['values']),
     };
     if (base.type === 'ITERATOR') {
-      const { script, refused: why } = iteratorRule(rule, getNestedRecord(connector, 'transformer') ?? {}, reading);
+      const { script, own, refused: why } = iteratorRule(rule, getNestedRecord(connector, 'transformer') ?? {}, reading);
+      sink.ownText.set(script, own);
       if (why !== null && base.enabled) refused.push(why);
       return { ...base, type: 'JAVASCRIPT', script };
     }
@@ -1553,19 +1561,17 @@ interface ConvertedTransformers {
   readonly holds: readonly string[];
   /** What destinations read. */
   readonly routed: MessageReading;
-  /** The steps whose script the import wrote. */
-  readonly generated: ReadonlySet<unknown>;
+  readonly generated: ConvertedSteps['generated'];
 }
 
 function convertTransformers(mirthChannel: Record<string, unknown>, channel: MessageReading): ConvertedTransformers {
   const transformers: ChannelExportEntry['transformers'] = [];
   const holds: string[] = [];
-  const generated = new Set<unknown>();
   const source = extractTransformerFromConnector(mirthChannel['sourceConnector'], null, { ...channel, of: 'source' }, SOURCE_TRANSFORMER);
+  const generated = new Map(source?.generated);
   if (source) {
     transformers.push({ ...source.transformer, inboundDataType: channel.dataType });
     holds.push(...source.holds);
-    source.generated.forEach((step) => generated.add(step));
   }
   // A Database Reader's rows end where a template makes another message of them.
   const routed = source && source.transformer.outboundTemplate !== null ? { dataType: source.transformer.outboundDataType, rows: false } : channel;
@@ -1573,7 +1579,7 @@ function convertTransformers(mirthChannel: Record<string, unknown>, channel: Mes
     const found = extractTransformerFromConnector(conn, metaDataId, { ...routed, of: 'destination' }, `the transformer of "${getString(conn, 'name') ?? ''}"`);
     if (!found) continue;
     transformers.push(found.transformer);
-    found.generated.forEach((step) => generated.add(step));
+    found.generated.forEach((own, step) => generated.set(step, own));
     if (getBoolean(conn, 'enabled', true)) holds.push(...found.holds);
   }
   return { transformers, holds, routed, generated };
@@ -1584,7 +1590,7 @@ function extractTransformerFromConnector(
   metaDataId: number | null,
   reading: StepReading,
   whose: string,
-): { readonly transformer: ChannelExportEntry['transformers'][number]; readonly holds: readonly string[]; readonly generated: ReadonlySet<unknown> } | null {
+): { readonly transformer: ChannelExportEntry['transformers'][number]; readonly holds: readonly string[]; readonly generated: ConvertedSteps['generated'] } | null {
   if (!isPlainObject(connector)) return null;
 
   const transformer = connector['transformer'];
@@ -1651,12 +1657,13 @@ function withDelimitedOptions(props: Record<string, unknown>, dataType: string):
 /** Mirth's XML view of a Delimited message: `msg['row']` or `msg.row`. */
 const MIRTH_ROW_ACCESS = /\bmsg\s*(?:\[\s*['"]row['"]\s*\]|\.row\b)/;
 
-function delimitedWarnings(entry: ChannelExportEntry): string[] {
+/** `written` is what someone wrote in its scripts. */
+function delimitedWarnings(entry: ChannelExportEntry, written: readonly string[]): string[] {
   const channelName = entry.name;
   const transformer = entry.transformers.find((t) => (t.metaDataId ?? null) === null);
   if (transformer?.inboundDataType !== 'DELIMITED') return [];
   const warnings: string[] = [];
-  if (channelScripts(entry).some((s) => MIRTH_ROW_ACCESS.test(s))) {
+  if (written.some((s) => MIRTH_ROW_ACCESS.test(s))) {
     warnings.push(`Channel "${channelName}": Delimited messages arrive as an array of rows keyed by column name; read msg[0].column, not msg['row']['column']`);
   }
   const widths = getString(transformer.inboundProperties['serializationProperties'], 'columnWidths');
