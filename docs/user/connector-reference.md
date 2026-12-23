@@ -105,7 +105,7 @@ A send is also refused, for good, when the URL is not valid once the values are 
 
 #### The status and headers of an answer
 
-When an HTTP or FHIR destination delivered, its entry in `responseMap` has `statusCode` (a number) and `headers` beside `status` and `content`. The response transformer reads them, and so do the postprocessor and every destination that waits for this one:
+When an HTTP or FHIR destination delivered, its entry in `responseMap` has `statusCode` (a number) and `headers` beside `status` and `content`. The response transformer reads them, also after a send from the queue or a restart. The postprocessor and every destination that waits for this one read them too when the message was sent at once; for one that the queue sends later they have run without the entry:
 
 ```javascript
 const { statusCode, headers } = $r('Orders');
@@ -113,7 +113,7 @@ if (statusCode === 409) return 'already there';
 $c('orderUrl', headers['location']);
 ```
 
-The names of the headers are in lower case. A header that came more than once is a list, in the order it came. `set-cookie` holds `[redacted]`, because it is a session at the partner. They are there for a message sent from the queue or after a restart too. The message browser does not show them: put what you need in `channelMap`. For a message that was refused there is no entry, and its error names the status.
+The names of the headers are in lower case. A header that came more than once is a list, in the order it came. `set-cookie` holds `[redacted]`, because it is a session at the partner. They are not kept for this destination, so put what you want to see later in `channelMap`. A later destination for which the maps are kept, because it has a queue for example, has them with the response map, and the message browser shows them there. For a message that was refused there is no entry, and its error names the status.
 
 #### Answers that could not be read as they were sent
 

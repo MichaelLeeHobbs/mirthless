@@ -555,6 +555,7 @@ describe('MirthImportService.convertXml with a Mirth 4.x export', () => {
     ["if ($('responseStatusLine').indexOf('409') > -1) { return; }", true],
     ["channelMap.where = connectorMap.get('responseHeaders').get('Location').get(0);", true],
     ["var where = $co('responseHeaders').get('Location');", true],
+    ["var where = $('responseHeaders').get('Location');", true],
     ["$c('responseHeaders', { Location: '/orders/7' });", false],
   ])('says where a script finds the status and headers of an HTTP answer: %s (#342)', (code, says) => {
     const result = MirthImportService.convertXml(loadFixture('mirth-4x-channel.xml').replace(/<script>[^<]*channelMap\.put[^<]*<\/script>/, () => `<script>${code.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</script>`));

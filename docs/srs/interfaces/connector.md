@@ -85,7 +85,6 @@ interface DispatchResult {
   readonly status?: 'PROCESSED' | 'FILTERED' | 'ERROR';   // absent means PROCESSED
   readonly queued?: boolean; readonly destinationFailed?: boolean;
   readonly variables?: Readonly<Record<string, unknown>>; // see CPI-SRC-22
-  readonly metadata?: Readonly<Record<string, unknown>>;  // planned (CPI-DST-17)
 }
 type MessageDispatcher = (raw: RawMessage) => Promise<Result<DispatchResult>>;
 type SourceFatalHandler = (error: Error) => void;
@@ -181,8 +180,9 @@ interface ConnectorResponse {
   readonly charsetError?: string;                         // why `content` could not be read as it was sent
   readonly answered?: true;                               // of an ERROR without content: the partner did answer (CPI-DST-22)
   readonly mapChanges?: MessageMapChanges;                 // what its script changed in the maps
+  readonly statusCode?: number;                            // of a partner that answers over HTTP (CPI-DST-17)
+  readonly headers?: Readonly<Record<string, string | readonly string[]>>; // the same, names in lower case
   readonly retryable?: boolean;                           // planned (CPI-DST-14)
-  readonly metadata?: Readonly<Record<string, unknown>>;  // planned (CPI-DST-17)
 }
 interface DestinationConnectorRuntime extends ConnectorLifecycle {
   send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>>;
@@ -209,7 +209,7 @@ interface DestinationConnectorRuntime extends ConnectorLifecycle {
 | CPI-DST-14 | `ConnectorResponse` shall have an optional `retryable: boolean`, set to `false` for an HL7 refusal (unless CONN-DST-08's setting is on), for a message accepted in part, for an append CONN-FILE-10 could not undo, and for an error of a target channel or a script, and absent or `true` otherwise. | P1 | Test | Proposed |
 | CPI-DST-15 | `send` shall resolve with status `SENT` only when CONN-DST-10 and the protocol's CONN rows count the message as confirmed. | P1 | Test | Proposed |
 | CPI-DST-16 | `send` shall fill `${name}` from `message.variables` once, without scanning filled text, and when a URL, recipient, topic, routing key, target channel or bound statement value names a variable the message lacks, shall resolve `{ ok: false }` with code `CONFIG_INVALID`, `delivery: 'NOT_SENT'` and the name, sending nothing. | P1 | Test | Proposed |
-| CPI-DST-17 | `ConnectorResponse` and `DispatchResult` shall carry an optional `metadata` of JSON values: the partner's status and headers, and those a script set for the answer. | P2 | Test | Proposed |
+| CPI-DST-17 | A destination that sends over HTTP shall give the status and headers of an answer that counts as sent in `statusCode` and `headers` of its response, without the cookies that the partner sets. | P2 | Test | Proposed |
 | CPI-DST-18 | `deliveryId` shall be the same for the first send, queue retries, crash recovery and a resend of a message not shown as SENT, and different for a resend of one that is; a protocol with a place for a message ID outside the payload shall carry it there. | P2 | Test | Proposed |
 | CPI-DST-19 | No two messages shall have the same `deliveryId`, also after a database restore or on another server. | P2 | Test | Proposed |
 | CPI-DST-20 | `send` shall settle within the CONN-DST-12 limit, and the engine shall not abort it sooner unless the channel is halted, whether the send is direct, from the queue or by crash recovery. | P1 | Test | Proposed |
@@ -232,7 +232,7 @@ interface DestinationConnectorRuntime extends ConnectorLifecycle {
 - CPI-DST-14: source: srs-debate 2026-11-24, finding C1 (Contractor). A target channel's error must not queue, because each retry would record another message there.
 - CPI-DST-15: source: srs-debate 2026-11-24, finding C7 (Scope 4, Contractor 6, Domain 12, Tester 4). Replaces CPI-DST-01: when this row is accepted, that row becomes Superseded by CPI-DST-15.
 - CPI-DST-16: source: srs-debate 2026-11-24, finding C12 (Contractor 11). The old row answered ok where CPI-DST-04 demands not-ok, and left out bound values (CONN-DST-05, D-482, D-485). Replaces CPI-DST-09: when this row is accepted, that row becomes Superseded by CPI-DST-16.
-- CPI-DST-17: source: srs-debate 2026-11-24, finding C13 (Contractor 12).
+- CPI-DST-17: source: srs-debate 2026-11-24, finding C13 (Contractor 12); D-582. What a script sets for the source's answer reaches the source as a variable (CPI-SRC-22), so `DispatchResult` needs nothing more.
 - CPI-DST-18: source: srs-debate 2026-11-24, finding C14 (Domain over Contractor 13). Decision D-C5. Replaces CPI-DST-08: when this row is accepted, that row becomes Superseded by CPI-DST-18.
 - CPI-DST-19: source: srs-debate 2026-11-24, finding C14 (Domain).
 - CPI-DST-20: source: srs-debate 2026-11-24, finding C18 (Scope 3). Replaces CPI-DST-07: when this row is accepted, that row becomes Superseded by CPI-DST-20.

@@ -225,10 +225,10 @@ describe('HttpDispatcher', () => {
 
     const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
 
-    expect(result.value).toMatchObject({ status: 'SENT', content: 'M\u00fcl' });
+    expect(result.value).toEqual({ status: 'SENT', content: 'M\u00fcl', statusCode: 200, headers: expect.objectContaining({ 'content-type': 'text/plain; charset=ISO-8859-1' }) as unknown });
   });
 
-  it('gives the status and the headers of the answer, each value of a header that comes twice, and no session cookie (#342)', async () => {
+  it('CONN-HTTP-06: gives the status and the headers of the answer, each value of a header that comes twice, and no session cookie (#342)', async () => {
     const partner = await serve({ status: 201, headers: { Location: '/orders/7', 'X-Warning': ['late', 'partial'], 'Set-Cookie': ['session=secret', 'b=2'] }, body: 'made' });
     dispatcher = new HttpDispatcher(makeConfig({ url: partner.url }));
     await dispatcher.onStart();
@@ -241,7 +241,7 @@ describe('HttpDispatcher', () => {
     });
   });
 
-  it('takes a status in acceptedStatusCodes as sent, and no other refusal (#342)', async () => {
+  it('CONN-HTTP-07: takes a status in acceptedStatusCodes as sent, and no other refusal (#342)', async () => {
     const accepting = async (status: number): Promise<unknown> => {
       const partner = await serve({ status, headers: { Location: '/login' }, body: 'no such order' });
       dispatcher = new HttpDispatcher(makeConfig({ url: partner.url, acceptedStatusCodes: [404, 409] }));

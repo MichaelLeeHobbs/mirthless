@@ -311,7 +311,7 @@ describe('through an HTTPS proxy', () => {
       }, 4_500);
     });
 
-    expect(await sendBy(by, 10_000)).toMatchObject({ status: 'SENT', content: 'by tunnel' });
+    expect(stored(await sendBy(by, 10_000))).toEqual({ status: 'SENT', content: 'by tunnel' });
   });
 
   it.each([

@@ -39,7 +39,7 @@ describe('an HTTP destination', () => {
   const ANSWER: PartnerAnswer = { status: 409, headers: { Location: '/orders/7', 'X-Warning': ['late', 'partial'] }, body: 'duplicate' };
   const SCRIPT = "const { statusCode, headers } = $r('Orders'); return statusCode + ' ' + headers.location + ' ' + headers['x-warning'].join('+') + ' ' + msg;";
 
-  it.each(['NEVER', 'ALWAYS'] as const)('counts an accepted status as sent and tells the response transformer of it (queue %s)', async (queueMode) => {
+  it.each(['NEVER', 'ALWAYS'] as const)('CONN-HTTP-07: counts an accepted status as sent and tells the response transformer of it (queue %s)', async (queueMode) => {
     partner = await startPartner(ANSWER);
     const url = await listen({
       destinations: [{ metaDataId: 1, name: 'Orders', connector: sender(partner.url, { acceptedStatusCodes: [409] }), responseTransformer: SCRIPT, queueMode }],
