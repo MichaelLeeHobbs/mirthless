@@ -4,16 +4,32 @@ import * as net from 'node:net';
 const FIRST = 10_000;
 const LAST = 32_767;
 
+/** EACCES: Windows keeps some ranges for itself. */
+const TAKEN: ReadonlySet<string | undefined> = new Set(['EADDRINUSE', 'EACCES']);
+
 const given = new Set<number>();
 
-async function isFree(port: number): Promise<boolean> {
+/** Windows lets a server have a port on one of these while another has it on the next. Without a host it is every IPv6 address, where there are any. */
+const HOSTS = ['127.0.0.1', '0.0.0.0', undefined] as const;
+
+async function canListen(port: number, host: string | undefined): Promise<boolean> {
   const server = net.createServer();
-  const listens = await new Promise<boolean>((resolve) => {
-    server.once('error', () => { resolve(false); });
-    server.listen(port, '127.0.0.1', () => { resolve(true); });
+  const listens = await new Promise<boolean>((resolve, reject) => {
+    server.once('error', (err: NodeJS.ErrnoException) => {
+      if (TAKEN.has(err.code)) resolve(false);
+      else reject(err);
+    });
+    server.listen({ port, host }, () => { resolve(true); });
   });
   if (listens) await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
   return listens;
+}
+
+async function isFree(port: number): Promise<boolean> {
+  for (const host of HOSTS) {
+    if (!await canListen(port, host)) return false;
+  }
+  return true;
 }
 
 /**

@@ -1,29 +1,49 @@
 import * as net from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
-import { freePort } from '../__fixtures__/free-port.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-it('gives ports that the system gives to no other process, each once (#730)', async () => {
-  const ports: number[] = [];
-  for (let i = 0; i < 10; i++) ports.push(await freePort());
+/** One that has given no port yet, and draws these first. */
+async function fixtureThatDraws(...draws: readonly number[]): Promise<() => Promise<number>> {
+  vi.resetModules();
+  const { freePort } = await import('../__fixtures__/free-port.js');
+  const random = vi.spyOn(Math, 'random');
+  for (const draw of draws) random.mockReturnValueOnce(draw);
+  return freePort;
+}
 
-  expect(new Set(ports).size).toBe(10);
+it('gives no port that the system gives to other processes (#730)', async () => {
+  const freePort = await fixtureThatDraws(1 - Number.EPSILON);
+
   // The lowest that Linux, Windows or macOS gives to a `listen(0)` or an outgoing connection.
-  expect(Math.max(...ports)).toBeLessThan(32_768);
+  expect(await freePort()).toBeLessThan(32_768);
 });
 
-it('gives another port when something listens on the first', async () => {
+it('gives each port once', async () => {
+  const freePort = await fixtureThatDraws(0.5, 0.5);
+
+  expect(await freePort()).not.toBe(await freePort());
+});
+
+it.each(['127.0.0.1', '0.0.0.0', undefined])('gives another port when something listens on the one drawn, on host %s', async (host) => {
+  const held = await (await fixtureThatDraws(0.25))();
   const taken = net.createServer();
-  const held = await freePort();
-  await new Promise<void>((resolve, reject) => { taken.once('error', reject); taken.listen(held, '127.0.0.1', resolve); });
-  // The fixture leaves out a port it gave, so the port held is offered to a fresh copy of it.
-  vi.resetModules();
-  const fresh = await import('../__fixtures__/free-port.js');
-  vi.spyOn(Math, 'random').mockReturnValueOnce((held - 10_000 + 0.5) / 22_768);
+  await new Promise<void>((resolve, reject) => { taken.once('error', reject); taken.listen({ port: held, host }, resolve); });
+  try {
+    const freePort = await fixtureThatDraws(0.25);
 
-  const port = await fresh.freePort();
-  await new Promise((resolve) => { taken.close(resolve); });
+    expect(await freePort()).not.toBe(held);
+  } finally {
+    await new Promise((resolve) => { taken.close(resolve); });
+  }
+});
 
-  expect(port).not.toBe(held);
+it('fails when it cannot listen for another reason than a port in use', async () => {
+  const freePort = await fixtureThatDraws();
+  vi.spyOn(net.Server.prototype, 'listen').mockImplementation(function (this: net.Server) {
+    queueMicrotask(() => { this.emit('error', Object.assign(new Error('too many open files'), { code: 'EMFILE' })); });
+    return this;
+  });
+
+  await expect(freePort()).rejects.toThrow('too many open files');
 });
