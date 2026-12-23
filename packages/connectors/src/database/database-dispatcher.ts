@@ -1,7 +1,8 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import { attemptSend, UnsendableError, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, RefusedError, UnsendableError, variableNames, wholeCharacters, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { toPoolConfig, type DatabasePool } from './connection-pool.js';
 import { prepare, type PreparedQuery } from './query-builder.js';
+import { isRefusedStatement } from './refused-statement.js';
 import { DATABASE_VENDOR, createPool, placeholderStyle, type DatabaseVendor } from './database-vendor.js';
 
 export interface DatabaseDispatcherConfig {
@@ -111,7 +112,8 @@ export class DatabaseDispatcher implements DestinationConnectorRuntime {
         ? await this.pool.transaction((tx) => tx.query(sql, params))
         : await this.pool.query(sql, params);
       if (!result.ok) {
-        throw result.error;
+        const { error } = result;
+        throw isRefusedStatement(error, this.config.vendor ?? DATABASE_VENDOR.POSTGRESQL) ? new RefusedError(error.message, { cause: error }) : error;
       }
       return this.response(result.value.rows, result.value.rowCount);
     });
