@@ -2,7 +2,7 @@
 
 GalvaniGraph has no command-line client (D-280). Scripts and CI jobs call the REST API directly. The full API is described at `/api-docs` on a running server. These recipes cover the usual pipeline: export a channel, commit it, then import and deploy it on another server.
 
-Every response has the shape `{ "success": true, "data": ... }` or `{ "success": false, "error": { "code", "message" } }`, and a failure has a non-2xx status. Use `curl --fail-with-body` so a failed call fails the script and still prints the error.
+Every response has the shape `{ "success": true, "data": ... }` or `{ "success": false, "error": { "code", "message" } }`, and a failure has a non-2xx status. The exceptions are the downloads and the [JUnit report](#run-its-test-cases) of a channel's test cases. Use `curl --fail-with-body` so a failed call fails the script and still prints the error.
 
 ## Get a token
 
@@ -98,6 +98,10 @@ The settings that may change for each connector type are in `packages/server/src
 - `filters` and `transformers`, with their rules and steps, and `metadataColumns`: give each one whole, as `GET` returns it, null included. Anything that is missing is refused with 400, but for the `name` of a rule or step and the `language` of one without a script: left out, it has no name and reads JAVASCRIPT. Send its `key` back too: 1 to 8 lower-case letters and digits, which exports know it by. A rule or step without one gets a new one, and runs the same. A filter or transformer names its destination by the destination's `id`, in `connectorId`; null is the source. With no `destinations` in the request, these are the stored ids. A `metaDataId` on a filter or transformer is refused with 400, and so is one for a destination the channel does not have.
 
 `POST /api/v1/channels` numbers the destinations from 1 in the order given. A filter or transformer there may name its destination by an `id` you gave it, or by its number in `metaDataId`.
+
+## Run its test cases
+
+`POST /api/v1/channels/<id>/test-cases/run?format=junit` runs the channel's saved [test cases](../user/channel-tests.md#in-a-ci-job) and answers with a JUnit report: 200 when all of them passed, 422 when not. Run it between the import and the deploy, so that a channel whose tests fail is not deployed. The key needs `channels:deploy` or `channels:write`.
 
 ## Deploy it
 

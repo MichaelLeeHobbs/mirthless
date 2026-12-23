@@ -2,7 +2,20 @@
 
 A test runs one message through a whole channel, from its preprocessor to the answer its sender gets, and shows what each destination would be sent. It sends nothing to any system, and stores no message, queue entry or file.
 
-Save the tests with the channel as cases, and run them after each change. For now that goes over the API; the channel editor comes next ([#345](https://github.com/MichaelLeeHobbs/mirthless/issues/345)). To try a single script, use **Run** in the script editor.
+Save the tests with the channel as cases, and run them after each change: on the **Tests** tab of the channel editor, or over the API. To try a single script, use **Run** in the script editor.
+
+## In the channel editor
+
+1. Open the channel's **Tests** tab and press **New test case**. Give it a name and a made-up message. **Generate fake ADT** writes one for an HL7 channel.
+2. Press **Run**. When the channel asks for something that the case does not say, such as what a partner answers or what `httpFetch` gives, the result lists it. **Add to the case** puts an empty answer for each in the case. Fill them in, and run it again.
+3. Read what came out. When it is right, press **Expect this result**, and take out what you do not want to check.
+4. Press **Save test case**. The editor shows the fields of an HL7 message that can name a person, and asks whether the case is made up. Look at each before you say so.
+
+After a change to the channel, save the channel and press **Run all**. A case that fails says what differs; open it and run it to see what was expected beside what came out. If the new value is right, **Expect the new value** takes it into the case.
+
+A test runs the channel as it was last saved, or as it is deployed when you choose that, never with changes that are not saved. The results stay on the page only: they are gone after a reload, and those in the list also when the channel is saved.
+
+Reading the cases needs `channels:read`. Running a single one, and saving or deleting them, needs `channels:write`. **Run all** needs `channels:write` or `channels:deploy`.
 
 ## Try a case
 
@@ -97,6 +110,22 @@ A channel can have 200 cases, each with a name of its own, and 5 MB of them toge
 Without `ids` it runs all of them. `passed` is true when there was at least one case and each of them passed. For each case the answer has the verdict, how much is `missing`, where the result differs and the first 1,000 characters of its `error`, but not the messages. An error is written by the channel's script, so it can quote the case. Try the case to see everything.
 
 A run ends within about 50 seconds, and starts no case after 35. The ones it did not reach are `NOT_RUN`; run them by their ids.
+
+### In a CI job
+
+With `?format=junit` the answer is a JUnit report, which most CI servers read. Its status is 200 when every case passed, and 422 when one did not or when the channel has no case, so the step fails:
+
+```bash
+curl -sS --fail-with-body -o channel-tests.xml -H "Authorization: Bearer $GALVANIGRAPH_TOKEN" \
+  -H 'Content-Type: application/json' -d '{ "version": "SAVED" }' \
+  "$GALVANIGRAPH_URL/api/v1/channels/$CHANNEL_ID/test-cases/run?format=junit"
+```
+
+A case that is `FAILED` or `INCOMPLETE` is a failure in the report, and one that is `NOT_RUN` an error. The report has the names, where the result differs and the errors, and not the messages. When the run itself is refused, such as for a wrong token or a channel that is not deployed, the answer is the usual JSON with its own status, so the file holds that. A CI step that reads the report has to run after a failure too, such as with `if: always()` on GitHub Actions.
+
+When the cases need more than about 35 seconds together, those that were not reached are errors. Run them in several requests, each with its `ids`.
+
+To test a change before it goes live, import the channel on a test server, run the cases there, and deploy only when they pass. An API key with `channels:deploy` can run the cases and deploy, and a job that also imports needs `channels:write`: [Scripting the REST API](../ops/api-automation.md#run-its-test-cases).
 
 ## Read the result
 

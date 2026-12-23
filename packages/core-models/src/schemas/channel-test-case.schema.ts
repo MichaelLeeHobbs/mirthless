@@ -12,14 +12,21 @@ export const MAX_CASES_PER_CHANNEL = 200;
 /** Of all cases of a channel together. They go into its export and into a backup, which an import takes up to 50 MB of. */
 export const MAX_CASES_BYTES_PER_CHANNEL = 5 * 1024 * 1024;
 
+export const TEST_CASE_NAME_MAX = 255;
+export const TEST_CASE_DESCRIPTION_MAX = 2_000;
+
+/** How a message can end, and what its sender can be told. */
+export const TESTED_OUTCOMES = ['PROCESSED', 'FILTERED', 'ERROR'] as const;
+export const TESTED_DESTINATION_STATUSES = ['SENT', 'FILTERED', 'QUEUED', 'ERROR', 'NOT_ROUTED'] as const;
+
 const replySchema = z.strictObject({
-  status: z.enum(['PROCESSED', 'FILTERED', 'ERROR']).optional(),
+  status: z.enum(TESTED_OUTCOMES).optional(),
   response: z.string().nullable().optional(),
 });
 
 const expectedDestinationSchema = z.strictObject({
   metaDataId: testedDestinationNumberSchema,
-  status: z.enum(['SENT', 'FILTERED', 'QUEUED', 'ERROR', 'NOT_ROUTED']).optional(),
+  status: z.enum(TESTED_DESTINATION_STATUSES).optional(),
   content: z.string().nullable().optional(),
   variables: z.record(z.string(), z.unknown()).optional(),
   response: z.string().nullable().optional(),
@@ -34,7 +41,7 @@ function checksSomething({ outcome, reply, destinations, metadata }: {
 
 /** Only what is given is compared. */
 export const expectedTestResultSchema = z.strictObject({
-  outcome: z.enum(['PROCESSED', 'FILTERED', 'ERROR']).optional(),
+  outcome: z.enum(TESTED_OUTCOMES).optional(),
   reply: replySchema.optional(),
   destinations: z.array(expectedDestinationSchema).max(200).refine(oncePerDestination, { message: 'A destination is listed once' }).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
@@ -46,11 +53,11 @@ export type ExpectedTestResult = z.output<typeof expectedTestResultSchema>;
 const isStorable = (text: string): boolean => !text.includes(String.fromCharCode(0));
 const NOT_STORABLE = { message: 'It holds the character U+0000' };
 
-const nameSchema = z.string().trim().min(1).max(255).refine(isStorable, NOT_STORABLE);
+const nameSchema = z.string().trim().min(1).max(TEST_CASE_NAME_MAX).refine(isStorable, NOT_STORABLE);
 
 const caseFields = {
   name: nameSchema,
-  description: z.string().max(2_000).refine(isStorable, NOT_STORABLE),
+  description: z.string().max(TEST_CASE_DESCRIPTION_MAX).refine(isStorable, NOT_STORABLE),
   case: channelTestCaseSchema,
   expected: expectedTestResultSchema,
 };
@@ -96,6 +103,10 @@ export const runTestCasesSchema = z.strictObject({
   ids: z.array(idSchema).min(1).max(MAX_CASES_PER_CHANNEL).optional(),
 });
 
+/** `junit`: a report that a CI server reads, with an HTTP status that fails a job. Strict: a mistyped `format` would give a job that never fails. */
+export const runTestCasesQuerySchema = z.strictObject({ format: z.enum(['json', 'junit']).default('json') });
+
+export type RunTestCasesQuery = z.output<typeof runTestCasesQuerySchema>;
 export type TryTestCaseInput = z.output<typeof tryTestCaseSchema>;
 export type RunTestCasesInput = z.output<typeof runTestCasesSchema>;
 
@@ -121,6 +132,8 @@ export interface TriedTestCase {
 /** Without the messages: a run of many cases would be too large with them. */
 export interface TestCaseRun {
   readonly id: string;
+  /** Of the case that ran. Its result says nothing of another one. */
+  readonly revision: number;
   readonly name: string;
   readonly verdict: TestVerdict;
   /** Why the message, or the test, failed, cut short. A script writes it, so it can quote the case. */
@@ -132,6 +145,8 @@ export interface TestCaseRun {
 }
 
 export interface TestCasesRun {
+  /** Of the version that ran. */
+  readonly channelName: string;
   /** Every case passed, and there was one. */
   readonly passed: boolean;
   readonly cases: readonly TestCaseRun[];

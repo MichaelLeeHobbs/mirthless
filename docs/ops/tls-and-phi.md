@@ -143,6 +143,16 @@ After deploying a TCP/MLLP or HTTPS listener with TLS, check from another machin
 
 ---
 
+## 3. Stored content
+
+**Encrypt stored data** on a channel stores the content of its messages, their variables, responses and attachments encrypted with AES-256-GCM, with `CONTENT_ENCRYPTION_KEY` as the key. It is off by default. A channel with it on does not deploy without the key, and content that cannot be encrypted is not stored. What was stored before you turn it on stays as it is.
+
+Nothing else of a message is encrypted, on any channel. That leaves readable, among other things, the values of custom metadata columns, the correlation id, times, statuses, and an attachment's id, type and size. What scripts keep outside the message (collections, the global map) and the search terms in the audit log are readable too, and DICOM images are plain files on the server's disk. So encrypt the volumes of the database and of those files as well.
+
+There is one key and no way to change it: with another key, or without it, what is stored encrypted cannot be read. Keep a copy apart from the database backups.
+
+---
+
 ## PHI-in-Transit Checklist
 
 - [ ] Edge TLS terminated (nginx 443 or upstream LB); port 80 redirects to 443.

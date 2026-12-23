@@ -34,6 +34,9 @@ vi.mock('../../lib/db.js', () => ({
   default: mockDb,
 }));
 
+const cfg: { CONTENT_ENCRYPTION_KEY: string | undefined } = { CONTENT_ENCRYPTION_KEY: 'a'.repeat(64) };
+vi.mock('../../config/index.js', () => ({ config: cfg }));
+
 vi.mock('drizzle-orm', () => ({
   sql: vi.fn(),
   eq: vi.fn((_col: unknown, val: unknown) => ({ type: 'eq', val })),
@@ -41,6 +44,7 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 const { AttachmentService } = await import('../attachment.service.js');
+const { encryptContent } = await import('../../lib/content-crypto.js');
 
 const CHANNEL_ID = '00000000-0000-0000-0000-000000000001';
 const MESSAGE_ID = 1;
@@ -67,6 +71,7 @@ function makeDetail(overrides?: Partial<Record<string, unknown>>): Record<string
 }
 
 beforeEach(() => {
+  cfg.CONTENT_ENCRYPTION_KEY = 'a'.repeat(64);
   resetSelectState();
   vi.clearAllMocks();
 });
@@ -138,14 +143,32 @@ describe('AttachmentService', () => {
       expect(result.value.mimeType).toBe('application/pdf');
     });
 
-    it('includes encrypted flag in response', async () => {
-      pushResponse([makeDetail({ isEncrypted: true })]);
+    function encrypted(text: string): string {
+      const result = encryptContent(text);
+      if (!result.ok) throw result.error;
+      return result.value;
+    }
+
+    it('MSG-ENC-01: gives the original of one that is stored encrypted, and says that it is', async () => {
+      pushResponse([makeDetail({ isEncrypted: true, content: encrypted('Jane Doe') })]);
 
       const result = await AttachmentService.getById(CHANNEL_ID, MESSAGE_ID, 'att-1');
 
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.isEncrypted).toBe(true);
+      expect(result).toMatchObject({ ok: true, value: { isEncrypted: true, content: 'Jane Doe' } });
+    });
+
+    it('fails, and does not give the stored bytes, when the key is gone', async () => {
+      const content = encrypted('Jane Doe');
+      cfg.CONTENT_ENCRYPTION_KEY = undefined;
+      pushResponse([makeDetail({ isEncrypted: true, content })]);
+
+      expect(await AttachmentService.getById(CHANNEL_ID, MESSAGE_ID, 'att-1')).toMatchObject({ ok: false, error: { code: 'CONFIG_ERROR' } });
+    });
+
+    it('gives one stored in plain as it is, also when its text begins as an encrypted one does', async () => {
+      pushResponse([makeDetail({ content: 'enc:v1:a partner wrote this' })]);
+
+      expect(await AttachmentService.getById(CHANNEL_ID, MESSAGE_ID, 'att-1')).toMatchObject({ ok: true, value: { content: 'enc:v1:a partner wrote this' } });
     });
   });
 });

@@ -16,7 +16,7 @@ import { ServiceError } from '../lib/service-error.js';
 import { AuditService } from './audit.service.js';
 
 type CaseTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-export type WholeTestCase = ImportedTestCase & { readonly id: string };
+export type WholeTestCase = ImportedTestCase & Pick<TestCaseDetail, 'id' | 'revision'>;
 type CaseRow = typeof channelTestCases.$inferSelect;
 
 const SUMMARY = {
@@ -121,7 +121,7 @@ export class ChannelTestCaseService {
   /** What a run or an export takes, by name. */
   static async listWhole(channelId: string, reader: DbReader = db): Promise<Result<readonly WholeTestCase[]>> {
     return tryCatch(() => reader
-      .select({ id: channelTestCases.id, name: channelTestCases.name, description: channelTestCases.description, case: channelTestCases.case, expected: channelTestCases.expected })
+      .select({ id: channelTestCases.id, name: channelTestCases.name, description: channelTestCases.description, revision: channelTestCases.revision, case: channelTestCases.case, expected: channelTestCases.expected })
       .from(channelTestCases).where(eq(channelTestCases.channelId, channelId)).orderBy(asc(channelTestCases.name)));
   }
 

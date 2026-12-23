@@ -110,17 +110,17 @@ export class ChannelTestService {
       const lastStart = performance.now() + LAST_START_MS;
 
       const cases: TestCaseRun[] = [];
-      for (const { id, name, case: given, expected } of stored.filter((one) => ids === undefined || ids.includes(one.id))) {
+      for (const { id, name, revision, case: given, expected } of stored.filter((one) => ids === undefined || ids.includes(one.id))) {
         const result = await runUnlessBusy(channel, given, { signal, limit, msLeft: Math.floor(lastStart - performance.now()) });
         const found = testDifferences(expected, result);
         cases.push({
-          id, name, verdict: testVerdict(found, result), error: result.error?.slice(0, SHOWN_ERROR) ?? null, missing: missingCount(result.missing), durationMs: result.durationMs,
+          id, name, revision, verdict: testVerdict(found, result), error: result.error?.slice(0, SHOWN_ERROR) ?? null, missing: missingCount(result.missing), durationMs: result.durationMs,
           differences: result.outcome === 'NOT_RUN' ? [] : found.map(({ metaDataId, what }) => ({ metaDataId, what })),
         });
       }
       const counts = { passed: countOf(cases, 'PASSED'), failed: countOf(cases, 'FAILED'), incomplete: countOf(cases, 'INCOMPLETE'), notRun: countOf(cases, 'NOT_RUN') };
       await audit(channelId, context, counts.notRun > 0, { version, cases: cases.length, ...counts });
-      return { passed: cases.length > 0 && counts.passed === cases.length, cases };
+      return { channelName: channel.bundle.channel.name, passed: cases.length > 0 && counts.passed === cases.length, cases };
     });
   }
 }

@@ -11,6 +11,7 @@ import {
   type SetChannelGroupsInput,
   createTestCaseSchema,
   replaceTestCaseSchema,
+  runTestCasesQuerySchema,
   runTestCasesSchema,
   tryTestCaseSchema,
 } from '@galvanigraph/core-models';
@@ -82,7 +83,7 @@ router.post(
   '/:id/test-cases/run',
   requirePermission('channels:write', 'channels:deploy'),
   testRunRateLimiter,
-  validate({ params: uuidParamsSchema, body: runTestCasesSchema }),
+  validate({ params: uuidParamsSchema, query: runTestCasesQuerySchema, body: runTestCasesSchema }),
   ChannelTestController.runSaved
 );
 

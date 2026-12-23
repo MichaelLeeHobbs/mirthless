@@ -1,9 +1,10 @@
 import type { Request, Response } from 'express';
 import type { Result } from 'stderr-lib';
-import type { CreateTestCaseInput, ReplaceTestCaseInput, RunTestCasesInput, TryTestCaseInput } from '@galvanigraph/core-models';
+import type { CreateTestCaseInput, ReplaceTestCaseInput, RunTestCasesInput, RunTestCasesQuery, TryTestCaseInput } from '@galvanigraph/core-models';
 import { ChannelTestCaseService } from '../services/channel-test-case.service.js';
 import { ChannelTestService } from '../services/channel-test.service.js';
 import { auditContext, errorResponse, mapErrorToStatus, untilCallerLeaves } from '../lib/controller-helpers.js';
+import { junitReport } from '../lib/junit-report.js';
 import logger from '../lib/logger.js';
 
 const channelOf = (req: Request): string => req.params['id'] as string;
@@ -26,7 +27,14 @@ export class ChannelTestController {
   }
 
   static async runSaved(req: Request, res: Response): Promise<void> {
-    answer(req, res, await ChannelTestService.runSaved(channelOf(req), req.body as RunTestCasesInput, auditContext(req), untilCallerLeaves(res)), 'Run of test cases');
+    const result = await ChannelTestService.runSaved(channelOf(req), req.body as RunTestCasesInput, auditContext(req), untilCallerLeaves(res));
+    const { format } = req.query as unknown as RunTestCasesQuery;
+    if (result.ok && format === 'junit') {
+      // So that `curl --fail-with-body` fails a job, and still gives it the report.
+      res.status(result.value.passed ? 200 : 422).type('application/xml').send(junitReport(result.value));
+      return;
+    }
+    answer(req, res, result, 'Run of test cases');
   }
 
   static async list(req: Request, res: Response): Promise<void> {

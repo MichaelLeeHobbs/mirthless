@@ -401,7 +401,7 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
   const removeContent = async (channelId: string, messageId: number): Promise<Result<void>> => {
     const deletes: Promise<Result<void>>[] = [];
     if (config?.removeContentOnCompletion) deletes.push(MessageService.deleteContent(channelId, messageId));
-    if (config?.removeAttachmentsOnCompletion) deletes.push(MessageService.deleteAttachments(channelId, messageId));
+    if (removesOnCompletion) deletes.push(MessageService.deleteAttachments(channelId, messageId));
     const results = await Promise.all(deletes);
     return results.find((r) => !r.ok) ?? OK_VOID;
   };
@@ -420,6 +420,14 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
       toStore = shownNul(content);
     }
     return MessageService.storeContent(channelId, messageId, metaDataId, contentType as Parameters<typeof MessageService.storeContent>[3], toStore, dataType, encrypt);
+  };
+  /** Part of what was received, so kept where the received content is. */
+  const storeAttachment: NonNullable<MessageStore['storeAttachment']> = (channelId, messageId, attachmentId, mimeType, content, size) => {
+    if (!shouldStoreContent(mode, CONTENT_TYPE.RAW)) return Promise.resolve(OK_VOID);
+    if (!encrypt) return MessageService.storeAttachment(channelId, messageId, attachmentId, mimeType, content, size, false);
+    const encrypted = encryptContent(content);
+    if (!encrypted.ok) return Promise.resolve(fail<void>(encrypted.error));
+    return MessageService.storeAttachment(channelId, messageId, attachmentId, mimeType, encrypted.value, size, true);
   };
   /** Those that the storage mode keeps, as they are stored. */
   const receivedRows = (contentRows: readonly ContentRow[]): Result<ContentRow[]> => tryCatch(() => contentRows
@@ -477,8 +485,7 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
       MessageService.dequeue(channelId, metaDataId, batchSize, rotate === true),
     release: (channelId, messageId, metaDataId, newStatus) =>
       MessageService.release(channelId, messageId, metaDataId, newStatus as Parameters<typeof MessageService.release>[3]),
-    storeAttachment: (channelId, messageId, attachmentId, mimeType, content, size) =>
-      MessageService.storeAttachment(channelId, messageId, attachmentId, mimeType, content, size),
+    storeAttachment,
     removeContent: (channelId, messageId, metaDataId, ...contentTypes) =>
       MessageService.removeContent(channelId, messageId, metaDataId, ...(contentTypes as readonly ContentType[])),
     storeCustomMetadata: (channelId, messageId, metaDataId, metadata) =>

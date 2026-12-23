@@ -109,7 +109,7 @@ function channelToExportEntry(detail: ChannelDetail, { nextMetaDataId, pending }
         replacements: s.replacements === null ? null : [...s.replacements],
       })),
     })),
-    testCases: testCases.map(({ id: _id, ...testCase }) => testCase),
+    testCases: testCases.map(({ id: _id, revision: _revision, ...testCase }) => testCase),
   };
 }
 
