@@ -21,6 +21,8 @@ export interface PoolConfig {
 }
 
 const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
+/** For a pool whose client stops the statement: a destination has 30 s for a message, in which the server must also confirm the stop. */
+export const STOPPED_STATEMENT_TIMEOUT_MS = 25_000;
 /** How much later the client gives up than the server, so the server's answer is the one that arrives. */
 const CLIENT_MARGIN_MS = 5_000;
 const BATCH_ROWS = 1_000;

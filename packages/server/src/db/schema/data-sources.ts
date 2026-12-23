@@ -16,6 +16,7 @@ export const dataSources = pgTable('data_sources', {
   passwordEncrypted: text('password_encrypted').notNull(),
   readOnly: boolean('read_only').notNull().default(true),
   tls: boolean('tls').notNull().default(false),
+  serverPublicKey: text('server_public_key').notNull().default(''),
   maxConnections: integer('max_connections').notNull().default(5),
   statementTimeoutMs: integer('statement_timeout_ms').notNull().default(30_000),
   maxRows: integer('max_rows').notNull().default(10_000),

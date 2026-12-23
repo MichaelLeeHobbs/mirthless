@@ -1,12 +1,16 @@
-import { asc, eq, inArray, or } from 'drizzle-orm';
+import { asc, eq, inArray, notInArray, or } from 'drizzle-orm';
 import { tryCatch, type Result } from 'stderr-lib';
-import { PERMISSIONS, type CodeTemplateFilesImportQuery, type ImportResult } from '@galvanigraph/core-models';
+import { PERMISSIONS, type CodeTemplateFilesImportQuery, type ImportPreview, type ImportResult } from '@galvanigraph/core-models';
 import { codeTemplateLibraries, codeTemplates, type CodeTemplate, type CodeTemplateLibrary } from '../db/schema/index.js';
+import { changedFiles } from '../lib/channel-files/changed-files.js';
+import { libraryFiles } from '../lib/channel-files/library-files.js';
 import { readLibraries, type LibraryFile } from '../lib/channel-files/read-libraries.js';
 import { refuse } from '../lib/channel-files/refuse.js';
 import { db, type DbTransaction } from '../lib/db.js';
+import { dryRun } from '../lib/dry-run.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
+import { librariesToExport, libraryToExport } from './code-template-export.service.js';
 import { assertLinksHeld, CodeTemplateService, writerGrants } from './code-template.service.js';
 import { lockAccess } from './grant.service.js';
 import { assertScriptCompiles } from './script-validation.service.js';
@@ -106,8 +110,28 @@ interface Imported {
   readonly written: { readonly libraries: readonly string[]; readonly leavingTemplates: readonly string[] };
 }
 
-async function importInto(tx: Tx, files: readonly LibraryFile[], mode: Mode, context: AuditContext): Promise<Imported> {
+/** Once the libraries are written. `all`: those that the import skips too. */
+async function previewOf(tx: Tx, all: readonly Import[], imports: readonly Import[], before: readonly CodeTemplate[]): Promise<ImportPreview> {
+  const old = new Map(imports.map(({ file, here }) => [file.id, here ? libraryFiles(libraryToExport(here, before)) : []]));
+  const written = await librariesToExport(tx, [...old.keys()]);
+  const known = all.flatMap(({ file, here }) => [file.id, ...(here ? [here.id] : [])]);
+  return {
+    changes: written.map((l) => ({ id: l.id, name: l.name, files: changedFiles(old.get(l.id) ?? [], libraryFiles(l)) })).filter(({ files }) => files.length > 0),
+    onlyHere: await tx.select({ id: codeTemplateLibraries.id, name: codeTemplateLibraries.name }).from(codeTemplateLibraries)
+      .where(notInArray(codeTemplateLibraries.id, known)).orderBy(asc(codeTemplateLibraries.name)),
+  };
+}
+
+interface Request {
+  readonly files: readonly LibraryFile[];
+  readonly mode: Mode;
+  readonly context: AuditContext;
+  readonly dryRun: boolean;
+}
+
+async function importInto(tx: Tx, { files, mode, context, dryRun: preview }: Request): Promise<Imported> {
   const all = match(files, await lockLibraries(tx, files), mode);
+  if (preview && !(await writerGrants(tx, context)).has(PERMISSIONS.CODE_TEMPLATES_READ)) throw refuse('a dry run shows what is here, which needs code_templates:read', { code: 'FORBIDDEN' });
   const imports = mode === 'SKIP' ? all.filter(({ here }) => here === undefined) : all;
   const templates = await templatesOf(tx, imports.flatMap(({ here }) => here ?? []));
   const leaving = templatesLeaving(imports, templates);
@@ -118,26 +142,30 @@ async function importInto(tx: Tx, files: readonly LibraryFile[], mode: Mode, con
     result: {
       created, updated: imports.length - created, skipped: all.length - imports.length, errors: [],
       notices: leaving.map((t) => leavingNotice(imports, t)),
+      ...(preview ? { preview: await previewOf(tx, all, imports, templates) } : {}),
     },
     written: { libraries: imports.map(({ file }) => file.name), leavingTemplates: leaving.map((t) => t.id) },
   };
 }
+
+const inTransaction = <T>(work: (tx: Tx) => Promise<T>): Promise<T> => db.transaction(work);
 
 export class CodeTemplateImportService {
   /**
    * `tar`: libraries as an export wrote them for Git (D-622). All of them or none, unlike channels: a
    * template can have moved from one library to another, and must not be in neither.
    */
-  static async importFiles(tar: Buffer, mode: Mode, context: AuditContext): Promise<Result<ImportResult>> {
+  static async importFiles(tar: Buffer, { collisionMode: mode, dryRun: isDryRun }: CodeTemplateFilesImportQuery, context: AuditContext): Promise<Result<ImportResult>> {
     return tryCatch(async () => {
       const files = await readLibraries(tar);
       // Before the transaction, so that no lock is held through a type check.
       for (const { name, templates } of files) {
         for (const t of templates) if (t.type === 'FUNCTION') await assertScriptCompiles(t.code, `Code template "${t.name}" of the library "${name}"`);
       }
-      const { result, written } = await db.transaction((tx) => importInto(tx, files, mode, context)).catch((err: unknown) => {
+      const { result, written } = await (isDryRun ? dryRun : inTransaction)((tx) => importInto(tx, { files, mode, context, dryRun: isDryRun })).catch((err: unknown) => {
         throw uniqueConstraint(err) === null ? err : refuse('somebody else made a library or a template of the same name or id meanwhile; import again', { code: 'CONFLICT' });
       });
+      if (isDryRun) return result;
       emitEvent({
         level: 'INFO', name: 'CODE_TEMPLATE_UPDATED', outcome: 'SUCCESS',
         userId: context.userId ?? null, channelId: null, serverId: null, ipAddress: context.ipAddress ?? null,

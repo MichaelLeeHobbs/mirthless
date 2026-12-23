@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  compareColumnNames,
   databaseSourcePropertiesSchema,
   databaseDestinationPropertiesSchema,
   defaultDatabasePort,
@@ -13,14 +14,14 @@ const CONNECTION_DEFAULTS = { username: '', password: '', tls: false, serverPubl
 describe('databaseSourcePropertiesSchema', () => {
   it('needs a host, database and select query, and fills the defaults', () => {
     expect(databaseSourcePropertiesSchema.parse(SOURCE_REQUIRED)).toEqual({
-      ...SOURCE_REQUIRED, ...CONNECTION_DEFAULTS, updateQuery: '', updateMode: 'NEVER', pollingIntervalMs: 5000, rowFormat: 'JSON',
+      ...SOURCE_REQUIRED, ...CONNECTION_DEFAULTS, updateQuery: '', updateMode: 'NEVER', compareColumns: '', pollingIntervalMs: 5000, rowFormat: 'JSON',
     });
   });
 
   it('accepts every key the connector reads', () => {
     const all = {
       vendor: 'mysql', host: 'db', port: '3307', database: 'lab', username: 'u', password: 'p', tls: true, serverPublicKey: 'PEM',
-      selectQuery: 'SELECT id FROM o', updateQuery: 'UPDATE o SET s = 1 WHERE id = ${id}', updateMode: 'ON_SUCCESS',
+      selectQuery: 'SELECT id FROM o', updateQuery: 'UPDATE o SET s = 1 WHERE id = ${id}', updateMode: 'ON_SUCCESS', compareColumns: 'id, version',
       pollingIntervalMs: 100, rowFormat: 'JSON', processBatch: true,
     };
     expect(databaseSourcePropertiesSchema.parse(all)).toEqual({ ...all, port: 3307 });
@@ -66,6 +67,17 @@ describe('databaseSourcePropertiesSchema', () => {
     expect(databaseSourcePropertiesSchema.safeParse({ ...SOURCE_REQUIRED, updateMode: 'NEVER', updateQuery: '' }).success).toBe(true);
   });
 
+  it.each(['id', ' id , ', 'id, ID', ','])('refuses compareColumns "%s", which name no column that tells a corrected row apart, when each row is marked', (compareColumns) => {
+    const withMode = (updateMode: string): unknown => databaseSourcePropertiesSchema.safeParse({ ...SOURCE_REQUIRED, updateQuery: 'UPDATE t', updateMode, compareColumns })
+      .error?.issues.map(({ path }) => path);
+    expect(['ALWAYS', 'ON_SUCCESS', 'NEVER', 'ONCE'].map(withMode)).toEqual([[['compareColumns']], [['compareColumns']], undefined, undefined]);
+  });
+
+  it('reads the names in compareColumns with or without spaces', () => {
+    expect(compareColumnNames(' id,version , last name,')).toEqual(['id', 'version', 'last name']);
+    expect(compareColumnNames(' ')).toEqual([]);
+  });
+
   it('rejects a key it does not know, naming it', () => {
     const result = databaseSourcePropertiesSchema.safeParse({ ...SOURCE_REQUIRED, pollingInterval: 1000 });
     expect(result.success).toBe(false);
@@ -76,7 +88,7 @@ describe('databaseSourcePropertiesSchema', () => {
   // DATABASE_SOURCE_DEFAULTS from 7793c71 (2026-03) until 73d0a87 (2026-11) added `tls`, with the required fields filled.
   it('deploys a source the editor saved before tls existed', () => {
     const old = { host: 'localhost', port: 5432, database: 'lab', username: '', password: '', selectQuery: 'SELECT 1', updateQuery: '', updateMode: 'NEVER', pollingIntervalMs: 5000, rowFormat: 'JSON' };
-    expect(databaseSourcePropertiesSchema.parse(old)).toEqual({ ...old, tls: false, serverPublicKey: '' });
+    expect(databaseSourcePropertiesSchema.parse(old)).toEqual({ ...old, tls: false, serverPublicKey: '', compareColumns: '' });
   });
 });
 

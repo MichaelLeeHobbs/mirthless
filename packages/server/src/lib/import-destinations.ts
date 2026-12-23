@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { ChannelExportEntry } from '@galvanigraph/core-models';
+import type { PendingCredentials } from '../db/schema/channels.js';
 import { nextNumber, type DestinationRow } from './destination-numbers.js';
 import { sameDestination, sameSettings, type ConnectorSettings } from './stored-credentials.js';
 
@@ -12,6 +13,7 @@ const MAX_NUMBER = 2_000_000_000;
 
 export interface StoredDestination extends DestinationRow, ConnectorSettings {
   readonly name: string;
+  readonly pending: PendingCredentials | null;
 }
 
 export interface ImportTarget {
