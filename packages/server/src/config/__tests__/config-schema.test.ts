@@ -41,7 +41,7 @@ describe('OPS-TIM-03: TZ', () => {
     expect(refusedWith(tz)).toEqual([`TZ is ${JSON.stringify(tz)}, which is not a time zone Node can run in. Give a name such as America/Chicago, spelled as there; scripts would otherwise write every local time in UTC.`]);
   });
 
-  it('refuses GMT+5, which Node takes for five hours behind UTC', () => {
+  it('refuses GMT+5, which is behind UTC for Node on Linux and ahead on Windows', () => {
     expect(refusedWith('GMT+5')).toHaveLength(1);
   });
 });

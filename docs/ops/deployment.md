@@ -37,7 +37,8 @@ version you run is the commit you have checked out. Tag or pin that commit.
      server writes carry its offset. Without it the container runs in UTC, so a channel that
      moved from Mirth Connect would write its local times some hours off, without an error. Use
      the zone of the Mirth server. **System Info → Overview** shows the zone in use. The server does not
-     start with a name it does not know, spelled exactly: Node would run in UTC instead.
+     start with a name it does not know, spelled exactly, nor with an empty
+     `TZ=`: Node would run in another zone and say nothing. Leave the line out for the default.
    - `SCRIPT_HTTP_ALLOWED_HOSTS` (optional): internal hosts channel scripts may call with
      `httpFetch`, comma separated, for example `lis.hospital.local,10.20.0.15`. Without it
      scripts can reach public addresses only.
