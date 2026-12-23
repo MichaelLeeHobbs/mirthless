@@ -251,6 +251,16 @@ describe('EmailService', () => {
       expect(result.error?.message).toBe('These recipients cannot be read as an address: lab at example.com. The other recipients got the email, so it is not sent again');
     });
 
+    it.each(['', 'alerts at example.com', 'a@example.com, b@example.com'])('sends nothing with the sender %j, and is tried again, as the setting may be fixed by then (#869)', async (from) => {
+      mockSmtpSettings({ 'smtp.from': from });
+
+      const result = await EmailService.sendMail(['ops@example.com'], 'Test', 'Body');
+
+      expect(mockSendMail).not.toHaveBeenCalled();
+      expect(isRefused(result.error)).toBe(false);
+      expect(result.error?.message).toBe('SMTP config error: The From address in the email settings (smtp.from) must be one email address');
+    });
+
     it('reads each recipient by itself, so a quote without its end does not take the next one with it (#822)', async () => {
       mockSmtpSettings();
 

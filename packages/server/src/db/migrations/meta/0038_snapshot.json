@@ -1,5 +1,5 @@
 {
-  "id": "98c4488f-5dc2-4d5d-b5a2-0f8bbce1320e",
+  "id": "61f0e3cd-e08f-4992-b927-0b8ab1c21f43",
   "prevId": "53d49230-6097-478e-8b24-b72486d10bb3",
   "version": "7",
   "dialect": "postgresql",
@@ -187,12 +187,6 @@
         },
         "last_used_at": {
           "name": "last_used_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "checked_at": {
-          "name": "checked_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -1325,6 +1319,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "key": {
+          "name": "key",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "substr(gen_random_uuid()::text, 1, 8)"
+        },
         "sequence_number": {
           "name": "sequence_number",
           "type": "integer",
@@ -1544,6 +1545,13 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "varchar(8)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "substr(gen_random_uuid()::text, 1, 8)"
         },
         "sequence_number": {
           "name": "sequence_number",

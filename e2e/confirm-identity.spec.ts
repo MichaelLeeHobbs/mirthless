@@ -28,9 +28,12 @@ test.describe('Confirming who you are', () => {
 
   test('asks for the password, says when it is wrong, and then makes the change that was refused', async ({ page }) => {
     await login(page, { username: ADMIN, password: PASSWORD });
-    await page.route(`**/api/v1/users/${ids[1]!}`, async (route) => {
+    let refusals = 0;
+    await page.route(`**/api/v1/users/${ids[1]!}/assignments`, async (route) => {
+      if (route.request().method() !== 'PUT' || refusals > 0) { await route.fallback(); return; }
+      refusals += 1;
       await route.fulfill({ status: 401, json: { success: false, error: { code: 'REAUTH_REQUIRED', message: 'Confirm that it is you before you change who has access.' } } });
-    }, { times: 1 });
+    });
     await page.goto('/users');
     await page.getByRole('row').filter({ has: page.getByText(TARGET, { exact: true }) }).getByRole('button', { name: 'Edit user' }).click();
     const editor = page.getByRole('dialog', { name: 'Edit User' });
