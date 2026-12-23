@@ -257,7 +257,7 @@ it('closes an idle connection before a server that keeps one for 5 seconds does'
 
   expect(idleFor).toBeGreaterThan(3_000);
   expect(idleFor).toBeLessThan(4_900);
-}, 10_000);
+});
 
 describe('through an HTTPS proxy', () => {
   let proxy: http.Server;
@@ -307,7 +307,7 @@ describe('through an HTTPS proxy', () => {
     });
 
     expect(await sendBy(by, 10_000)).toEqual({ status: 'SENT', content: 'by tunnel' });
-  }, 15_000);
+  });
 
   it.each([
     ['never answers', () => undefined],

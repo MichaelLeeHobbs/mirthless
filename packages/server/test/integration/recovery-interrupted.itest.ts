@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
-import { START_TIMEOUT_MS, startAndDie, WAITS_FOR_THE_LOCK } from './support/killed-server.js';
+import { startAndDie, WAITS_FOR_THE_LOCK, withDeaths } from './support/killed-server.js';
 
 describeIntegration('A message interrupted again and again (real Postgres, killed processes)', () => {
   let mods: ServerModules;
@@ -93,7 +93,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
   it.each([
     ['once more', 1, false],
     ['three times more by a stop that someone asked for and that did not end in time', 3, true],
-  ])('is delivered once, as the same message, after it was interrupted %s', { timeout: 5 * START_TIMEOUT_MS }, async (_how, more, asked) => {
+  ])('is delivered once, as the same message, after it was interrupted %s', { timeout: withDeaths(3) }, async (_how, more, asked) => {
     const { id } = await stoppedChannel();
     const messageId = await unfinishedMessage(id);
 
@@ -110,7 +110,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     }), { received: 0, sent: 0, errored: 0 })).toEqual({ received: 1, sent: 1, errored: 0 });
   });
 
-  it('PIPE-REC-04: ends in ERROR when the server stopped 3 times in it, and one that waited behind it is delivered', { timeout: 4 * START_TIMEOUT_MS }, async () => {
+  it('PIPE-REC-04: ends in ERROR when the server stopped 3 times in it, and one that waited behind it is delivered', { timeout: withDeaths(2) }, async () => {
     const { id } = await stoppedChannel();
     const stopsIt = await unfinishedMessage(id);
     await startAndDie(mods.pool);
@@ -133,7 +133,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     ['a response transformer', 3, () => ({
       connectorType: 'HTTP', responseTransformer: `${WAITS_FOR_THE_LOCK} return msg;`, properties: { url: partner.base, method: 'POST' },
     })],
-  ])('PIPE-REC-04: what its queue runs for %s ends in ERROR too, and runs again when a person resends it', { timeout: 5 * START_TIMEOUT_MS }, async (_what, sends, destination) => {
+  ])('PIPE-REC-04: what its queue runs for %s ends in ERROR too, and runs again when a person resends it', { timeout: withDeaths(3) }, async (_what, sends, destination) => {
     const { MessageService } = mods;
     const { id } = await stoppedChannel({}, { transformers: [], destinations: [{ name: 'Partner', queueMode: 'ALWAYS', ...destination() }] });
     const { messageId } = unwrap(await MessageService.initializeMessage(id, 'itest', 'Source', [{ metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'order', dataType: 'RAW' }]));
@@ -155,7 +155,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     await vi.waitFor(async () => { expect(await status()).toBe('SENT'); }, WAIT);
   });
 
-  it('the guard on the scripting page keeps a script that runs again from routing twice', { timeout: 3 * START_TIMEOUT_MS }, async () => {
+  it('the guard on the scripting page keeps a script that runs again from routing twice', { timeout: withDeaths(1) }, async () => {
     const { MessageService } = mods;
     const page = readFileSync(new URL('../../../../docs/user/scripting-api.md', import.meta.url), 'utf8');
     const guard = /^### Routing once[^]*?```js\r?\n([^]*?)```/m.exec(page)![1]!;

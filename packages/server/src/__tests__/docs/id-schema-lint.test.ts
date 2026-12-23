@@ -24,7 +24,7 @@ describe('the id schema lint rule', () => {
   ])('flags %s in a route, and in a schema', async (code) => {
     expect(await findings(code, 'packages/server/src/routes/probe.routes.ts')).toBe(1);
     expect(await findings(code, 'packages/core-models/src/schemas/probe.schema.ts')).toBe(1);
-  }, 30_000);
+  });
 
   it.each([
     'packages/web/src/pages/probe.tsx',
@@ -32,9 +32,9 @@ describe('the id schema lint rule', () => {
     'e2e/probe.spec.ts',
   ])('applies in %s, where another rule set replaces the first', async (file) => {
     expect(await findings('z.string().uuid()', file)).toBe(1);
-  }, 30_000);
+  });
 
   it('allows idSchema', async () => {
     expect(await findings("z.object({ id: idSchema, other: z.string().min(1) })", 'packages/server/src/routes/probe.routes.ts')).toBe(0);
-  }, 30_000);
+  });
 });

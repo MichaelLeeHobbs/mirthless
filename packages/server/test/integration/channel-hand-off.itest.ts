@@ -8,7 +8,7 @@ import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, deleteTestChannel, describeIntegration, heldTransactions, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
 import { SEND_BACKSTOP_MS } from '../../src/lib/send-backstop.js';
-import { START_TIMEOUT_MS, startAndDie, WAITS_FOR_THE_LOCK } from './support/killed-server.js';
+import { START_TIMEOUT_MS, startAndDie, WAITS_FOR_THE_LOCK, withDeaths } from './support/killed-server.js';
 
 describeIntegration('A send to another channel that a server stop interrupts (real Postgres, killed processes)', () => {
   const TABLE = 'itest_hand_off';
@@ -137,7 +137,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
     return handed!.id;
   }
 
-  it('delivers once when the server stopped while the target ran its scripts', { timeout: 3 * START_TIMEOUT_MS }, async () => {
+  it('delivers once when the server stopped while the target ran its scripts', { timeout: withDeaths(1) }, async () => {
     const found = await pair();
     const messageId = await received(found.sender);
     await startAndDie(mods.pool);
@@ -154,7 +154,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
     expect(unwrap(await mods.MessageService.loadContent(found.sender, messageId, 1, CONTENT_TYPE.RESPONSE))).toBe(`messageId=${String(handed)}`);
   });
 
-  it('runs the target message again with its source map, though its storage mode keeps none', { timeout: 3 * START_TIMEOUT_MS }, async () => {
+  it('runs the target message again with its source map, though its storage mode keeps none', { timeout: withDeaths(1) }, async () => {
     const found = await pair({ targetStorage: 'PRODUCTION', then: "msg = String($s('sourceMessageId')) + ':' + String(msg);" });
     const messageId = await received(found.sender);
     await startAndDie(mods.pool);
@@ -166,7 +166,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
     expect(await delivered()).toEqual([{ messageId: handed, content: `${String(messageId)}:order` }]);
   });
 
-  it('delivers once when the server stopped after the target delivered and before it finished', { timeout: 3 * START_TIMEOUT_MS }, async () => {
+  it('delivers once when the server stopped after the target delivered and before it finished', { timeout: withDeaths(1) }, async () => {
     const found = await pair({ waitsIn: 'postprocessor' });
     await received(found.sender);
     await startAndDie(mods.pool);
@@ -180,7 +180,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
     expect(await messagesOf(found.target)).toHaveLength(1);
   });
 
-  it('delivers once when the sender queues and the server stopped while the queue sent it', { timeout: 3 * START_TIMEOUT_MS }, async () => {
+  it('delivers once when the sender queues and the server stopped while the queue sent it', { timeout: withDeaths(1) }, async () => {
     const found = await pair({ senderQueue: 'ALWAYS' });
     await received(found.sender);
     await startAndDie(mods.pool);
@@ -194,7 +194,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
     expect(await messagesOf(found.target)).toHaveLength(1);
   });
 
-  it('reads ERROR when the target failed the message it had, and hands it on no second time, though the sender queues on failure', { timeout: 3 * START_TIMEOUT_MS }, async () => {
+  it('reads ERROR when the target failed the message it had, and hands it on no second time, though the sender queues on failure', { timeout: withDeaths(1) }, async () => {
     const found = await pair({ senderQueue: 'ON_FAILURE' });
     const messageId = await received(found.sender);
     await startAndDie(mods.pool);
@@ -296,7 +296,7 @@ describeIntegration('A send to another channel that a server stop interrupts (re
     expect(await messagesOf(found.target)).toHaveLength(1);
   });
 
-  it('hands it on again when the target\'s message is gone', { timeout: 3 * START_TIMEOUT_MS }, async () => {
+  it('hands it on again when the target\'s message is gone', { timeout: withDeaths(1) }, async () => {
     const found = await pair();
     await received(found.sender);
     await startAndDie(mods.pool);

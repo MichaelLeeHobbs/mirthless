@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
 import { adminActor, deleteTestChannel, describeIntegration, heldTransactions, loadServerModules, lookedTwice, unwrap, WAIT, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
-import { START_TIMEOUT_MS, startAndDie, WAITS_FOR_THE_LOCK } from './support/killed-server.js';
+import { startAndDie, WAITS_FOR_THE_LOCK, withDeaths } from './support/killed-server.js';
 
 describeIntegration('A channel that answers on receipt (real Postgres)', () => {
   const TABLE = 'itest_on_receipt';
@@ -197,7 +197,7 @@ describeIntegration('A channel that answers on receipt (real Postgres)', () => {
     expect(await delivered()).toEqual(['one', 'two', 'three']);
   });
 
-  it('PIPE-REC-04: ends the message in ERROR that the server died in 3 times, and goes on with the one behind it', { timeout: 5 * START_TIMEOUT_MS }, async () => {
+  it('PIPE-REC-04: ends the message in ERROR that the server died in 3 times, and goes on with the one behind it', { timeout: withDeaths(3) }, async () => {
     const { id } = await deployed();
     const lock = await lockScripts();
     await sendAll(id, ['stops it', 'two']);
