@@ -401,7 +401,7 @@ describe('ServerBackupService', () => {
       it('restores a NO_MESSAGES trigger with its window', async () => {
         await restoreAlert(alertItem({ type: 'NO_MESSAGES', errorTypes: [], regex: null, windowMinutes: 45 }));
         expect(mockAlertCreate).toHaveBeenCalledWith(
-          expect.objectContaining({ trigger: { type: 'NO_MESSAGES', windowMinutes: 45 } }),
+          expect.objectContaining({ trigger: { type: 'NO_MESSAGES', windowMinutes: 45, activeHours: null } }),
         );
       });
 
