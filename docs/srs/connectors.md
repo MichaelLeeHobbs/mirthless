@@ -160,6 +160,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-FILE-08 | A File or SFTP source shall delete, move or leave each file whose message is recorded without an error, as set. | P1 | Test | Proposed |
 | CONN-FILE-09 | A File or SFTP source shall be able to move a file whose message is recorded with an error to a folder set for failures. | P2 | Test | Proposed |
 | CONN-FILE-10 | A File or SFTP destination whose append fails shall restore the file's earlier length, or end the message in error, unqueued, naming the file. | P1 | Test | Proposed |
+| CONN-FILE-11 | A File or DICOM connector whose delete or move of a local file fails because another program has the file open shall try again for at least 1 second before it counts as failed, and shall not, in those tries, delete, move or replace a file that was written in the meantime. | P2 | Test | Proposed |
 
 - CONN-FILE-01: source: D-304, D-315 (links are skipped); docs/user/connector-reference.md "FILE: what it does", `fileFilter`, `ignoreDot`. Which folders a File connector may use is SEC-PRV-02.
 - CONN-FILE-02: source: docs/user/connector-reference.md `checkFileAge`, `fileAgeMs`, `minFileAgeMs`.
@@ -171,6 +172,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-FILE-08: source: srs-debate 2026-11-24, finding C25 (Customer 9; Scope keeps).
 - CONN-FILE-09: source: srs-debate 2026-11-24, finding C25 (Customer 9 at P1; Scope at P2). Mirth has an error folder; the importer warns today.
 - CONN-FILE-10: source: srs-debate 2026-11-24, finding C29 (Domain 10, reworded by Tester; Scope cut the "until a person clears it" clause).
+- CONN-FILE-11: source: D-504, #709. Not SFTP: a server does not say that a file is in use.
 
 ## SFTP (SFTP)
 
