@@ -921,7 +921,7 @@ The answer to `httpFetch`, and to an HTTP destination with `scheme` HTTPS or a T
 
 ## A DICOM Sender refuses an image whose UID is too long (D-423, #482)
 
-An image whose SOP Instance UID or SOP Class UID has more than the 64 characters DICOM allows was sent under the first 64 of them, and could read SENT. It is now an ERROR that says which UID is too long, and nothing is sent. The message is not retried and does not hold its queue. Only broken software makes such UIDs, and the DICOM Listener already refuses an image with such a SOP Instance UID, so this is mostly about files from elsewhere: have the system that made one give it a valid UID.
+An image whose SOP Instance UID or SOP Class UID has more than the 64 characters DICOM allows was sent under the first 64 of them, and could read SENT. It is now an ERROR that says which UID is too long, and nothing is sent. The message is not retried and does not hold its queue. Only broken software makes such UIDs, and the DICOM Listener already refuses an image with such a SOP Instance UID, so this is mostly about files from elsewhere: have the system that made one give it a valid UID. The same goes for a UID with other characters than digits and dots, which the Sender and the Listener now refuse as well (D-475, #565).
 
 ## A MySQL connection over TLS checks the host name in the certificate (D-424)
 

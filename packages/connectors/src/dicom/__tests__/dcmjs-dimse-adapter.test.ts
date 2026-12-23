@@ -82,8 +82,7 @@ describe('DICOM SCP storage', () => {
     expect(received[0]?.filePath).toBe(path.join(storageDir, '1.2.840.113619.2.55.3.dcm'));
   });
 
-  // dcmjs drops every character but digits and dots when it reads a UI value,
-  // so these are what reaches the SCP from inputs a sender could craft.
+  // The UID is read as the dataset's bytes hold it and names the file, so this check alone keeps the file in the directory.
   it.each([
     ['a path that climbs out', '../../escaped'],
     ['only dots', '..'],
