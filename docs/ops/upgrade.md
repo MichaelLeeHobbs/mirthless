@@ -6,6 +6,8 @@ GalvaniGraph applies schema changes through **Drizzle migrations**. The golden r
 > version.** Never point a new binary at an un-migrated database and never point an old
 > binary at a database migrated by a newer version.
 
+What a single change needs from you is in the sections below, and for newer changes in [upgrade-notes](upgrade-notes/).
+
 ## How migrations run
 
 - **Docker (production):** the server container's entrypoint
@@ -1160,13 +1162,16 @@ The answer to a TCP_MLLP, HTTP or FHIR destination that could not be read as it 
 An alert email that failed, or an alert that could not go into its target channel, was sent once and left a line in the server log. It is now tried three more times over about 6 minutes, and one that still fails has a mark on the Alerts page ([what to do](resource-and-observability.md#when-an-alert-does-not-arrive)). Without a mail server set, each email alert now ends in that mark: set one on the Settings page, or remove the action.
 
 - **Log monitoring:** `Failed to send alert email` and `Failed to dispatch alert to channel` are gone. Look for `An alert was not delivered` (ERROR, after the last try) and `An alert was not delivered yet: it is tried again` (WARN).
-- **Events:** `ALERT_DELIVERY_FAILED` is new. `ALERT_SENT` is written once for an email or a webhook, when it was sent or given up.
-- **Older servers:** an alert with a webhook (D-528) cannot be used by a server version before it. Remove the action before you go back.
+- **Events:** `ALERT_DELIVERY_FAILED` is new. `ALERT_SENT` is written once for an email, when it was sent or given up.
 - **API:** the actions of `PUT /alerts/:id` take the `id` that `GET` gives them. Send it, or the action counts as a new one, which loses its mark and ends a try that waits.
 
 ## A message export takes the filters of the message list (#835)
 
 `GET /api/v1/channels/:id/messages/export` took `startDate` and `endDate`, and left out any other filter without a word. It now takes what the list takes, `receivedFrom` and `receivedTo` among them, and answers 400 to a parameter it does not know: change a script that sends the old names. Both the export and the list, `GET /api/v1/channels/:id/messages`, answer 400 to a `metaDataValue` without a `metaDataColumn`, which the list used to ignore.
+
+## Newer notes
+
+This page takes no more notes on single changes (D-593). Each newer one is a file in [upgrade-notes](upgrade-notes/): read those too.
 
 ## Standard upgrade (Docker)
 

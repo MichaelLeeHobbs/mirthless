@@ -9,7 +9,7 @@ Status is one of four words:
 - **Yes**: it works, and an automated test that runs in the gate or in CI proves it.
 - **Partial**: it works with a limit named in the Limits column, or its only proof is a local or manual check.
 - **No**: it is missing. Limits names a workaround, or says "none known". Plan names the issue or ROADMAP item that tracks it.
-- **Won't**: it was decided against. Plan names the decision in [DECISIONS.md](../progress/DECISIONS.md) and quotes it.
+- **Won't**: it was decided against. Plan names the decision, which is in [DECISIONS.md](../progress/DECISIONS.md) or a file in [decisions](../progress/decisions/), and quotes it.
 
 Proof lists test files. Where each one runs decides how much it proves:
 
