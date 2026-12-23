@@ -117,6 +117,19 @@ describe('DatabaseReceiver', () => {
       expect(!result.ok && result.error.message).toContain('selectQuery has more than one statement');
     });
 
+    it.each([
+      ['postgresql', UPDATE_MODE.ALWAYS, /^selectQuery is a statement \(CALL\) and not a query. updateMode ALWAYS adds a lock to it.*every poll would fail. On PostgreSQL a procedure returns at most one row/],
+      ['postgresql', UPDATE_MODE.ONCE, /updateMode ONCE reads the rows through a cursor.*every poll would fail. On PostgreSQL a procedure returns at most one row/],
+      ['mysql', UPDATE_MODE.ON_SUCCESS, /updateMode ON_SUCCESS adds a lock to it.*every poll would fail. Use NEVER .*, ONCE when it only returns them/],
+    ] as const)('refuses a CALL on %s with %s, and names only what works there (#795)', async (vendor, updateMode, why) => {
+      const result = await new DatabaseReceiver(makeConfig({ vendor, selectQuery: 'CALL due()', updateMode, updateQuery: 'UPDATE t SET done = 1' })).onDeploy();
+      expect(!result.ok && result.error.message).toMatch(why);
+    });
+
+    it.each([['postgresql', UPDATE_MODE.NEVER], ['mysql', UPDATE_MODE.NEVER], ['mysql', UPDATE_MODE.ONCE]] as const)('takes a CALL on %s with %s (#795)', async (vendor, updateMode) => {
+      expect((await new DatabaseReceiver(makeConfig({ vendor, selectQuery: 'CALL due()', updateMode, updateQuery: 'UPDATE t SET done = 1' })).onDeploy()).ok).toBe(true);
+    });
+
     it('validates host is required', async () => {
       receiver = new DatabaseReceiver(makeConfig({ host: '' }));
       const result = await receiver.onDeploy();

@@ -109,7 +109,7 @@ It runs on the answer to every delivery: a direct one, one from the destination'
 
 A delivery after the message was routed gives it `channelMap`, `connectorMap` and `responseMap` as they were when the message was routed, with what the script of a JavaScript destination changed in them, never values read again. Such a delivery differs in three ways:
 
-- `sourceMap` is empty where the storage mode does not keep it. Production keeps it only for a channel that takes messages from other channels or answers on receipt. Put what the script needs in `connectorMap` in the destination's transformer.
+- `sourceMap` is as it was stored: a date in it is text.
 - What the script puts in those three maps is gone when it ends: the later destinations and the postprocessor have run, or do not run after a server stop. `globalChannelMap` and `globalMap` keep what it puts there.
 - A script that began to use the maps after a message was routed fails for that message, and the reason names the maps it uses.
 
