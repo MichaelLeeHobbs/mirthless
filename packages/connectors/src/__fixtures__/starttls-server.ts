@@ -85,6 +85,10 @@ export function startSmtpServer(tls: MailTls): Promise<StarttlsServer> {
 export interface Pop3Server extends StarttlsServer {
   /** Ids of the emails that are in the mailbox. */
   left(): readonly string[];
+  /** New emails, behind the others. */
+  deliver(emails: Pop3Mailbox['emails']): void;
+  /** As another client of the mailbox removes every email. */
+  empty(): void;
   /** How many the session open now has asked to remove. */
   marked(): number;
   /** How many clients have signed in. */
@@ -126,5 +130,5 @@ export async function startPop3Server({ emails, instead, ...tls }: Pop3Mailbox):
     const [, name = '', argument = ''] = /^(\S+) ?(.*)$/.exec(line) ?? [];
     return own[name]?.(argument, offers) ?? '-ERR unknown command\r\n';
   }, tls);
-  return { ...server, left: () => mailbox.map(([id]) => id), marked: () => marked.size, sessions: () => sessions };
+  return { ...server, left: () => mailbox.map(([id]) => id), deliver: (more) => { mailbox.push(...more); }, empty: () => { mailbox = []; }, marked: () => marked.size, sessions: () => sessions };
 }

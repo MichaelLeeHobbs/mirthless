@@ -6,7 +6,7 @@ import { connect as connectTls } from 'node:tls';
 import { serverName } from '../tls.js';
 import type { MailServerOptions } from './mail-server.js';
 
-/** The server answered -ERR. After any other error it is open what the server did, and the connection is of no more use. */
+/** The server answered -ERR, or sent an email without content. After any other error it is open what the server did, and the connection is of no more use. */
 export class Pop3Refusal extends Error {}
 
 export interface ListedEmail {
@@ -33,6 +33,7 @@ export interface Pop3Client {
 
 const MAX_STATUS_BYTES = 8_192;
 const LINE_FEED = 0x0a;
+const CARRIAGE_RETURN = 0x0d;
 const DOT = 0x2e;
 const END = Buffer.from('\r\n.\r\n');
 const EMPTY_END = Buffer.from('.\r\n');
@@ -51,15 +52,14 @@ interface Waiting {
 /** Without the end mark, and without the dot that the server puts before each line that begins with one. */
 function unstuffed(chunks: readonly Buffer[], bytes: number): Buffer {
   const body = Buffer.concat(chunks, bytes).subarray(0, bytes - EMPTY_END.length);
-  let from = 0;
   let to = 0;
-  while (from < body.length) {
-    if (body[from] === DOT) from += 1;
-    const lineBreak = body.indexOf('\r\n', from);
-    const next = lineBreak === -1 ? body.length : lineBreak + 2;
-    body.copyWithin(to, from, next);
-    to += next - from;
-    from = next;
+  let lineStarts = true;
+  let last = 0;
+  // By the byte: a call for each line stops the server for seconds on an email of nothing but line ends.
+  for (const byte of body) {
+    if (!lineStarts || byte !== DOT) body[to++] = byte;
+    lineStarts = byte === LINE_FEED && last === CARRIAGE_RETURN;
+    last = byte;
   }
   return body.subarray(0, to);
 }
@@ -179,13 +179,14 @@ class Pop3Connection {
 
 const linesOf = (body: Buffer): readonly string[] => body.toString('utf8').split('\r\n').filter((line) => line !== '');
 
-/** A refusal with what was asked for, never the command: that may hold the password. */
-async function asked<T>(what: string, answer: Promise<T>): Promise<T> {
+/** A refusal with what was asked for, never the command, and without the `secret` that a server may repeat. */
+async function asked<T>(what: string, answer: Promise<T>, secret = ''): Promise<T> {
   try {
     return await answer;
   } catch (err) {
-    if (err instanceof Pop3Refusal) throw new Pop3Refusal(`The POP3 server refused ${what}: ${err.message}`, { cause: err });
-    throw err;
+    if (!(err instanceof Pop3Refusal)) throw err;
+    const said = secret === '' ? err.message : err.message.replaceAll(secret, '[password]');
+    throw new Pop3Refusal(`The POP3 server refused ${what}: ${said}`);
   }
 }
 
@@ -221,8 +222,11 @@ export function createPop3Client(options: MailServerOptions): Pop3Client {
     if (opened === null) throw new Error('The POP3 client is not connected');
     return opened;
   };
-  const read = async (command: string, number: number): Promise<Buffer> =>
-    asked(`email ${String(number)}`, connection().command(command, true));
+  const read = async (command: string, number: number): Promise<Buffer> => {
+    const email = await asked(`email ${String(number)}`, connection().command(command, true));
+    if (email.length === 0) throw new Pop3Refusal(`The POP3 server sent email ${String(number)} without content`);
+    return email;
+  };
 
   return {
     async connect(): Promise<void> {
@@ -230,7 +234,7 @@ export function createPop3Client(options: MailServerOptions): Pop3Client {
       await asked('the connection', opened.greeting());
       await secureIfAsked(opened, options);
       await asked('the username', opened.command(`USER ${options.username}`));
-      await asked('the sign-in', opened.command(`PASS ${options.password}`));
+      await asked('the sign-in', opened.command(`PASS ${options.password}`), options.password.trim());
     },
     async list(): Promise<readonly ListedEmail[]> {
       return linesOf(await asked('the ids of the emails (UIDL), without which it cannot be told which were read', connection().command('UIDL', true))).map(toListed);

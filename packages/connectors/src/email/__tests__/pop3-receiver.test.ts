@@ -73,12 +73,11 @@ describe('an EMAIL source over POP3', () => {
 
   it('keeps an email that was not dispatched, and tries it again', async () => {
     server = await startPop3Server({ emails: [['a', email('one')], ['b', email('two')]] });
-    let answers = [FAILED];
+    const answers = [FAILED];
     const { taken } = await start(() => answers.shift() ?? RECORDED);
 
     await vi.waitFor(() => { expect(server!.left()).toEqual([]); }, UNIT_WAIT);
     expect(subjects(taken)).toEqual(['one', 'two', 'one']);
-    answers = [];
   });
 
   it.each([
@@ -126,6 +125,94 @@ describe('an EMAIL source over POP3', () => {
     await vi.waitFor(() => { expect(server!.left()).toEqual([]); }, UNIT_WAIT);
 
     expect(subjects(taken)).toEqual(['one', 'other']);
+  });
+
+  it.each([
+    ['listed beside it', [['1', email('HL7 one')], ['1', email('Lunch')]], []],
+    ['that came after it was removed', [['1', email('HL7 one')]], [['1', email('Lunch')]]],
+  ] as const)('leaves an email to the subject filter although its id is that of one it dispatched, %s', async (_what, emails, later) => {
+    server = await startPop3Server({ emails });
+    const { taken } = await start(undefined, { subjectFilter: 'hl7' });
+    await vi.waitFor(() => { expect(server!.left()).toHaveLength(emails.length - 1); }, UNIT_WAIT);
+    server.deliver(later);
+    await polls(3);
+
+    expect(subjects(taken)).toEqual(['HL7 one']);
+    expect(server.left()).toEqual(['1']);
+  });
+
+  it('dispatches an email with the id of one that the subject filter left out, beside it or after it', async () => {
+    server = await startPop3Server({ emails: [['1', email('Lunch')], ['1', email('HL7 one')]] });
+    const { taken } = await start(undefined, { subjectFilter: 'hl7' });
+    await vi.waitFor(() => { expect(subjects(taken)).toEqual(['HL7 one']); }, UNIT_WAIT);
+    await vi.waitFor(() => { expect(server!.left()).toEqual(['1']); }, UNIT_WAIT);
+    await polls(2);
+    server.empty();
+    await polls(2);
+    server.deliver([['1', email('HL7 two')]]);
+
+    await vi.waitFor(() => { expect(server!.left()).toEqual([]); }, UNIT_WAIT);
+    expect(subjects(taken)).toEqual(['HL7 one', 'HL7 two']);
+  });
+
+  it('dispatches an email with the id of one it left there after an error, beside it or after it, and not that one again', async () => {
+    const bad = ['1', email('bad')] as const;
+    server = await startPop3Server({ emails: [bad, ['1', email('two')]] });
+    const { taken } = await start((raw) => (raw.sourceMap?.['subject'] === 'bad' ? { ok: true, value: { messageId: 1, status: 'ERROR' } as DispatchResult, error: null } : RECORDED));
+    await vi.waitFor(() => { expect(subjects(taken)).toEqual(['bad', 'two']); }, UNIT_WAIT);
+    await polls(2);
+    expect(server.left()).toEqual(['1']);
+
+    server.empty();
+    await polls(2);
+    server.deliver([bad]);
+    await polls(3);
+    const read = server.heard.filter(({ line }) => line === 'RETR 1').length;
+    await polls(3);
+    expect(server.heard.filter(({ line }) => line === 'RETR 1')).toHaveLength(read);
+    expect(subjects(taken)).toEqual(['bad', 'two']);
+
+    server.empty();
+    await polls(2);
+    server.deliver([['1', email('three')]]);
+    await vi.waitFor(() => { expect(server!.left()).toEqual([]); }, UNIT_WAIT);
+    expect(subjects(taken)).toEqual(['bad', 'two', 'three']);
+  });
+
+  it.each([['', 'RETR'], ['hl7', 'TOP and RETR']])('takes no email that the server sends without content (filter "%s", %s)', async (subjectFilter) => {
+    server = await startPop3Server({ emails: [['a', email('HL7')]], instead: (line) => (/^(TOP|RETR)/.test(line) ? '+OK\r\n.\r\n' : undefined) });
+    const { taken, health } = await start(undefined, { subjectFilter });
+
+    await vi.waitFor(() => { expect(health()).toMatch(/email 1 without content/); }, UNIT_WAIT);
+    await polls(2);
+    expect(taken).toEqual([]);
+    expect(server.left()).toEqual(['a']);
+  });
+
+  it('reads the whole email for its subject when the server sends its header without content', async () => {
+    server = await startPop3Server({ emails: [['a', email('HL7')]], instead: (line) => (line.startsWith('TOP') ? '+OK\r\n.\r\n' : undefined) });
+    const { taken } = await start(undefined, { subjectFilter: 'hl7' });
+
+    await vi.waitFor(() => { expect(server!.left()).toEqual([]); }, UNIT_WAIT);
+    expect(subjects(taken)).toEqual(['HL7']);
+  });
+
+  it.each([
+    ['the connection is lost at QUIT', 'QUIT', null],
+    ['the server refuses QUIT', 'QUIT', '-ERR not now\r\n'],
+    ['the server refuses DELE', 'DELE', '-ERR not now\r\n'],
+  ])('says that a redeploy sends an email again when %s during a stop', async (_what, command, answer) => {
+    server = await startPop3Server({ emails: [['a', email('one')]], instead: (line) => (line.startsWith(command) && (command === 'DELE' || server!.marked() > 0) ? answer : undefined) });
+    let letGo = (): void => undefined;
+    const held = new Promise<void>((resolve) => { letGo = resolve; });
+    const { source, taken, log } = await start(async () => { await held; return RECORDED; });
+    await vi.waitFor(() => { expect(taken).toHaveLength(1); }, UNIT_WAIT);
+
+    const stopping = source.onStop();
+    letGo();
+    expect((await stopping).ok).toBe(true);
+
+    expect(log.errors.map(({ msg }) => msg)).toEqual([expect.stringMatching(/a redeploy or a restart of the server sends them again/)]);
   });
 
   it('reads only the header of an email that the subject filter leaves out, and that once', async () => {
@@ -219,14 +306,20 @@ describe('an EMAIL source over POP3', () => {
     const { source } = await start();
     await vi.waitFor(() => { expect(server!.heard.at(-1)?.line).toBe('UIDL'); }, UNIT_WAIT);
 
+    const from = performance.now();
     expect((await source.onStop()).ok).toBe(true);
+    // The answer it waits for has a limit of 30 seconds.
+    expect(performance.now() - from).toBeLessThan(15_000);
   });
 
-  it('says at the start why it cannot sign in, without the password', async () => {
-    server = await startPop3Server({ emails: [] });
+  it.each([
+    ['', undefined, /refused the sign-in: \[AUTH\] invalid login$/],
+    [', though the server repeats it', (line: string) => (line.startsWith('PASS') ? `-ERR bad command: ${line}\r\n` : undefined), /refused the sign-in: bad command: PASS \[password\]$/],
+  ])('says at the start why it cannot sign in, without the password%s', async (_what, instead, said) => {
+    server = await startPop3Server({ emails: [], ...(instead ? { instead } : {}) });
     const { health, log } = await start(undefined, { password: 'wrong-one' });
 
-    await vi.waitFor(() => { expect(health()).toMatch(/refused the sign-in: /); }, UNIT_WAIT);
+    await vi.waitFor(() => { expect(health()).toMatch(said); }, UNIT_WAIT);
     expect(JSON.stringify([health(), log.errors])).not.toContain('wrong-one');
   });
 

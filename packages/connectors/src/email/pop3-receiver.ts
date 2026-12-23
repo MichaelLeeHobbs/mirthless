@@ -25,6 +25,17 @@ export interface Pop3ReceiverConfig extends MailServerOptions {
 
 export type Pop3ClientFactory = (options: MailServerOptions) => Pop3Client;
 
+/** A mailbox email, told from others that are listed with the same id. */
+interface Email extends ListedEmail {
+  /** For a poll, which can take several sessions. */
+  readonly key: string;
+  /** Another email is listed with the same id. */
+  readonly shared: boolean;
+}
+
+/** `held`: recorded with an error, so it stays on the server. `removed`: the server said so. */
+type Fate = 'dispatched' | 'removed' | 'held';
+
 /** One start of the source. */
 interface Session {
   client: Pop3Client | null;
@@ -32,15 +43,27 @@ interface Session {
   live: boolean;
   /** An email is being dispatched or marked as deleted. */
   inHand: boolean;
-  /** Ids of the emails that the server removes once this connection quits. */
-  marked: string[];
+  /** The emails that the server removes once this connection quits. */
+  marked: { readonly id: string; readonly digest: string }[];
 }
 
 interface Poll {
-  /** An id that is listed twice is that of two copies: the second one is for the next poll. */
   readonly tried: Set<string>;
   readonly unreadable: string[];
   failure: Error | null;
+}
+
+const LOST_AT_STOP = 'Emails dispatched and not removed from the mail server before the source stopped: a redeploy or a restart of the server sends them again';
+
+function toEmails(listed: readonly ListedEmail[]): readonly Email[] {
+  const times = new Map<string, number>();
+  for (const { id } of listed) times.set(id, (times.get(id) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return listed.map((email) => {
+    const nth = (seen.get(email.id) ?? 0) + 1;
+    seen.set(email.id, nth);
+    return { ...email, key: `${email.id} ${String(nth)}`, shared: times.get(email.id) !== 1 };
+  });
 }
 
 /** An Email source over POP3, which has no folders, no marks and no way to keep an email but to leave it unread (D-615). */
@@ -57,12 +80,12 @@ export class Pop3Receiver implements SourceConnectorRuntime {
   /** The poll in flight, of this session or of one that was halted; there is never a second, since the server lets in one client. */
   private polling: Promise<void> | null = null;
   /**
-   * By id, the digest of an email this instance dispatched, and whether the server said that it removed it.
-   * One that is listed again is removed without a dispatch only when it is still the same email.
+   * What became of the emails this instance dispatched, by id and then by digest: a server can give the id of an email that is
+   * gone to a new one, or one id to several.
    */
-  private readonly recorded = new Map<string, { readonly digest: string; removed: boolean }>();
-  /** Emails the pipeline recorded with an error: they stay on the server, and nothing there can say so. */
-  private readonly heldAfterError = new Set<string>();
+  private readonly fates = new Map<string, Map<string, Fate>>();
+  /** Ids of held emails that a listing lacked, or had more than once: what has the id now can be another email. */
+  private readonly inDoubt = new Set<string>();
   /** By the subject filter. An email does not change, so its subject is not asked for again. */
   private readonly filteredOut = new Set<string>();
   /** Emails that could not be read, or that ended a poll, longest ago first: a poll tries them after all others. */
@@ -140,9 +163,12 @@ export class Pop3Receiver implements SourceConnectorRuntime {
     try {
       await work();
     } catch (err) {
+      if (!session.live) {
+        if (session.marked.length > 0) this.logger.error({ ...errorInfo(err), emails: session.marked.length }, LOST_AT_STOP);
+        return;
+      }
       // Otherwise a lost connection leaves the channel STARTED but silently idle.
-      if (session.live || session.marked.length > 0) this.logger.error(errorInfo(err), 'Email poll failed; will connect again');
-      if (!session.live) return;
+      this.logger.error(errorInfo(err), 'Email poll failed; will connect again');
       this.backoff.failed();
       this.health(stderr(err));
     } finally {
@@ -158,11 +184,11 @@ export class Pop3Receiver implements SourceConnectorRuntime {
     await this.quit(session);
   }
 
-  private async open(session: Session): Promise<{ readonly client: Pop3Client; readonly emails: readonly ListedEmail[] }> {
+  private async open(session: Session): Promise<{ readonly client: Pop3Client; readonly emails: readonly Email[] }> {
     const client = this.createClient(this.config);
     session.client = client;
     await connectFresh(client, POP3_OP_TIMEOUT_MS, 'POP3 connect');
-    return { client, emails: await withTimeout(client.list(), POP3_OP_TIMEOUT_MS, 'POP3 list') };
+    return { client, emails: toEmails(await withTimeout(client.list(), POP3_OP_TIMEOUT_MS, 'POP3 list')) };
   }
 
   private async quit(session: Session): Promise<void> {
@@ -170,19 +196,16 @@ export class Pop3Receiver implements SourceConnectorRuntime {
     if (client === null) return;
     try {
       await withTimeout(client.quit(), POP3_OP_TIMEOUT_MS, 'POP3 quit');
-      for (const id of marked) {
-        const email = this.recorded.get(id);
-        if (email) email.removed = true;
-      }
+      for (const { id, digest } of marked) this.setFate(id, digest, 'removed');
     } catch (err) {
       if (marked.length === 0) return;
       if (!(err instanceof Pop3Refusal)) throw err;
-      this.logger.error({ ...errorInfo(err), emails: marked.length }, 'Emails dispatched and not all removed from the mail server; will retry only the removal');
+      this.logger.error({ ...errorInfo(err), emails: marked.length }, session.live ? 'Emails dispatched and not all removed from the mail server; will retry only the removal' : LOST_AT_STOP);
     } finally {
       client.destroy();
       session.client = null;
-      session.marked = [];
     }
+    session.marked = [];
   }
 
   private async takeEmails(session: Session): Promise<void> {
@@ -206,63 +229,81 @@ export class Pop3Receiver implements SourceConnectorRuntime {
     let more = false;
     for (const email of this.inOrder(emails)) {
       if (!session.live) break;
-      if (poll.tried.has(email.id) || this.staysThere(email.id)) continue;
+      if (poll.tried.has(email.key) || this.staysThere(email)) continue;
       // One that failed may end the connection, and the server then removes nothing.
       more = session.marked.length > 0 && (Date.now() - since >= REMOVE_AFTER_MS || this.failed.has(email.id));
       if (more) break;
-      poll.tried.add(email.id);
+      poll.tried.add(email.key);
       await this.take(session, client, email, poll);
     }
     await this.quit(session);
     return more;
   }
 
-  private staysThere(id: string): boolean {
-    return this.heldAfterError.has(id) || this.filteredOut.has(id);
+  /** Known without reading it. */
+  private staysThere({ id, shared }: Email): boolean {
+    if (shared) return false;
+    const fates = this.fates.get(id);
+    return this.filteredOut.has(id) || (fates !== undefined && !this.inDoubt.has(id) && [...fates.values()].every((fate) => fate === 'held'));
+  }
+
+  private setFate(id: string, digest: string, fate: Fate): void {
+    this.fates.set(id, (this.fates.get(id) ?? new Map<string, Fate>()).set(digest, fate));
   }
 
   /** The failed ones take turns, because one that ends every poll would keep those after it waiting for good. */
-  private inOrder(emails: readonly ListedEmail[]): readonly ListedEmail[] {
-    const byId = new Map(emails.map((email) => [email.id, email]));
-    const failed = [...this.failed].flatMap((id) => byId.get(id) ?? []);
-    return [...emails.filter(({ id }) => !this.failed.has(id)), ...failed];
+  private inOrder(emails: readonly Email[]): readonly Email[] {
+    const turns = new Map([...this.failed].map((id, i) => [id, i + 1]));
+    const turnOf = ({ id }: Email): number => turns.get(id) ?? 0;
+    return [...emails].sort((a, b) => turnOf(a) - turnOf(b));
   }
 
   /** A listing can lack an email that is still there, so one that was dispatched is forgotten only when the server said it removed it. */
-  private forgetGone(emails: readonly ListedEmail[]): void {
+  private forgetGone(emails: readonly Email[]): void {
     const listed = new Set(emails.map(({ id }) => id));
-    for (const [id, { removed }] of this.recorded) {
-      if (removed && !listed.has(id)) this.recorded.delete(id);
+    const listedOnce = new Set(emails.filter(({ shared }) => !shared).map(({ id }) => id));
+    for (const [id, fates] of this.fates) {
+      if (listedOnce.has(id)) continue;
+      this.inDoubt.add(id);
+      if (!listed.has(id)) this.forgetRemoved(id, fates);
     }
-    for (const ids of [this.failed, this.filteredOut, this.reportedUnreadable]) {
-      for (const id of ids) {
-        if (!listed.has(id)) ids.delete(id);
-      }
+    for (const [ids, still] of [[this.failed, listed], [this.reportedUnreadable, listed], [this.filteredOut, listedOnce]] as const) {
+      for (const id of ids) if (!still.has(id)) ids.delete(id);
     }
   }
 
-  private async take(session: Session, client: Pop3Client, { id, number }: ListedEmail, poll: Poll): Promise<void> {
-    if (this.config.subjectFilter !== '' && !this.recorded.has(id)) {
+  private forgetRemoved(id: string, fates: Map<string, Fate>): void {
+    for (const [digest, fate] of fates) if (fate === 'removed') fates.delete(digest);
+    if (fates.size > 0) return;
+    this.fates.delete(id);
+    this.inDoubt.delete(id);
+  }
+
+  private async take(session: Session, client: Pop3Client, email: Email, poll: Poll): Promise<void> {
+    const { id, number } = email;
+    if (this.config.subjectFilter !== '' && !this.fates.has(id)) {
       const head = await this.read(session, id, poll, () => client.readHead(number));
-      if (head === null || !session.live) return;
-      if (!matchesSubject(envelopeOf(head), this.config.subjectFilter)) {
-        this.failed.delete(id);
-        this.filteredOut.add(id);
-        return;
-      }
+      if (head === null || !session.live || this.filterOut(email, head)) return;
     }
     const source = await this.read(session, id, poll, () => client.read(number));
     if (source === null || !session.live) return;
     this.failed.delete(id);
     session.inHand = true;
     try {
-      await this.process(session, client, { id, number }, source);
+      await this.process(session, client, email, source);
     } catch (err) {
       this.failed.add(id);
       throw err;
     } finally {
       session.inHand = false;
     }
+  }
+
+  private filterOut({ id, shared }: Email, headOrWhole: Buffer): boolean {
+    if (matchesSubject(envelopeOf(headOrWhole), this.config.subjectFilter)) return false;
+    this.failed.delete(id);
+    if (!shared) this.filteredOut.add(id);
+    return true;
   }
 
   /** Null for one that costs only itself. Rejects when the connection is lost or in doubt. */
@@ -281,19 +322,26 @@ export class Pop3Receiver implements SourceConnectorRuntime {
     }
   }
 
-  private async process(session: Session, client: Pop3Client, { id, number }: ListedEmail, source: Buffer): Promise<void> {
+  private async process(session: Session, client: Pop3Client, email: Email, source: Buffer): Promise<void> {
+    const { id, number, shared } = email;
     const digest = createHash('sha256').update(source).digest('base64');
-    const before = this.recorded.get(id);
-    if (before?.digest !== digest) {
-      if (!(await this.dispatch(id, digest, source))) return;
-    } else if (before.removed) {
+    const before = this.fates.get(id)?.get(digest);
+    if (before === 'held') {
+      if (shared) return;
+      this.fates.set(id, new Map([[digest, before]]));
+      this.inDoubt.delete(id);
+      return;
+    }
+    if (before === undefined) {
+      if (this.filterOut(email, source) || !(await this.dispatch(id, digest, source))) return;
+    } else if (before === 'removed') {
       this.logger.warn({ id }, 'The mail server still has an email that it said it removed, or a second copy of it; it is removed and not dispatched again');
     }
     try {
       await withTimeout(client.markDeleted(number), POP3_OP_TIMEOUT_MS, 'POP3 delete');
-      session.marked.push(id);
+      session.marked.push({ id, digest });
     } catch (err) {
-      this.logger.error({ ...errorInfo(err), id }, 'Email dispatched and not removed from the mail server; will retry only the removal');
+      this.logger.error({ ...errorInfo(err), id }, session.live ? 'Email dispatched and not removed from the mail server; will retry only the removal' : LOST_AT_STOP);
       if (!(err instanceof Pop3Refusal)) throw err;
     }
   }
@@ -309,14 +357,14 @@ export class Pop3Receiver implements SourceConnectorRuntime {
     }
     const failure = unrecorded(result, true);
     if (failure !== null) {
-      this.heldAfterError.add(id);
+      this.setFate(id, digest, 'held');
       this.logger.error(
         { ...errorInfo(failure), id },
         'Pipeline recorded an error for this email; it stays on the mail server and is not dispatched again before a restart or a redeploy',
       );
       return false;
     }
-    this.recorded.set(id, { digest, removed: false });
+    this.setFate(id, digest, 'dispatched');
     return true;
   }
 

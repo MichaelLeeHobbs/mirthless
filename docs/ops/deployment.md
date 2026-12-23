@@ -123,7 +123,9 @@ Source connectors (TCP/MLLP, DICOM, HTTP sources) open their own ports inside th
 - **DICOM is beta.** It has no TLS support yet.
 - **Not built yet:** extracting attachments from inbound messages, multi-threaded
   destination queues, and FTP/SMB/S3/WebDAV file transports. The UI no longer offers them.
-- **Email source:** after processing an email, GalvaniGraph sets the IMAP keyword
+- **Email source over POP3:** a crash during a poll sends emails again that were not yet removed from the server
+  ([connector reference](../user/connector-reference.md#email-over-pop3)).
+- **Email source over IMAP:** after processing an email, GalvaniGraph sets the IMAP keyword
   `$GalvaniGraphDispatched` on it before the post-action (mark read, delete or move). An
   email marked `$GalvaniFlowDispatched` or `$MirthlessDispatched` by a version from
   before a rename counts as dispatched too. If the
