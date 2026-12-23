@@ -5,7 +5,6 @@ import { EngineManager, type DeployedChannel } from '../engine.js';
 import { logger } from '../lib/logger.js';
 import { QUEUE_READ_MS, QueueManagerService } from '../services/queue-manager.service.js';
 import { SettingsService } from '../services/settings.service.js';
-import { UNIT_WAIT } from '../../../test-limits.js';
 
 const NOW = 5_000;
 
@@ -47,15 +46,15 @@ describe('the alert checks of the running channels', () => {
 
   afterEach(() => { vi.clearAllMocks(); });
 
-  it('goes on to the next channel when the error rate check of one fails, and logs it', async () => {
+  it('goes on to the next channel when the error rate check of one fails, and logs it', () => {
     const failing = deploy(engine, 'a');
-    failing.checkErrorRate.mockRejectedValueOnce(new Error('smtp down'));
+    failing.checkErrorRate.mockImplementationOnce(() => { throw new Error('no alerts'); });
     const next = deploy(engine, 'b');
 
     engine.checkErrorRates(NOW);
 
     expect(next.checkErrorRate).toHaveBeenCalledWith('b', NOW);
-    await vi.waitFor(() => { expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String)); }, UNIT_WAIT);
+    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'no alerts' }), expect.any(String));
   });
 
   it('reads the queues of the channels with an alert on them, once for all, and gives each channel its own by name', async () => {
@@ -134,13 +133,13 @@ describe('the alert checks of the running channels', () => {
 
   it('goes on to the next channel when the queue check of one fails, and logs it', async () => {
     const failing = deploy(engine, 'a');
-    failing.checkQueues.mockRejectedValueOnce(new Error('smtp down'));
+    failing.checkQueues.mockImplementationOnce(() => { throw new Error('no alerts'); });
     const next = deploy(engine, 'b');
 
     await engine.checkQueueDepths(NOW);
 
     expect(next.checkQueues).toHaveBeenCalled();
-    await vi.waitFor(() => { expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'smtp down' }), expect.any(String)); }, UNIT_WAIT);
+    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'a', errMsg: 'no alerts' }), expect.any(String));
   });
 
   describe('the time between two checks of the queues', () => {

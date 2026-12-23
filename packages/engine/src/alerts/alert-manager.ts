@@ -38,7 +38,6 @@ export class AlertManager {
    */
   loadAlerts(alerts: readonly LoadedAlert[]): void {
     const before = new Map(this.alerts.map((alert) => [alert.id, alert]));
-    // An unchanged alert stays the same object: a check under way then finds that it is still in force.
     this.alerts = alerts.map((alert) => {
       const known = before.get(alert.id);
       return known && JSON.stringify(known) === JSON.stringify(alert) ? known : alert;
@@ -67,34 +66,27 @@ export class AlertManager {
     return this.alerts;
   }
 
-  async handleEvent(event: ChannelErrorEvent): Promise<void> {
-    for (const { id } of evaluateAlerts(event, this.alerts)) {
-      // As it is now: alerts can be loaded again while one before it is being sent.
-      const [alert] = evaluateAlerts(event, this.alerts.filter((a) => a.id === id));
-      if (!alert || this.isThrottled(alert, event.timestamp)) continue;
-      if (this.isMaxedOut(alert)) continue;
-
-      // Record before sending: errors arrive in bursts, and the ones that
-      // arrive while this alert is still being sent must count as throttled.
+  handleEvent(event: ChannelErrorEvent): void {
+    for (const alert of evaluateAlerts(event, this.alerts)) {
+      if (this.isThrottled(alert, event.timestamp) || this.isMaxedOut(alert)) continue;
       this.recordAlert(alert.id, event.timestamp);
-      await dispatchActions(alert, event, this.deps);
+      dispatchActions(alert, event, this.deps);
     }
   }
 
   /** Each silence alerts once, then repeats per reAlertIntervalMs (if set) until a message arrives. */
-  async checkSilence(channelId: string, lastActivityAt: number, now: number): Promise<void> {
+  checkSilence(channelId: string, lastActivityAt: number, now: number): void {
     for (const alert of this.alerts) {
       if (!alert.enabled || alert.trigger.type !== 'NO_MESSAGES' || !coversChannel(alert, channelId)) continue;
       const { windowMinutes, activeHours } = alert.trigger;
       const windowMs = windowMinutes * MINUTE_MS;
       if (now - lastActivityAt < windowMs) continue;
       if (activeHours && !(isActiveAt(activeHours, now) && activeMsBetween(activeHours, lastActivityAt, now, windowMs) >= windowMs)) continue;
-      // Changed or removed while one before it was being sent: the next check takes it as it is now.
-      if (!this.alerts.includes(alert) || !this.shouldRealertSilence(alert, lastActivityAt, now)) continue;
+      if (!this.shouldRealertSilence(alert, lastActivityAt, now)) continue;
 
       this.recordAlert(alert.id, now);
       this.silenceAlertedFor.set(alert.id, lastActivityAt);
-      await dispatchActions(alert, {
+      dispatchActions(alert, {
         channelId,
         errorTypes: ['NO_MESSAGES'],
         errorMessage: `No messages received in the last ${String(windowMinutes)} minutes${activeHours ? ' of its active hours' : ''}`,
@@ -115,15 +107,15 @@ export class AlertManager {
     return this.alerts.some((alert) => alert.enabled && alert.trigger.type === 'QUEUE_DEPTH' && coversChannel(alert, channelId));
   }
 
-  /** `readings` holds every queue of the channel, the empty ones too. Each alert is judged before any is sent. */
-  async checkQueues(channelId: string, readings: readonly QueueReading[], now: number): Promise<void> {
-    await Promise.all(this.alerts.map((alert) => {
-      if (!alert.enabled || alert.trigger.type !== 'QUEUE_DEPTH' || !coversChannel(alert, channelId)) return undefined;
+  /** `readings` holds every queue of the channel, the empty ones too. */
+  checkQueues(channelId: string, readings: readonly QueueReading[], now: number): void {
+    for (const alert of this.alerts) {
+      if (!alert.enabled || alert.trigger.type !== 'QUEUE_DEPTH' || !coversChannel(alert, channelId)) continue;
       this.warnOfDeadQueue(alert, alert.trigger.destination, readings);
       const { watch, problem } = judgeQueues(alert.trigger, readings, this.queueWatches.get(alert.id) ?? NOT_WATCHED, now);
       this.queueWatches.set(alert.id, watch);
-      return this.tellOnce(alert, { channelId, errorTypes: ['QUEUE_DEPTH'], timestamp: now }, problem);
-    }));
+      this.tellOnce(alert, { channelId, errorTypes: ['QUEUE_DEPTH'], timestamp: now }, problem);
+    }
   }
 
   /** No reading looks like an empty queue. A destination that is added again has another number. */
@@ -150,16 +142,16 @@ export class AlertManager {
     this.outcomes.add(outcome, now);
   }
 
-  async checkErrorRate(channelId: string, now: number): Promise<void> {
-    await Promise.all(this.alerts.map((alert) => {
-      if (!alert.enabled || alert.trigger.type !== 'ERROR_RATE' || !coversChannel(alert, channelId)) return undefined;
+  checkErrorRate(channelId: string, now: number): void {
+    for (const alert of this.alerts) {
+      if (!alert.enabled || alert.trigger.type !== 'ERROR_RATE' || !coversChannel(alert, channelId)) continue;
       const problem = judgeErrorRate(alert.trigger, this.outcomes.since(now - alert.trigger.windowMinutes * MINUTE_MS));
-      return this.tellOnce(alert, { channelId, errorTypes: ['ERROR_RATE'], timestamp: now }, problem);
-    }));
+      this.tellOnce(alert, { channelId, errorTypes: ['ERROR_RATE'], timestamp: now }, problem);
+    }
   }
 
   /** Once for as long as there is a problem, and then per reAlertIntervalMs, if set. */
-  private async tellOnce(alert: LoadedAlert, event: Omit<ChannelErrorEvent, 'errorMessage'>, problem: string | null): Promise<void> {
+  private tellOnce(alert: LoadedAlert, event: Omit<ChannelErrorEvent, 'errorMessage'>, problem: string | null): void {
     if (problem === null) {
       this.toldOf.delete(alert.id);
       return;
@@ -168,7 +160,7 @@ export class AlertManager {
     if (this.toldOf.has(alert.id) && !alert.reAlertIntervalMs) return;
     this.recordAlert(alert.id, event.timestamp);
     this.toldOf.add(alert.id);
-    await dispatchActions(alert, { ...event, errorMessage: problem }, this.deps);
+    dispatchActions(alert, { ...event, errorMessage: problem }, this.deps);
   }
 
   resetAlert(alertId: string): void {

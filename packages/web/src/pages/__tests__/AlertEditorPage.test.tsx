@@ -124,10 +124,10 @@ describe('AlertEditorPage (create mode)', () => {
 describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
   const ID = 'a0000000-0000-4000-8000-000000000001';
 
-  function open(channelIds: readonly string[], actions: readonly unknown[] = [], trigger: unknown = { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null }): void {
+  function open(channelIds: readonly string[], actions: readonly unknown[] = [], trigger: unknown = { type: 'CHANNEL_ERROR', errorTypes: ['ANY'], regex: null }, failures: readonly unknown[] = []): void {
     params = { id: ID };
     stored = {
-      id: ID, name: 'Lab feed', description: '', enabled: true, revision: 3, channelIds, actions, trigger,
+      id: ID, name: 'Lab feed', description: '', enabled: true, revision: 3, channelIds, actions, trigger, failures,
       subjectTemplate: null, bodyTemplate: null, reAlertIntervalMs: null, maxAlerts: null,
     };
     updateMutateAsync.mockResolvedValue(stored);
@@ -235,6 +235,35 @@ describe('AlertEditorPage: the channels of a stored alert (#598)', () => {
     expect(screen.getByText(/^This action has a channel that is not in your list/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Lab feed 2' } });
     expect(await saved()).toMatchObject({ actions: [{ type: 'CHANNEL', channelId: 'hidden' }] });
+  });
+
+  it('shows at the action itself that its last alert did not arrive, and sends each action with its id (#336)', async () => {
+    open(['c1'], [
+      { id: 'x1', actionType: 'EMAIL', recipients: ['oncall@example.test'], properties: null },
+      { id: 'x2', actionType: 'EMAIL', recipients: ['lead@example.test'], properties: null },
+    ], undefined, [{ actionId: 'x2', at: '2026-12-22T09:00:00.000Z', attempts: 4, error: 'connect ECONNREFUSED' }]);
+
+    expect(screen.getAllByText(/The last alert did not arrive \(.*, after 4 attempts\): connect ECONNREFUSED/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Action' }));
+    fireEvent.change(screen.getAllByLabelText(/^Recipients/)[2]!, { target: { value: 'night@example.test' } });
+    expect((await saved() as { actions: unknown }).actions).toEqual([
+      { id: 'x1', type: 'EMAIL', recipients: ['oncall@example.test'] },
+      { id: 'x2', type: 'EMAIL', recipients: ['lead@example.test'] },
+      { type: 'EMAIL', recipients: ['night@example.test'] },
+    ]);
+  });
+
+  it('lets a second recipient be typed after the comma', async () => {
+    open(['c1'], [{ id: 'x1', actionType: 'EMAIL', recipients: ['oncall@example.test'], properties: null }]);
+    const field = screen.getByLabelText<HTMLInputElement>(/^Recipients/);
+
+    fireEvent.change(field, { target: { value: 'oncall@example.test, ' } });
+    expect(field.value).toBe('oncall@example.test, ');
+    fireEvent.change(field, { target: { value: 'oncall@example.test, lead@example.test,' } });
+    fireEvent.blur(field);
+
+    expect(field.value).toBe('oncall@example.test, lead@example.test');
+    expect(await saved()).toMatchObject({ actions: [{ recipients: ['oncall@example.test', 'lead@example.test'] }] });
   });
 
   it('says under an action that the channels could not be loaded', () => {

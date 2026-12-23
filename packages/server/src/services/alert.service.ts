@@ -1,17 +1,26 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { and, eq, count, asc, inArray, sql, type SQL } from 'drizzle-orm';
-import type { AlertTriggerInput, CreateAlertInput, UpdateAlertInput } from '@galvanigraph/core-models';
+import { isDeepStrictEqual } from 'node:util';
+import { and, eq, count, asc, inArray, isNotNull, notInArray, sql, type SQL } from 'drizzle-orm';
+import type { AlertActionInput, AlertTriggerInput, CreateAlertInput, UpdateAlertInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
-import { db, type DbReader } from '../lib/db.js';
-import { alerts, alertChannels, alertActions, channelConnectors } from '../db/schema/index.js';
+import { db, type DbReader, type DbTransaction } from '../lib/db.js';
+import { alerts, alertChannels, alertActions, alertDeliveries, channelConnectors } from '../db/schema/index.js';
 
 export interface AlertActionDetail {
   readonly id: string;
   readonly actionType: string;
   readonly recipients: ReadonlyArray<string>;
   readonly properties: Record<string, unknown> | null;
+}
+
+/** The last delivery of an action, which did not arrive. */
+export interface AlertFailure {
+  readonly actionId: string;
+  readonly at: Date;
+  readonly attempts: number;
+  readonly error: string;
 }
 
 export interface AlertSummary {
@@ -37,8 +46,14 @@ export interface AlertDetail extends AlertSummary {
   readonly maxAlerts: number | null;
 }
 
+export interface WithFailures {
+  readonly failures: readonly AlertFailure[];
+}
+
+export type AlertView = AlertDetail & WithFailures;
+
 export interface AlertListResult {
-  readonly data: readonly AlertSummary[];
+  readonly data: readonly (AlertSummary & WithFailures)[];
   readonly pagination: {
     readonly page: number;
     readonly pageSize: number;
@@ -68,7 +83,49 @@ async function requireDestination(reader: DbReader, trigger: AlertTriggerInput, 
   if (!found) throw new ServiceError('INVALID_INPUT', `The channel has no destination with the number ${String(trigger.destination)}: choose the destination again`);
 }
 
-async function fetchAlertDetail(alertId: string): Promise<AlertDetail> {
+async function failuresOf(alertIds: readonly string[]): Promise<ReadonlyMap<string, readonly AlertFailure[]>> {
+  if (alertIds.length === 0) return new Map();
+  const rows = await db.select().from(alertDeliveries)
+    .where(and(inArray(alertDeliveries.alertId, [...alertIds]), isNotNull(alertDeliveries.failedAt)))
+    .orderBy(asc(alertDeliveries.failedAt));
+  const byAlert = new Map<string, AlertFailure[]>();
+  for (const { alertId, actionId, failedAt, attempts, lastError } of rows) {
+    if (failedAt === null) continue;
+    byAlert.set(alertId, [...(byAlert.get(alertId) ?? []), { actionId, at: failedAt, attempts, error: lastError ?? '' }]);
+  }
+  return byAlert;
+}
+
+type ActionRow = Pick<typeof alertActions.$inferSelect, 'actionType' | 'recipients' | 'properties'>;
+
+function actionRow(action: AlertActionInput): ActionRow {
+  return { actionType: action.type, recipients: action.recipients, properties: action.type === 'CHANNEL' ? { channelId: action.channelId } : null };
+}
+
+const ACTION_ORDER = [asc(alertActions.position), asc(alertActions.id)];
+
+/** An action keeps its id, so that what is being sent by it goes on, by the action as it is now. */
+async function saveActions(tx: DbTransaction, alertId: string, actions: readonly AlertActionInput[]): Promise<void> {
+  const stored = new Map((await tx.select().from(alertActions).where(eq(alertActions.alertId, alertId))).map((row) => [row.id, row]));
+  const kept = actions.flatMap((action) => action.id ?? []);
+  if (new Set(kept).size !== kept.length || kept.some((id) => !stored.has(id))) throw new ServiceError('INVALID_INPUT', 'An action has an id that is not one of the alert\'s, or that another has too');
+  await tx.delete(alertActions).where(and(eq(alertActions.alertId, alertId), notInArray(alertActions.id, kept)));
+  for (const [position, action] of actions.entries()) {
+    const row = actionRow(action);
+    const before = action.id === undefined ? undefined : stored.get(action.id);
+    if (before === undefined) {
+      await tx.insert(alertActions).values({ alertId, position, ...row });
+      continue;
+    }
+    await tx.update(alertActions).set({ position, ...row }).where(eq(alertActions.id, before.id));
+    if (!isDeepStrictEqual({ ...before, ...row }, before)) {
+      // It says nothing of the action as it is now.
+      await tx.delete(alertDeliveries).where(and(eq(alertDeliveries.actionId, before.id), isNotNull(alertDeliveries.failedAt)));
+    }
+  }
+}
+
+async function fetchAlertDetail(alertId: string): Promise<AlertView> {
   const [row] = await db
     .select()
     .from(alerts)
@@ -86,11 +143,13 @@ async function fetchAlertDetail(alertId: string): Promise<AlertDetail> {
   const actionRows = await db
     .select()
     .from(alertActions)
-    .where(eq(alertActions.alertId, alertId));
+    .where(eq(alertActions.alertId, alertId))
+    .orderBy(...ACTION_ORDER);
 
   const trigger = parseTrigger(row.triggerType, row.triggerScript);
 
   return {
+    failures: (await failuresOf([alertId])).get(alertId) ?? [],
     id: row.id,
     name: row.name,
     description: row.description,
@@ -128,7 +187,7 @@ async function fetchAlertDetailsBatch(reader: DbReader, where: SQL): Promise<Ale
 
   const ids = reader.select({ id: alerts.id }).from(alerts).where(where);
   const channelRows = await reader.select().from(alertChannels).where(inArray(alertChannels.alertId, ids)).orderBy(asc(alertChannels.channelId));
-  const actionRows = await reader.select().from(alertActions).where(inArray(alertActions.alertId, ids)).orderBy(asc(alertActions.id));
+  const actionRows = await reader.select().from(alertActions).where(inArray(alertActions.alertId, ids)).orderBy(...ACTION_ORDER);
 
   const channelsByAlert = new Map<string, string[]>();
   for (const c of channelRows) {
@@ -243,7 +302,8 @@ export class AlertService {
         .limit(query.pageSize)
         .offset(offset);
 
-      const summaries: AlertSummary[] = [];
+      const failures = await failuresOf(rows.map((row) => row.id));
+      const summaries: (AlertSummary & WithFailures)[] = [];
 
       for (const row of rows) {
         const [channelCountRow] = await db
@@ -257,6 +317,7 @@ export class AlertService {
           .where(eq(alertActions.alertId, row.id));
 
         summaries.push({
+          failures: failures.get(row.id) ?? [],
           id: row.id,
           name: row.name,
           description: row.description,
@@ -277,7 +338,7 @@ export class AlertService {
     });
   }
 
-  static async getById(id: string): Promise<Result<AlertDetail>> {
+  static async getById(id: string): Promise<Result<AlertView>> {
     return tryCatch(async () => {
       return fetchAlertDetail(id);
     });
@@ -290,7 +351,7 @@ export class AlertService {
     });
   }
 
-  static async create(input: CreateAlertInput, context?: AuditContext): Promise<Result<AlertDetail>> {
+  static async create(input: CreateAlertInput, context?: AuditContext): Promise<Result<AlertView>> {
     return tryCatch(async () => {
       await requireDestination(db, input.trigger, input.channelIds);
       const [existing] = await db
@@ -331,18 +392,7 @@ export class AlertService {
         }
 
         if (input.actions.length > 0) {
-          await tx.insert(alertActions).values(
-            input.actions.map((action) => ({
-              alertId,
-              actionType: action.type,
-              recipients: action.type === 'EMAIL'
-                ? action.recipients
-                : (action as { recipients?: readonly string[] }).recipients ?? [],
-              properties: action.type === 'CHANNEL'
-                ? { channelId: (action as { channelId: string }).channelId }
-                : null,
-            })),
-          );
+          await tx.insert(alertActions).values(input.actions.map((action, position) => ({ alertId, position, ...actionRow(action) })));
         }
 
         return inserted;
@@ -365,7 +415,7 @@ export class AlertService {
     id: string,
     input: UpdateAlertInput,
     context?: AuditContext,
-  ): Promise<Result<AlertDetail>> {
+  ): Promise<Result<AlertView>> {
     return tryCatch(async () => {
       const [existing] = await db
         .select()
@@ -428,23 +478,7 @@ export class AlertService {
           await requireDestination(tx, input.trigger ?? parseTrigger(existing.triggerType, existing.triggerScript), of.map((c) => c.id));
         }
 
-        if (input.actions !== undefined) {
-          await tx.delete(alertActions).where(eq(alertActions.alertId, id));
-          if (input.actions.length > 0) {
-            await tx.insert(alertActions).values(
-              input.actions.map((action) => ({
-                alertId: id,
-                actionType: action.type,
-                recipients: action.type === 'EMAIL'
-                  ? action.recipients
-                  : (action as { recipients?: readonly string[] }).recipients ?? [],
-                properties: action.type === 'CHANNEL'
-                  ? { channelId: (action as { channelId: string }).channelId }
-                  : null,
-              })),
-            );
-          }
-        }
+        if (input.actions !== undefined) await saveActions(tx, id, input.actions);
       }));
 
       const detail = await fetchAlertDetail(id);
@@ -486,7 +520,7 @@ export class AlertService {
   static async setEnabled(
     id: string,
     enabled: boolean,
-  ): Promise<Result<AlertDetail>> {
+  ): Promise<Result<AlertView>> {
     return tryCatch(async () => {
       const [existing] = await db
         .select({ id: alerts.id })

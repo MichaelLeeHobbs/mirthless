@@ -17,6 +17,7 @@ import { installFatalHandlers } from './lib/fatal-handlers.js';
 import { rerunStep, runStartupSteps, startupStatus, STARTUP_STEP } from './lib/startup-steps.js';
 import { emitEvent } from './lib/event-emitter.js';
 import { PartitionManagerService } from './services/partition-manager.service.js';
+import { AlertDeliveryService } from './services/alert-delivery.service.js';
 import { GrantService } from './services/grant.service.js';
 import { deleteExpiredRecords } from './services/expired-records.js';
 import { startImageRemoval, stopImageRemoval } from './services/image-removal.service.js';
@@ -58,6 +59,7 @@ const startupDeps = {
   startQueue: () => tryCatch(async () => { await startQueue(); }),
   startPrunerScheduler: () => PrunerSchedulerService.start(),
   applySettings: () => SettingsService.applied(),
+  recordCutShortAlerts: () => AlertDeliveryService.recordCutShort(),
   redeployChannels: () => DeploymentService.autoDeployChannels(),
   ensureAuditPartitions,
   deleteExpiredRecords: deleteExpired,
