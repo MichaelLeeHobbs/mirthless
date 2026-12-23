@@ -21,6 +21,8 @@ const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
 const WRAPPER = 'w';
 const MAX_NESTED_TAGS = 100;
 
+export const STRAY_CLOSING_TAG = 'The XML message has a closing tag without an opening tag, so a changed message cannot keep what follows it';
+
 /** For reading a DOCTYPE. No entity that it declares is expanded (D-571). */
 export const DOCTYPE_LIMITS = { enabled: true, maxEntityCount: 100, maxEntitySize: 10_000 } as const;
 
@@ -202,8 +204,22 @@ function withLineEndsOf(original: string | undefined, built: string): string {
   return onlyWindows ? built.replaceAll('\n', '\r\n') : built;
 }
 
+/**
+ * The text was read before, so this fails only when it was cut at another place than the library ends
+ * the DOCTYPE. The library's own error can quote the message, so it goes no further (DATA-GEN-04).
+ */
+function parseNodes(parser: XMLParser, text: string): OrderedNode[] {
+  try {
+    return parser.parse(text) as OrderedNode[];
+  } catch {
+    throw new Error(DOCTYPE_NOT_FOUND);
+  }
+}
+
 function readNodes(text: string): OrderedNode[] {
-  const [wrapper, ...rest] = orderedParser.parse(`<${WRAPPER}>${text}`) as OrderedNode[];
+  const [wrapper, ...rest] = parseNodes(orderedParser, `<${WRAPPER}>${text}</${WRAPPER}>`);
+  // A stray closing tag has closed the wrapper, and the library drops text again from there on.
+  if (rest.some((node) => tagOf(node) !== TEXT || !isBlankText(node))) throw new Error(STRAY_CLOSING_TAG);
   return [...wrapper?.[WRAPPER] as OrderedNode[], ...rest];
 }
 
@@ -211,19 +227,19 @@ function readNodes(text: string): OrderedNode[] {
  * A DOCTYPE names the root element, so it goes when the script has replaced that. It is kept only when
  * the library, which gave the script the message, takes the same text for it.
  */
-function doctypeNodes(doctype: string, content: readonly OrderedNode[], edited: unknown): OrderedNode[] {
+function doctypeNodes(doctype: string, root: string | undefined, edited: unknown): OrderedNode[] {
   if (doctype === '') return [];
-  if ((doctypeParser.parse(doctype) as OrderedNode[]).some((node) => !tagOf(node).startsWith('#'))) throw new Error(DOCTYPE_NOT_FOUND);
-  const root = content.map(tagOf).find((tag) => !/^[?#]/.test(tag));
-  return root !== undefined && occurrences(edited, root).length > 0 ? [{ [DOCTYPE]: doctype }] : [];
+  if (parseNodes(doctypeParser, doctype).some((node) => !tagOf(node).startsWith('#'))) throw new Error(DOCTYPE_NOT_FOUND);
+  return root === undefined || occurrences(edited, root).length > 0 ? [{ [DOCTYPE]: doctype }] : [];
 }
 
 function readOrdered(original: string, edited: unknown): OrderedNode[] {
-  const text = original.replace(/\r\n?/g, '\n');
-  const { before, doctype, after } = splitAtDoctype(text);
+  const { before, doctype, after } = splitAtDoctype(original.replace(/\r\n?/g, '\n'));
   const content = readNodes(after);
-  const end = after.slice(after.trimEnd().length);
-  return [...readNodes(`${before}</${WRAPPER}>`), ...doctypeNodes(doctype, content, edited), ...content, { [TEXT]: end }];
+  const root = content.map(tagOf).find((tag) => !/^[?#]/.test(tag));
+  // Text without any element was no XML, so nothing in it belongs to what the script built.
+  const kept = root === undefined ? content.filter((node) => tagOf(node) !== TEXT || isBlankText(node)) : content;
+  return [...readNodes(before), ...doctypeNodes(doctype, root, edited), ...kept];
 }
 
 /**
@@ -232,9 +248,10 @@ function readOrdered(original: string, edited: unknown): OrderedNode[] {
  */
 export function buildXmlInOriginalOrder(edited: unknown, before: unknown, original: string | undefined): string {
   const root: OrderedNode[] = [];
+  const source = before === undefined ? '' : original ?? '';
   // Nothing may stand before the mark, a declaration that the script adds included.
-  const mark = original?.startsWith(BYTE_ORDER_MARK) === true ? BYTE_ORDER_MARK : '';
-  const ordered = original === undefined || before === undefined ? [] : readOrdered(original.slice(mark.length), edited);
+  const mark = source.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : '';
+  const ordered = source === '' ? [] : readOrdered(source.slice(mark.length), edited);
   const stack: Work[] = [{ edited, before, original: ordered, out: root }];
   while (stack.length > 0) {
     const work = stack.pop()!;

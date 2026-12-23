@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseForSandbox, serializeFromSandbox, serializeTransformed } from '../data-type-handler.js';
 import { DOCTYPE_NOT_FOUND } from '../xml-doctype.js';
+import { STRAY_CLOSING_TAG } from '../xml-order.js';
 
 type Obj = Record<string, unknown>;
 
@@ -165,10 +166,34 @@ describe('XML keeps the original document order when a script edits it', () => {
       expect(transform(`${BOM}\n<o/>`, (m) => { m['?xml'] = { '@_version': '1.0' }; })).toBe(`${BOM}<?xml version="1.0"?>\n<o></o>`);
     });
 
-    it('keeps text that has no place beside the root element', () => {
-      const junk = 'a <!-- 1 --> b <!-- 2 --> c <o><id>1</id></o> d <!-- 3 -->';
+    it.each([
+      ['a <!-- 1 --> b <!-- 2 --> c <o><id>1</id></o> d <!-- 3 --> e\n', 'a <!-- 1 --> b <!-- 2 --> c <o><id>2</id></o> d <!-- 3 --> e\n'],
+      ['<o><id>1</id></o>&#160;', '<o><id>2</id></o>&#160;'],
+      ['<o><id>1</id> never closed', '<o><id>2</id> never closed</o>'],
+    ])('keeps text that has no place there: %s', (original, changed) => {
+      expect(transform(original, edit)).toBe(changed);
+    });
 
-      expect(transform(junk, edit)).toBe(junk.replace('<id>1</id>', '<id>2</id>'));
+    it.each([
+      '<o><id>1</id></o></x> text <p>2</p>',
+      '<o><id>1</id></o></x> text',
+    ])('refuses to change a message when it would lose what follows a stray closing tag: %s', (original) => {
+      expect(() => transform(original, edit)).toThrow(STRAY_CLOSING_TAG);
+      expect(transform(original, () => undefined)).toBe(original);
+    });
+
+    it('keeps the DOCTYPE of a message that had no root element', () => {
+      expect(transform('<!DOCTYPE o>\n', (m) => { m['o'] = '1'; })).toBe('<!DOCTYPE o>\n<o>1</o>');
+    });
+
+    it('lets a script that only reads pass every malformed message, a response too', () => {
+      const malformed = '<o><id>1</id></o><!DOCTYPE o>';
+
+      expect(serializeFromSandbox(parseForSandbox(malformed, 'XML'), 'XML', malformed)).toBe(malformed);
+    });
+
+    it('writes no byte order mark of an original that is not XML', () => {
+      expect(serializeFromSandbox({ o: '1' }, 'XML', `${BOM}<a`)).toBe('<o>1</o>');
     });
 
     it.each([
@@ -178,8 +203,10 @@ describe('XML keeps the original document order when a script edits it', () => {
       ['after the root element', '<o><id>1</id></o><!DOCTYPE o>'],
       ['inside the root element', '<o><!DOCTYPE o><id>1</id></o>'],
       ['after text', 'a<!DOCTYPE o><o><id>1</id></o>'],
+      ['after a processing instruction with a quote', `<?a it's?><!DOCTYPE o><b t="x' ?><o><id>1</id></o>`],
+      ['with a comment outside its brackets', '<!DOCTYPE o <!-- > <a " --> ><o><id>1</id></o>'],
     ])('refuses to change a message with a DOCTYPE %s, and passes it on unchanged', (_name, malformed) => {
-      expect(() => transform(malformed, edit)).toThrow(DOCTYPE_NOT_FOUND);
+      expect(() => transform(malformed, edit)).toThrow(new Error(DOCTYPE_NOT_FOUND));
       expect(transform(malformed, () => undefined)).toBe(malformed);
     });
 
