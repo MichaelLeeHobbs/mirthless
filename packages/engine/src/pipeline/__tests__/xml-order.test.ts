@@ -133,6 +133,8 @@ describe('XML keeps the original document order when a script edits it', () => {
       ['the line breaks', '<?xml version="1.0"?>\n<!DOCTYPE o>\n\n<o><id>1</id></o>\n'],
       ['Windows line breaks', '<?xml version="1.0"?>\r\n<!DOCTYPE o>\r\n<o>\r\n<id>1</id></o>\r\n'],
       ['comments and processing instructions in their order', '<?xml version="1.0"?>\n<!-- 1 -->\n<?a b="1"?> <!DOCTYPE o>\n<!-- <o> -->\n<?a b="2"?>\n<o><id>1</id></o>\n<!-- 3 -->\n<?c d="3"?>\n'],
+      ['a DOCTYPE with a > in a default, before another declaration', '<!DOCTYPE o [<!ATTLIST o a CDATA "]>" b CDATA \'">\'><!ENTITY co "x"><!-- <!ATTLIST " -->]><o><id>1</id></o>'],
+      ['processing instructions as they are written', `<?xml version='1.0'?><?a free text, "x" = 'y'?><o><?b  c = 'd'  e?><id>1</id><n><?php echo "&#233;<x>"; ?></n></o><?f?>`],
       ['a byte order mark', `${BOM}<o><id>1</id></o>`],
       ['a byte order mark before the declaration', `${BOM}<?xml version="1.0"?>\n<o><id>1</id></o>`],
     ])('keeps %s', (_name, original) => {
@@ -149,6 +151,16 @@ describe('XML keeps the original document order when a script edits it', () => {
 
     it('leaves the DOCTYPE out when its element is not the root any more', () => {
       expect(transform(original, (m) => { delete m['o']; m['p'] = '3'; })).toBe('<?xml version="1.0"?>\n\n<p>3</p>');
+    });
+
+    it('writes a processing instruction that the script changed, and no other', () => {
+      const out = transform(`<o><?a x='1'?><?a x='2'?><?a x='3'?></o>`, (m) => {
+        const all = (m['o'] as Obj)['?a'] as Obj[];
+        all[1]!['@_x'] = 'new';
+        all.pop();
+      });
+
+      expect(out).toBe(`<o><?a x='1'?><?a x="new"?></o>`);
     });
 
     it('puts a declaration that the script adds first', () => {
