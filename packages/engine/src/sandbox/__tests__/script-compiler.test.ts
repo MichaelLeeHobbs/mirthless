@@ -360,6 +360,20 @@ describe('compileFilterRulesToScript', () => {
       expect(await runFilter(notExists, ADT)).toBe(true);
     });
 
+    // As the source field of a Mapper step is read (D-520).
+    it('reads the first value of an HL7 field that is not blank, without the spaces around it', async () => {
+      const message = createHl7Proxy(Hl7Message.parse('MSH|^~\\&|LAB |FAC\rOBX|1|NM|A|| \rOBX|2|NM|B||~ high^x'));
+      const answers = (field: string, value: string): Promise<unknown> => runFilter(script(compileFilterRulesToScript([builder('EQUALS', [value], field)])), message);
+      expect(await answers('MSH.3', 'LAB')).toBe(true);
+      expect(await answers('OBX.5.1', 'high')).toBe(true);
+      expect(await answers('OBX[1].5.1', '')).toBe(true);
+    });
+
+    it('reads a field of an X12 message, which has only one value', async () => {
+      const x12 = { get: (path: string): string => `value of ${path}` };
+      expect(await runFilter(script(compileFilterRulesToScript([builder('EQUALS', ['value of BHT.02'], 'BHT.02')])), x12)).toBe(true);
+    });
+
     it('compares text, so an identifier keeps its leading zeros', async () => {
       const code = script(compileFilterRulesToScript([builder('EQUALS', ['000123'], 'PID.3')]));
       expect(await runFilter(code, ADT)).toBe(true);

@@ -32,6 +32,7 @@
     { "id": "S30", "weight": 3, "source": "#800: Mapper steps did not run after import", "title": "Mapper steps fill the values an HTTP Sender sends, with no script rewritten" },
     { "id": "S31", "weight": 3, "source": "#801: outbound templates were not used after import", "title": "Outbound templates make the messages an HL7 partner and a JSON API get" },
     { "id": "S32", "weight": 3, "source": "#800: Message Builder steps needed a rewrite after import", "title": "Message Builder steps fill an HL7 template, and a message they cannot fill is not sent" },
-    { "id": "S33", "weight": 3, "source": "#800: Iterator steps and rules needed a rewrite after import", "title": "Iterators build a result for each OBX, and pass on only a message with a final one" }
+    { "id": "S33", "weight": 3, "source": "#800: Iterator steps and rules needed a rewrite after import", "title": "Iterators build a result for each OBX, and pass on only a message with a final one" },
+    { "id": "S34", "weight": 3, "source": "#832: Rule Builder rules outside MSH needed a rewrite after import", "title": "Rule Builder rules on PV1 and OBX pass on the messages that they did in Mirth" }
   ]
 }

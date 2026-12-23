@@ -60,6 +60,12 @@ The word `import` in a script shows up as `i\u006dport` where a script reads sou
   `JSON.stringify` makes them, and a warning in the [script log](#logging) names the first place,
   such as `msg.dose is NaN`.
 
+### Rule Builder rules
+
+A Rule Builder rule compares one field of the message with values, without a script. The field is a path: `PV1.2.1` in HL7, `patient.id` in JSON. In HL7 v2 an empty field counts as missing, the spaces around the text are left out, and a field that repeats, with no number, gives the first that has a value, as the source field of a [Mapper step](#mapper-steps) does. To ask about every result of a message, write a script rule: `return msg.segments('OBX').some((obx) => obx.get('OBX.3.1') === 'GLU');`
+
+A rule imported from Mirth is a script when its field can have several values, because Mirth compares the XML of all of them ([Mirth compatibility](capabilities.md)).
+
 ### Mapper steps
 
 A Mapper step puts one field of the message in a map without a script, for a template such as `${mrn}` or a later script to use.

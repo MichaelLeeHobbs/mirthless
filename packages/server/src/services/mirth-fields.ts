@@ -136,7 +136,7 @@ function xmlPath(parts: readonly Part[]): string | null {
   return names === null ? null : dotted(names);
 }
 
-function xmlKey(name: Part): XmlKey {
+export function xmlKey(name: Part): XmlKey {
   if (typeof name === 'string') return name;
   return { from: isLoopIndex(name) ? name.variable : String(name) };
 }
