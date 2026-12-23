@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   ChannelRuntime,
   readyConnectors,
@@ -69,6 +70,7 @@ import {
   onNextHop,
   SCRIPT_HAND_OFF,
   UnsendableError,
+  withCorrelationId,
   withHopsOf,
   type DispatchStatus,
   type ConnectorMessage,
@@ -76,6 +78,7 @@ import {
   type DestinationConnectorRuntime,
 } from '@galvanigraph/connectors';
 import { AUDIT_ACTION, EVENT_NAME, MESSAGE_STORAGE_MODE, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type MessageStorageMode, storeRecordSchema, findRecordsSchema, updateRecordSchema, collectionRecordIdSchema, destinationTemplate, withScriptLogRun } from '@galvanigraph/core-models';
+import { inputStates } from './services/input-state.js';
 import { MessageService, type StoredSourceState } from './services/message.service.js';
 import { RunsUnderWay, type MessageRun } from './lib/runs-under-way.js';
 import { GlobalMapService } from './services/global-map.service.js';
@@ -684,16 +687,22 @@ async function storedSourceMap(store: MessageStore, channelId: string, messageId
   }
 }
 
-/** `run` with the hops of a stored message, which is worked on after the hand-off that made it is over. */
+/** `run` with the hops and the correlation id of a stored message, which is worked on after the hand-off that made it is over. */
 async function onStoredHops<T>(
   store: MessageStore, key: { readonly channelId: string; readonly messageId: number; readonly metaDataId: number }, run: () => Promise<T>,
 ): Promise<T> {
-  const sourceMap = await storedSourceMap(store, key.channelId, key.messageId);
+  const [sourceMap, correlationId] = await Promise.all([
+    storedSourceMap(store, key.channelId, key.messageId),
+    MessageService.correlationIdOf(key.channelId, key.messageId),
+  ]);
+  if (!correlationId.ok) {
+    logger.error({ ...key, ...errorInfo(correlationId.error) }, 'Could not read the correlation id of a message; what it hands on gets one of its own');
+  }
   if (!sourceMap.ok) {
     // Run all the same: a message that is not delivered is worse than a loop that is stopped some hops later.
     logger.error({ ...key, ...errorInfo(sourceMap.error) }, 'Could not read how many channels a message has passed through; its hops are counted from the start');
   }
-  return withHopsOf(sourceMap.ok ? sourceMap.value : {}, run);
+  return withHopsOf(sourceMap.ok ? sourceMap.value : {}, () => withCorrelationId(correlationId.ok ? correlationId.value : undefined, run));
 }
 
 function toBridgeRecord(v: CollectionRecordResult): {
@@ -866,7 +875,7 @@ export class EngineManager {
       if (!targetId) {
         throw new Error(`routeMessage: no deployed channel named "${channelName}"`);
       }
-      const result = await onNextHop((channelHops) => this.sendMessage(targetId, rawData, { connectorType: SCRIPT_HAND_OFF, channelHops }));
+      const result = await onNextHop((from) => this.sendMessage(targetId, rawData, { connectorType: SCRIPT_HAND_OFF, ...from }));
       if (!result.ok) throw new Error(result.error.message, { cause: result.error });
       const { messageId, status, response } = result.value;
       const failed = status === DISPATCH_STATUS.ERROR;
@@ -987,6 +996,7 @@ export class EngineManager {
     // arrives after an undeploy and redeploy must not stop the new one.
     source.setFatalHandler?.((error) => { void this.stopAfterSourceFailure({ channelId: channel.id, runtime, error, raiseAlert }); });
     alertOnOutages(source, { channelId: channel.id, runtime, raiseAlert });
+    source.setInputLookup?.((correlationIds) => inputStates(channel.id, correlationIds));
 
     const configMapRecord: Record<string, unknown> = {};
     for (const entry of configMapResult.value) {
@@ -1102,10 +1112,6 @@ export class EngineManager {
         transformResponse,
         runsScript: runsScript.has(dest.metaDataId),
         runs: mayStopServer(dest) ? this.runCounter(channel.id, dest.metaDataId) : undefined,
-        // A source that keeps its input until every destination delivered (DICOM).
-        onMessageDelivered: source.onMessageDelivered
-          ? (messageId, rawContent) => source.onMessageDelivered?.(rawContent, messageId) ?? Promise.resolve()
-          : undefined,
       };
       queueConsumers.push(new QueueConsumer(queueConfig, store, sendFn));
     }
@@ -1116,24 +1122,23 @@ export class EngineManager {
     const activity = { lastAt: Date.now() };
     const processOne = async (rawContent: string, sourceMap?: Record<string, unknown>, received?: ReceivedMessage, hooks?: MessageHooks): Promise<Result<SourceDispatchOutcome>> => {
       activity.lastAt = Date.now();
-      // Channel-to-channel routing sets it.
-      const correlationId = typeof sourceMap?.['correlationId'] === 'string'
-        ? sourceMap['correlationId'] as string
-        : undefined;
+      // Set by a hand-off, a reprocess, and a source whose input is found by it. Made here otherwise, for what the message hands on.
+      const given = sourceMap?.['correlationId'];
+      const correlationId = received?.correlationId ?? (typeof given === 'string' ? given : randomUUID());
       let run: MessageRun | undefined;
       const onStored = (messageId: number): void => {
         run = { channelId: channel.id, messageId, metaDataId: 0 };
         this.runs.first(run);
         hooks?.onStored?.();
       };
-      const result = await processor.processMessage(
+      const result = await withCorrelationId(correlationId, () => processor.processMessage(
         { rawContent, sourceMap: sourceMap ?? {}, correlationId, received, onStored: received ? undefined : onStored, handOff: hooks?.handOff },
         // Aborted by a halt, which cancels the scripts and sends in progress.
         // There is no deadline for the message as a whole: each script is
         // limited by the channel's script timeout and each send by its
         // connector's timeout.
         hooks?.haltSignal ?? runtime.haltSignal,
-      );
+      ));
       if (run) await this.runs.end(run, true);
       if (!result.ok) return result;
       messagesProcessedTotal.inc();
@@ -1987,7 +1992,7 @@ function alertOnOutages(source: SourceConnectorRuntime, { channelId, runtime, ra
     if (run?.signal !== runSignal) run = { signal: runSignal, health: new SourceHealth() };
     const timestamp = Date.now();
     if (!run.health.report(failure, timestamp) || failure === null) return;
-    void raiseAlert({ channelId, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `The source cannot receive, and goes on trying: ${failure.message}`, timestamp });
+    void raiseAlert({ channelId, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `The source reports a failure, and goes on trying: ${failure.message}`, timestamp });
   });
 }
 

@@ -37,13 +37,6 @@ export interface QueueConsumerConfig {
   readonly runsScript?: boolean | undefined;
   /** For a destination whose sends run scripts, which may be what stops the server. */
   readonly runs?: RunCounter | undefined;
-  /**
-   * Called once a delivery leaves the whole message delivered (every connector
-   * SENT or FILTERED, per `MessageStore.isFullyDelivered`), with the raw
-   * content the source dispatched. A source that keeps what it read until then
-   * (a DICOM file it deletes or moves) acts on it here.
-   */
-  readonly onMessageDelivered?: ((messageId: number, rawContent: string) => Promise<void>) | undefined;
 }
 
 interface QueuedMessage {
@@ -350,38 +343,8 @@ export class QueueConsumer {
         );
       }
       await this.saved(msg, 'the count of a delivered destination', this.store.incrementStats(channelId, msg.metaDataId, serverId, 'sent'));
-      // Before the content goes: the source needs the raw content it dispatched.
-      await this.notifyDelivered(msg);
       await this.removeDeliveredContent(msg);
     });
-  }
-
-  /** Tell the source when this delivery was the last one the message waited for. */
-  private async notifyDelivered(msg: QueuedMessage): Promise<void> {
-    const { onMessageDelivered } = this.config;
-    if (!onMessageDelivered || !this.store.isFullyDelivered) return;
-    const what = `delivered message ${String(msg.messageId)}, but the source's after-processing action`;
-    const delivered = await this.store.isFullyDelivered(this.config.channelId, msg.messageId);
-    if (!delivered.ok) {
-      await this.reportActionNotRun(msg, `Queued destination ${String(msg.metaDataId)} ${what} did not run: the message's state could not be read: ${delivered.error.message}`, delivered.error);
-      return;
-    }
-    if (!delivered.value) return;
-    const raw = await this.store.loadContent(this.config.channelId, msg.messageId, 0, CONTENT_TYPE.RAW);
-    if (!raw.ok) {
-      await this.reportActionNotRun(msg, `Queued destination ${String(msg.metaDataId)} ${what} did not run: ${raw.error.message}`, raw.error);
-      return;
-    }
-    // Gone: the pipeline saw the message finished too, ran the action itself
-    // and removed the content on completion. Queues need RAW stored (deploy
-    // refuses a storage mode without it), so nothing else empties it.
-    if (raw.value === null) return;
-    try {
-      await onMessageDelivered(msg.messageId, raw.value);
-    } catch (e) {
-      const cause = e instanceof Error ? e.message : String(e);
-      await this.alert(`Queued destination ${String(msg.metaDataId)} ${what} failed: ${cause}`);
-    }
   }
 
   /** Apply the channel's remove-content-on-completion setting now that this delivery is done. */
@@ -448,12 +411,6 @@ export class QueueConsumer {
   private async reportUnread(msg: QueuedMessage, errorMessage: string, error: Error): Promise<void> {
     this.reportRetriedRead(msg.messageId, errorMessage, error, msg.messageId);
     await this.alertOnce(errorMessage);
-  }
-
-  /** Not tried again, so each one is reported. */
-  private async reportActionNotRun(msg: QueuedMessage, errorMessage: string, error: Error): Promise<void> {
-    this.reportRead(errorMessage, error, msg.messageId);
-    await this.alert(errorMessage);
   }
 
   private reportRetriedRead(of: string | number, errorMessage: string, error: unknown, messageId?: number): void {

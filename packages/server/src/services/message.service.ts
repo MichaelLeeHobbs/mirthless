@@ -668,6 +668,15 @@ export class MessageService {
     });
   }
 
+  /** Undefined for a message that is gone. */
+  static async correlationIdOf(channelId: string, messageId: number): Promise<Result<string | undefined>> {
+    return tryCatch(async () => {
+      const [row] = await db.select({ correlationId: messages.correlationId }).from(messages)
+        .where(and(eq(messages.channelId, channelId), eq(messages.id, messageId)));
+      return row?.correlationId;
+    });
+  }
+
   static async isFullyDelivered(channelId: string, messageId: number): Promise<Result<boolean>> {
     return tryCatch(async () => {
       const [row] = await db

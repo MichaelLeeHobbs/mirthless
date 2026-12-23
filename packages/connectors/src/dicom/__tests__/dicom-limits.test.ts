@@ -10,7 +10,7 @@ import type { DispatchResult, MessageDispatcher } from '../../base.js';
 import type { Result } from '@galvanigraph/core-util';
 import { DicomReceiver } from '../dicom-receiver.js';
 import { freePort } from '../../__fixtures__/free-port.js';
-import { imageName } from '../../__fixtures__/stored-image.js';
+import { imageName, LISTENER_CHANNEL } from '../../__fixtures__/stored-image.js';
 
 const { Client, Dataset, constants, requests } = pkg;
 const { CStoreRequest } = requests;
@@ -47,7 +47,7 @@ beforeEach(async () => {
     dispatchMode: 'PER_FILE',
     postAction: 'NONE',
     moveToDirectory: '',
-    channelId: 'channel-1',
+    channelId: LISTENER_CHANNEL,
     roots: { allowed: [dir], denied: [] },
   });
   listener.setDispatcher((raw) => dispatch(raw));

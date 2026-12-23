@@ -49,8 +49,12 @@ function mockSelectSequence(...results: unknown[]): void {
 
 const mockVariablesUsed = vi.fn();
 const mockIsForItsNumber = vi.fn();
+const mockCorrelationIdOf = vi.fn();
 vi.mock('../message.service.js', () => ({
-  MessageService: { isForItsNumber: (...args: unknown[]): unknown => mockIsForItsNumber(...args) },
+  MessageService: {
+    isForItsNumber: (...args: unknown[]): unknown => mockIsForItsNumber(...args),
+    correlationIdOf: (...args: unknown[]): unknown => mockCorrelationIdOf(...args),
+  },
 }));
 function deployedWithDests(state: string, destinations: { metaDataId: number; queueMode: string; enabled?: boolean; connectorType?: string }[]) {
   const named = destinations.map((d) => ({ name: 'Lab', enabled: true, ...d }));
@@ -85,10 +89,11 @@ beforeEach(() => {
   vi.mocked(logger.warn).mockReset();
   mockVariablesUsed.mockReset().mockReturnValue([]);
   mockIsForItsNumber.mockReset().mockResolvedValue({ ok: true, value: true, error: null });
+  mockCorrelationIdOf.mockReset().mockResolvedValue({ ok: true, value: 'corr-1', error: null });
 });
 
 describe('MessageReprocessService.reprocessMessage', () => {
-  it('re-injects raw content through the deployed channel and returns the new message id', async () => {
+  it('re-injects raw content through the deployed channel, with the correlation id of the original, and returns the new message id', async () => {
     mockRawContent('MSH|^~\\&|...');
     const processMessage = vi.fn().mockResolvedValue({ ok: true, value: { messageId: 42, status: 'PROCESSED' }, error: null });
     mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
@@ -100,7 +105,7 @@ describe('MessageReprocessService.reprocessMessage', () => {
       expect(result.value.messageId).toBe(1);
       expect(result.value.newMessageId).toBe(42);
     }
-    expect(processMessage).toHaveBeenCalledWith('MSH|^~\\&|...', { reprocessedFrom: 1 });
+    expect(processMessage).toHaveBeenCalledWith('MSH|^~\\&|...', { reprocessedFrom: 1, correlationId: 'corr-1' });
   });
 
   it('returns NOT_FOUND when no raw content exists', async () => {
@@ -112,6 +117,18 @@ describe('MessageReprocessService.reprocessMessage', () => {
     if (!result.ok) {
       expect(result.error).toHaveProperty('code', 'NOT_FOUND');
     }
+  });
+
+  it('reprocesses nothing when the original was deleted meanwhile', async () => {
+    mockRawContent('MSH|...');
+    mockCorrelationIdOf.mockResolvedValue({ ok: true, value: undefined, error: null });
+    const processMessage = vi.fn();
+    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
+
+    const result = await MessageReprocessService.reprocessMessage('ch-001', 1);
+
+    expect(result.error).toHaveProperty('code', 'NOT_FOUND');
+    expect(processMessage).not.toHaveBeenCalled();
   });
 
   it('returns NOT_FOUND when content is null', async () => {

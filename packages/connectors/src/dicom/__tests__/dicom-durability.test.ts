@@ -8,10 +8,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import pkg from 'dcmjs-dimse';
 import { stderr, type Result } from '@galvanigraph/core-util';
-import type { DispatchResult, MessageDispatcher, RawMessage } from '../../base.js';
+import type { DispatchResult, RawMessage } from '../../base.js';
 import { DicomReceiver, type DicomReceiverConfig } from '../dicom-receiver.js';
 import { freePort } from '../../__fixtures__/free-port.js';
-import { imageName } from '../../__fixtures__/stored-image.js';
+import { imageName, LISTENER_CHANNEL, processedInputs } from '../../__fixtures__/stored-image.js';
 
 /** What fails, as a full disk or a locked file makes it fail. */
 const broken = vi.hoisted(() => ({ sync: false, remove: false }));
@@ -36,7 +36,7 @@ const { CStoreRequest } = requests;
 const { AbortReason, AbortSource, Status, StorageClass, TransferSyntax } = constants;
 type CStoreResponseType = InstanceType<typeof pkg.responses.CStoreResponse>;
 
-const CHANNEL = 'channel-1';
+const CHANNEL = LISTENER_CHANNEL;
 const SWEEP_MS = 100;
 const PROCESSED: Result<DispatchResult> = { ok: true, value: { messageId: 1, status: 'PROCESSED' }, error: null };
 const RECOVERABLE = { recoverable: true };
@@ -81,7 +81,9 @@ async function listen(pipeline: Pipeline, overrides: Partial<DicomReceiverConfig
     roots: { allowed: [storageDir], denied: [] },
     ...overrides,
   }, undefined, SWEEP_MS);
-  listener.setDispatcher(pipeline as MessageDispatcher);
+  const { dispatcher, lookup } = processedInputs(pipeline);
+  listener.setDispatcher(dispatcher);
+  listener.setInputLookup(lookup);
   const started = await listener.onStart();
   if (!started.ok) throw started.error;
   listeners.push(listener);
@@ -213,18 +215,15 @@ describe('PER_FILE', () => {
 });
 
 describe('an image that is sent again (#748)', () => {
-  const again = async (listener: DicomReceiver, raw: RawMessage): Promise<void> => listener.onMessageDelivered(raw.content, 1);
-
-  it('is not deleted when a message of the copy before it is finished again', async () => {
+  it('is not deleted because the message of the copy before it is done', async () => {
     const seen: RawMessage[] = [];
     const results: Result<DispatchResult>[] = [PROCESSED, { ok: true, value: { messageId: 2, status: 'PROCESSED', queued: true }, error: null }];
-    const listener = await listen(async (raw) => { seen.push(raw); return results.shift() ?? PROCESSED; }, { postAction: 'DELETE' });
+    await listen(async (raw) => { seen.push(raw); return results.shift() ?? PROCESSED; }, { postAction: 'DELETE' });
     await store(['1.2.3']);
     await waitFor(async () => { expect(await images()).toEqual([]); });
     await store(['1.2.3']);
 
-    // As a queue does for the first message, reprocessed.
-    await again(listener, seen[0]!);
+    await new Promise((resolve) => { setTimeout(resolve, SWEEP_MS * 3); });
 
     expect(await images()).toEqual(['1.2.3.dcm']);
     expect(await fs.readFile(seen[1]!.content)).not.toHaveLength(0);
@@ -301,7 +300,7 @@ describe('PER_ASSOCIATION', () => {
       client.send('127.0.0.1', port, 'SCANNER', 'LISTENER', { connectTimeout: 10_000, associationTimeout: 10_000, pduTimeout: 10_000, associationLingerTimeout: 500 });
     });
 
-    expect(answered.map((line) => JSON.parse(line) as unknown)).toEqual([{ file: expect.stringMatching(/^1\.2\.3_[0-9a-f]{16}\.dcm$/) as string, callingAE: 'SCANNER', calledAE: 'LISTENER' }]);
+    expect(answered.map((line) => JSON.parse(line) as unknown)).toEqual([{ file: expect.stringMatching(/^1\.2\.3_c0ffee00_[0-9a-f-]{36}_[0-9a-f]{8}\.dcm$/) as string, callingAE: 'SCANNER', calledAE: 'LISTENER' }]);
   });
 
   it('makes the message later when the store was down, once', async () => {

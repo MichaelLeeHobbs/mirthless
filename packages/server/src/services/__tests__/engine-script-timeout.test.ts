@@ -23,6 +23,7 @@ vi.mock('@galvanigraph/connectors', () => ({
     onHalt: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
     onUndeploy: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
   }),
+  withCorrelationId: (_id: unknown, run: () => unknown) => run(),
   JavaScriptReceiver: vi.fn(),
   JavaScriptDispatcher: vi.fn(),
   DISPATCH_STATUS: { PROCESSED: 'PROCESSED', FILTERED: 'FILTERED', ERROR: 'ERROR' },

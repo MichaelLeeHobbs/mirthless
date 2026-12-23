@@ -42,7 +42,7 @@ export interface DispatchResult {
   /**
    * True when a queued destination has not delivered the message yet. A source
    * that would remove what it read (a file it deletes or moves) must keep it
-   * until `onMessageDelivered` says every destination has delivered.
+   * until its {@link InputLookup} says that it is done with.
    */
   readonly queued?: boolean | undefined;
   /**
@@ -88,19 +88,28 @@ export type SourceFatalHandler = (error: Error) => void;
  */
 export type SourceHealthHandler = (failure: Error | null) => void;
 
+export const INPUT_STATE = {
+  /** Every message with the id has ended, and each destination that failed has delivered since. */
+  DONE: 'DONE',
+  NEEDED: 'NEEDED',
+} as const;
+export type InputState = typeof INPUT_STATE[keyof typeof INPUT_STATE];
+
+/**
+ * Whether a message can still need the input it names, by correlation id. A message made from another
+ * (a reprocess, or what a Channel Writer or a script hands on) has the same id, so its state counts too.
+ * An id with no message in the source's own channel is absent: it is not stored yet, or it was deleted.
+ */
+export type InputLookup = (correlationIds: readonly string[]) => Promise<Result<ReadonlyMap<string, InputState>>>;
+
 export interface SourceConnectorRuntime extends ConnectorLifecycle {
   setDispatcher(dispatcher: MessageDispatcher): void;
   /** Only sources that poll, or that connect to their partner, have it. */
   setHealthHandler?(handler: SourceHealthHandler): void;
   /** Only sources that can stop themselves have it. */
   setFatalHandler?(handler: SourceFatalHandler): void;
-  /**
-   * A message this source dispatched with `queued` set has now been delivered
-   * by every destination, without an error. `content` is the raw content the
-   * source dispatched. Called by the queue consumer, so it can come after a
-   * restart, from a new instance of the source.
-   */
-  onMessageDelivered?(content: string, messageId: number): Promise<void>;
+  /** Only sources whose messages name an input that they remove have it. */
+  setInputLookup?(lookup: InputLookup): void;
 }
 
 export interface ConnectorMessage {

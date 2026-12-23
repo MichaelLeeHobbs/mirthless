@@ -8,6 +8,7 @@ import type { DeployedChannel } from '../../engine.js';
 vi.mock('@galvanigraph/connectors', () => {
   const done = { ok: true, value: undefined, error: null };
   return {
+    withCorrelationId: (_id: unknown, run: () => unknown) => run(),
     isHandedOn: () => false,
     createSourceConnector: vi.fn().mockReturnValue({
       setDispatcher: vi.fn(), onDeploy: vi.fn().mockResolvedValue(done), onStart: vi.fn().mockResolvedValue(done),

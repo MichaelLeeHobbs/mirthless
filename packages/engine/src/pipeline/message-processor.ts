@@ -216,8 +216,7 @@ export interface ProcessedMessage {
   readonly destinationResults: readonly DestinationResult[];
   /**
    * True when a queued destination had not delivered the message by the time
-   * the pipeline finished. The queue consumer reports the delivery later
-   * (`QueueConsumerConfig.onMessageDelivered`). Absent otherwise.
+   * the pipeline finished. Absent otherwise.
    */
   readonly queued?: true;
 }
@@ -675,10 +674,10 @@ export class MessageProcessor {
     const delivered = await this.store.isFullyDelivered(this.config.channelId, messageId);
     if (delivered.ok) return delivered.value;
     // If the queue already delivered and saw the message unfinished, nobody
-    // finishes it: its source keeps its input and its content stays. Say so.
+    // finishes it, and its content stays. Say so.
     const { channelId } = this.config;
     const errorMessage = `Message ${String(messageId)} has a queued destination, and whether it has delivered could not be read: ` +
-      `${delivered.error.message}. If it has, the source's after-processing action and content removal will not run.`;
+      `${delivered.error.message}. If it has, its content is not removed.`;
     this.config.onReadFailure?.({ channelId, messageId, errorMessage, error: delivered.error });
     if (this.config.onError) {
       await this.config.onError({ channelId, errorTypes: ['DESTINATION_CONNECTOR'], errorMessage, timestamp: Date.now() });

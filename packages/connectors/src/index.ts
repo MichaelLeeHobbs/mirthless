@@ -8,8 +8,10 @@ export type {
   DispatchStatus,
   ConnectorMessage,
   ConnectorResponse,
+  InputLookup,
+  InputState,
 } from './base.js';
-export { DISPATCH_STATUS, UnsendableError } from './base.js';
+export { DISPATCH_STATUS, INPUT_STATE, UnsendableError } from './base.js';
 
 export { readAnswer } from './answer.js';
 
@@ -112,6 +114,7 @@ export {
   onNextHop,
   isHandedOn,
   SCRIPT_HAND_OFF,
+  withCorrelationId,
   withHopsOf,
   registerChannel,
   unregisterChannel,

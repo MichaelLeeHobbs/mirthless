@@ -5,6 +5,7 @@ import { messagesProcessedTotal } from '../../lib/metrics.js';
 
 const mockSend = vi.hoisted(() => vi.fn());
 const mockVariablesUsed = vi.hoisted(() => vi.fn());
+const mockWithCorrelationId = vi.hoisted(() => vi.fn((_id: string | undefined, run: () => unknown) => run()));
 const mockWithHopsOf = vi.hoisted(() => vi.fn((_sourceMap: Readonly<Record<string, unknown>>, run: () => unknown) => run()));
 
 vi.mock('@galvanigraph/connectors', () => ({
@@ -27,6 +28,7 @@ vi.mock('@galvanigraph/connectors', () => ({
     onHalt: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
     onUndeploy: vi.fn().mockResolvedValue({ ok: true, value: undefined, error: null }),
   }),
+  withCorrelationId: mockWithCorrelationId,
   JavaScriptReceiver: vi.fn(),
   JavaScriptDispatcher: vi.fn(),
   resolveTarget: (target: string) => target,
@@ -46,6 +48,7 @@ const ms = vi.hoisted(() => ({
   resetPending: vi.fn(),
   waitingByDestination: vi.fn(),
   isForItsNumber: vi.fn(),
+  correlationIdOf: vi.fn(),
   initializeMessage: vi.fn(),
   resetToReceived: vi.fn(),
   failUnrouted: vi.fn(),
@@ -143,6 +146,7 @@ beforeEach(() => {
   ms.getLatestMessageId.mockResolvedValue(ok(40));
   ms.waitingByDestination.mockResolvedValue(ok([]));
   ms.isForItsNumber.mockResolvedValue(ok(true));
+  ms.correlationIdOf.mockResolvedValue(ok('corr-7'));
   ms.getUnprocessedMessages.mockResolvedValue(ok([]));
   ms.getConnectorMessages.mockResolvedValue(ok([]));
   ms.countRun.mockResolvedValue(ok(1));
@@ -338,13 +342,15 @@ describe('EngineManager recovery', () => {
     const TO_CHANNEL = { ...DEST, connectorType: 'CHANNEL', properties: { targetChannelId: '00000000-0000-0000-0000-000000000002' } };
     const FROM_CHANNEL = { connectorType: 'CHANNEL', channelHops: 3 };
 
-    it('counts on from the hops in the source map of its message', async () => {
+    it('counts on from the hops in the source map of its message, and hands on its correlation id', async () => {
       unfinished([0, 'TRANSFORMED'], [1, 'RECEIVED']);
       ms.loadContent.mockImplementation(stored({ [SENT]: 'payload', [SOURCE_MAP]: JSON.stringify(FROM_CHANNEL) }));
 
       const engine = await deployAndRecover(TO_CHANNEL);
 
       expect(mockWithHopsOf).toHaveBeenCalledExactlyOnceWith(FROM_CHANNEL, expect.any(Function));
+      expect(ms.correlationIdOf).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 7);
+      expect(mockWithCorrelationId).toHaveBeenCalledExactlyOnceWith('corr-7', expect.any(Function));
       expect(mockSend).toHaveBeenCalledOnce();
       await engine.dispose();
     });
@@ -361,18 +367,22 @@ describe('EngineManager recovery', () => {
       await engine.dispose();
     });
 
-    it('is sent all the same when that source map cannot be read, and the log says so', async () => {
+    it.each([
+      ['source map', 'its hops are counted from the start'],
+      ['correlation id', 'what it hands on gets one of its own'],
+    ])('is sent all the same when that %s cannot be read, and the log says so', async (what, text) => {
       const logger = (await import('../../lib/logger.js')).default;
       unfinished([0, 'TRANSFORMED'], [1, 'RECEIVED']);
       const load = stored({ [SENT]: 'payload' });
-      ms.loadContent.mockImplementation(async (c: string, m: number, d: number, contentType: number) => (contentType === SOURCE_MAP ? FAILED : load(c, m, d, contentType)));
+      ms.loadContent.mockImplementation(async (c: string, m: number, d: number, contentType: number) => (what === 'source map' && contentType === SOURCE_MAP ? FAILED : load(c, m, d, contentType)));
+      if (what === 'correlation id') ms.correlationIdOf.mockResolvedValue(FAILED);
 
       const engine = await deployAndRecover(TO_CHANNEL);
 
       expect(mockSend).toHaveBeenCalledOnce();
       expect(ms.updateConnectorMessageStatus).toHaveBeenCalledWith(CHANNEL_ID, 7, 1, 'SENT', undefined);
       expect(logger.error).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, metaDataId: 1, errMsg: 'cannot decrypt' }), expect.stringContaining('its hops are counted from the start'),
+        expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, metaDataId: 1, errMsg: 'cannot decrypt' }), expect.stringContaining(text),
       );
       await engine.dispose();
     });

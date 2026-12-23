@@ -27,6 +27,9 @@ const SCP_PORT = await freePort();
 const TCP_PORT = await freePort();
 const QUEUE_LISTENER_PORT = await freePort();
 const QUEUE_PACS_PORT = await freePort();
+const CHANNEL_ID = '0e2e0e2e-0000-4000-8000-000000000000';
+/** How often a Listener looks for images that are done with. */
+const SWEEP_MS = 200;
 /** Where a test's DICOM Listeners may write (FILE_CONNECTOR_ROOTS). */
 const TMP_ROOTS = { allowed: [os.tmpdir()], denied: [] };
 const SAMPLE_DCM = fileURLToPath(new URL('./fixtures/sample.dcm', import.meta.url));
@@ -60,7 +63,7 @@ describe('DICOM connector cascade (dcmjs-dimse SCU → SCP)', () => {
         dispatchMode: 'PER_FILE',
         postAction: 'NONE',
         moveToDirectory: '',
-        channelId: 'e2e',
+        channelId: CHANNEL_ID,
         roots: TMP_ROOTS,
       }),
       destinations: [{ metaDataId: 1, name: 'sink', connector: sink }],
@@ -122,9 +125,9 @@ describe('DICOM connector cascade (dcmjs-dimse SCU → SCP)', () => {
         dispatchMode: 'PER_FILE',
         postAction: 'DELETE',
         moveToDirectory: '',
-        channelId: 'e2e',
+        channelId: CHANNEL_ID,
         roots: TMP_ROOTS,
-      }),
+      }, undefined, SWEEP_MS),
       destinations: [{
         metaDataId: 1,
         name: 'PACS',
@@ -177,7 +180,7 @@ describe('DICOM connector cascade (dcmjs-dimse SCU → SCP)', () => {
         dispatchMode: 'PER_FILE',
         postAction: 'NONE',
         moveToDirectory: '',
-        channelId: 'e2e',
+        channelId: CHANNEL_ID,
         roots: TMP_ROOTS,
       }),
       destinations: [{ metaDataId: 1, name: 'archive', connector: pacsSink }],
@@ -220,9 +223,9 @@ describe('DICOM archive that does not store the image (#410)', () => {
         dispatchMode: 'PER_FILE',
         postAction: 'DELETE',
         moveToDirectory: '',
-        channelId: 'e2e',
+        channelId: CHANNEL_ID,
         roots: TMP_ROOTS,
-      }),
+      }, undefined, SWEEP_MS),
       destinations: [{
         metaDataId: 1,
         name: 'Archive',
@@ -306,7 +309,7 @@ describe('DICOM association that its sender aborts (#410)', () => {
         dispatchMode: 'PER_ASSOCIATION',
         postAction: 'DELETE',
         moveToDirectory: '',
-        channelId: 'e2e',
+        channelId: CHANNEL_ID,
         roots: TMP_ROOTS,
       }),
       destinations: [{ metaDataId: 1, name: 'sink', connector: sink }],
@@ -345,7 +348,7 @@ describe('DICOM image through a Listener and a Sender (#410)', () => {
           dispatchMode: 'PER_FILE',
           postAction: 'DELETE',
           moveToDirectory: '',
-          channelId: 'e2e',
+          channelId: CHANNEL_ID,
           roots: TMP_ROOTS,
         }),
         destinations: [{
