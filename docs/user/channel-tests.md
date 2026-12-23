@@ -2,7 +2,20 @@
 
 A test runs one message through a whole channel, from its preprocessor to the answer its sender gets, and shows what each destination would be sent. It sends nothing to any system, and stores no message, queue entry or file.
 
-Save the tests with the channel as cases, and run them after each change. For now that goes over the API; the channel editor comes next ([#345](https://github.com/MichaelLeeHobbs/mirthless/issues/345)). To try a single script, use **Run** in the script editor.
+Save the tests with the channel as cases, and run them after each change: on the **Tests** tab of the channel editor, or over the API. To try a single script, use **Run** in the script editor.
+
+## In the channel editor
+
+1. Open the channel's **Tests** tab and press **New test case**. Give it a name and a made-up message. **Generate fake ADT** writes one for an HL7 channel.
+2. Press **Run**. When the channel asks for something that the case does not say, such as what a partner answers or what `httpFetch` gives, the result lists it. **Add to the case** puts an empty answer for each in the case. Fill them in, and run it again.
+3. Read what came out. When it is right, press **Expect this result**, and take out what you do not want to check.
+4. Press **Save test case**. The editor shows the fields of an HL7 message that can name a person, and asks whether the case is made up. Look at each before you say so.
+
+After a change to the channel, save the channel and press **Run all**. A case that fails says what differs; open it and run it to see what was expected beside what came out. If the new value is right, **Expect the new value** takes it into the case.
+
+A test runs the channel as it was last saved, or as it is deployed when you choose that, never with changes that are not saved. The results stay on the page only: they are gone after a reload, and those in the list also when the channel is saved.
+
+Reading the cases needs `channels:read`. Running a single one, and saving or deleting them, needs `channels:write`. **Run all** needs `channels:write` or `channels:deploy`.
 
 ## Try a case
 
