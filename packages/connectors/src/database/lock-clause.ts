@@ -12,6 +12,11 @@ const OPENERS: Readonly<Record<DatabaseVendor, RegExp>> = {
 const OPENS_A_SOURCE = /(?:^|\(|\b(?:join|lateral|as|materialized|union|intersect|except)|\b(?:union|intersect|except)\s+all|(?<!\bdistinct\s+)\bfrom)$/i;
 export const SELECTS = /^[\s(]*(?:select|with|table|values)\b/i;
 
+/** MySQL and MariaDB run what is in such a comment. */
+export const RUN_COMMENT = /\/\*M?!/i;
+/** One with a lock alone is not kept, since the lock that a poll adds would be a second one, which MySQL refuses. */
+const RUNS_MORE_THAN_A_LOCK = /^\/\*M?!\d*(?!\d|\s*(?:for|of|nowait|skip|lock)\b)/i;
+
 /** Where a quoted text ends. One that is never closed ends in its last doubled quote, and without one it has no end. */
 function quoteEnd(sql: string, from: number, quote: string, escapes: boolean): number | null {
   let doubled: number | null = null;
@@ -51,7 +56,7 @@ function endOf(sql: string, at: number, opener: string, vendor: DatabaseVendor, 
  * The query, of the same length, with comments blank and quoted text as `quoted`. What has no end stays as it is, and
  * then nothing after it that starts the same way has one: looking again from each takes the square of the length.
  */
-function masked(sql: string, vendor: DatabaseVendor, quoted: 'x' | '"'): string {
+function masked(sql: string, vendor: DatabaseVendor, quoted: 'x' | '"', runComment: ' ' | '"' = ' '): string {
   const openers = new RegExp(OPENERS[vendor]);
   const dollars = lastDollarQuotes(vendor === DATABASE_VENDOR.POSTGRESQL ? sql : '');
   const endless = new Set<string>();
@@ -62,7 +67,8 @@ function masked(sql: string, vendor: DatabaseVendor, quoted: 'x' | '"'): string 
     const end = endless.has(opener) ? null : endOf(sql, found.index, opener, vendor, dollars);
     if (end === null) endless.add(opener);
     else {
-      code += sql.slice(copied, found.index) + (/^(?:--|#|\/\*)/.test(opener) ? ' ' : quoted).repeat(end - found.index);
+      const comment = vendor === DATABASE_VENDOR.MYSQL && RUNS_MORE_THAN_A_LOCK.test(sql.slice(found.index, end)) ? runComment : ' ';
+      code += sql.slice(copied, found.index) + (/^(?:--|#|\/\*)/.test(opener) ? comment : quoted).repeat(end - found.index);
       copied = end;
     }
     openers.lastIndex = end ?? found.index + 1;
@@ -78,8 +84,9 @@ export function codeOnly(sql: string, vendor: DatabaseVendor): string {
 /** The same with quoted text as a sign, so that a word that touches a quote is still a word: `'x'FOR UPDATE`. */
 export const wordsOnly = (sql: string, vendor: DatabaseVendor): string => masked(sql, vendor, '"');
 
-/** Without what can stand after a query: space, semicolons, and the comments that are blank. */
-function codeLength(code: string): number {
+/** Without what can stand after a query: space, semicolons, and comments, but for one that the database runs (D-569). */
+function codeLength(sql: string, vendor: DatabaseVendor): number {
+  const code = masked(sql, vendor, '"', '"');
   let end = code.length;
   while (end > 0 && /[\s;]/.test(code[end - 1] ?? '')) end -= 1;
   return end;
@@ -151,7 +158,7 @@ export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = D
   const trimmed = selectQuery.trim();
   const code = wordsOnly(trimmed, vendor);
   // A comment at the end would hide a clause put after it.
-  const sql = trimmed.slice(0, codeLength(code));
+  const sql = trimmed.slice(0, codeLength(trimmed, vendor));
   if (/\bfor\s+update\b/i.test(code)) return sql;
 
   const selects = SELECTS.test(code);
