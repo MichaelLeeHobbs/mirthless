@@ -65,6 +65,10 @@ void warnIfDefaultAdminPassword();
 
 const shutdown = createShutdownHandler({
   logger,
+  serverStops: async (asked) => {
+    const { getEngine } = await import('./engine.js');
+    await getEngine().serverStops(asked);
+  },
   stopAccepting: () => new Promise<void>((resolve, reject) => {
     server.close((err) => {
       // Socket.IO shutdown may already have closed the shared HTTP server: success.

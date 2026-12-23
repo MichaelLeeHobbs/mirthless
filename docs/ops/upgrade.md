@@ -1076,6 +1076,10 @@ With queue mode On Failure a new message now waits behind those on the queue, so
 
 An MLLP source of such a channel answered like "After destinations" and now writes nothing: a sender that waits for an acknowledgement needs another mode. An HTTP source sent what the first destination was answered as its body, and now sends the status code alone.
 
+## A message that a server stop interrupts 3 times ends in ERROR (D-495, #401)
+
+Crash recovery ran it again at every start. Reprocess it yourself once you know why the server stopped. Migration `0032_interrupted_runs` adds a column to `connector_messages`.
+
 ## An HTTP or FHIR destination stores a whole answer or none of it (D-474, #561, #577)
 
 An answer larger than 50 MiB (`maxResponseBytes` on the destination), or whose compressed data is damaged, is not stored, and the message is an ERROR: final after a 2xx, retried after any other status. All HTTP and FHIR destinations now send the same way, so a failed send names its cause (`connect ECONNREFUSED ...`) in place of `fetch failed`. See [HTTP](../user/connector-reference.md#http).

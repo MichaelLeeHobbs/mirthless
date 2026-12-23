@@ -4,6 +4,7 @@ import type { MessageStore, DestinationResponse, SendToDestination, AlertEventHa
 import { reportUnsaved } from '../pipeline/report-unsaved.js';
 import { sendFailureReason } from '../pipeline/send-failure.js';
 import { parseStoredVariables } from '../pipeline/stored-variables.js';
+import { INTERRUPTED_TOO_OFTEN, MAX_INTERRUPTIONS, type RunCounter } from './run-limit.js';
 
 export interface QueueConsumerConfig {
   readonly channelId: string;
@@ -32,6 +33,8 @@ export interface QueueConsumerConfig {
   /** For the log: the queue, or what is stored with a message on it, could not be read. */
   readonly onReadFailure?: ((failure: StoreReadFailure) => void) | undefined;
   readonly transformResponse?: TransformResponse | undefined;
+  /** For a destination whose sends run scripts, which may be what stops the server. */
+  readonly runs?: RunCounter | undefined;
   /**
    * Called once a delivery leaves the whole message delivered (every connector
    * SENT or FILTERED, per `MessageStore.isFullyDelivered`), with the raw
@@ -163,7 +166,9 @@ export class QueueConsumer {
         await this.putBack(messages.slice(i));
         return false;
       }
-      const outcome = await this.processQueuedMessage(messages[i]!);
+      const message = messages[i]!;
+      const outcome = await this.processQueuedMessage(message);
+      await this.config.runs?.end(message.messageId, outcome === 'DONE');
       if (outcome !== 'RETRY_LATER') continue;
       failed += 1;
       if (rotate) continue;
@@ -252,6 +257,9 @@ export class QueueConsumer {
       return 'DONE';
     }
 
+    const notRun = await this.countRun(msg);
+    if (notRun !== null) return notRun;
+
     const sendResult: Result<DestinationResponse> = await this.sendFn(
       msg.metaDataId, msg.messageId, contentResult.value, halted, undefined, variables,
     );
@@ -303,6 +311,25 @@ export class QueueConsumer {
       this.config.channelId, msg.messageId, msg.metaDataId, 'QUEUED',
     ));
     return 'RETRY_LATER';
+  }
+
+  /** Null when it may be sent. */
+  private async countRun(msg: QueuedMessage): Promise<Outcome | null> {
+    const begun = await this.config.runs?.count(msg.messageId);
+    if (begun === undefined) return null;
+    if (!begun.ok) {
+      await this.putBack([msg]);
+      await this.reportUnread(msg,
+        `Queued destination ${String(msg.metaDataId)} could not count a run of its script for message ${String(msg.messageId)}: ` +
+        `${begun.error.message}. It stays queued and is retried.`,
+        begun.error,
+      );
+      return 'RETRY_LATER';
+    }
+    // This one has not been interrupted.
+    if (begun.value - 1 < MAX_INTERRUPTIONS) return null;
+    await this.giveUp(msg, INTERRUPTED_TOO_OFTEN);
+    return 'DONE';
   }
 
   private async finishSent(msg: QueuedMessage, response: string): Promise<void> {
