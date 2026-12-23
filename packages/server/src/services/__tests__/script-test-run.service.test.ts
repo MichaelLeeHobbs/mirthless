@@ -16,7 +16,8 @@ vi.mock('../../engine.js', () => ({
   createCollectionBridge: () => ({ find: collectionFind }),
 }));
 
-const { ScriptTestRunService, TEST_RUN_START_LIMIT_MS, TEST_RUN_TIMEOUT_MS } = await import('../script-test-run.service.js');
+const { ScriptTestRunService } = await import('../script-test-run.service.js');
+const { TEST_RUN_START_LIMIT_MS, TEST_RUN_TIMEOUT_MS } = await import('../../lib/test-run-limits.js');
 const { ServiceError } = await import('../../lib/service-error.js');
 
 const ADT = 'MSH|^~\\&|EPIC|HOSP|GF|HOSP|20261115093000||ADT^A01|MSG1|P|2.5.1\rPID|1||4821193^^^HOSP^MR||NGUYEN^AVERY';
@@ -163,13 +164,17 @@ describe('ScriptTestRunService.run', () => {
     expect(result.value.error).toBe(`Script execution timed out after ${String(TEST_RUN_TIMEOUT_MS)}ms`);
   });
 
-  it('runs one test at a time per server, refusing the second instead of queueing it', async () => {
-    const first = run({ kind: 'script', destinationSet: false, sample: '', script: 'while (true) {}' }, undefined, BOTH_READS);
-    const second = await run({ kind: 'script', destinationSet: false, sample: '', script: 'return 1;' }, undefined, BOTH_READS);
-    expect(second.ok).toBe(false);
-    if (!second.ok) expect(second.error).toHaveProperty('code', 'CONFLICT');
-    await first;
-    expect((await run({ kind: 'script', destinationSet: false, sample: '', script: 'return 1;' }, undefined, BOTH_READS)).ok).toBe(true);
+  it('runs one test at a time per server, and the second after the first', async () => {
+    // Longer than a second worker takes to start, so that it would overtake.
+    const slow = 'const end = Date.now() + 3000; while (Date.now() < end) {} return 1;';
+    const ended: string[] = [];
+    const ends = async (name: string, script: string): Promise<void> => {
+      const result = await run({ kind: 'script', destinationSet: false, sample: '', script }, undefined, BOTH_READS);
+      expect(result).toMatchObject({ ok: true, value: { outcome: 'completed' } });
+      ended.push(name);
+    };
+    await Promise.all([ends('first', slow), ends('second', 'return 1;')]);
+    expect(ended).toEqual(['first', 'second']);
   });
 
   it('audits a run whose script fails, as well as one that succeeds', async () => {
