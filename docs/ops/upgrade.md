@@ -690,7 +690,7 @@ Arrays of these hold the same. `rowData` in the source map held Date objects whi
 
 **`${patient-id}`, `${a.b}` and `${ name }` are parameters** in a query, where they were sent to the database as written, which refused them. Each is one key, not a path.
 
-**MariaDB**: a connection set `max_execution_time`, which MariaDB does not document, so it should have failed. The connector now sets MariaDB's `max_statement_time` when the server does not know the other. This was written from MariaDB's documentation and has not been tested on a MariaDB server.
+**MariaDB**: a connection set `max_execution_time`, which MariaDB does not document, so it should have failed. The connector now sets MariaDB's `max_statement_time` when the server does not know the other.
 
 ## A stop finishes what a source took (#413)
 

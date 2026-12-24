@@ -2,7 +2,7 @@ import mysql from 'mysql2/promise';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { createDestinationConnector, DatabaseDispatcher, DATABASE_VENDOR, MysqlPool } from '../../../index.js';
 import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
-import { describeMysql, mysqlRootPassword, requireMysql } from './gates.js';
+import { describeMysql, isMariaDb, mysqlRootPassword, requireMysql } from './gates.js';
 
 const TABLE = 'itest_db_source';
 const PROCEDURE = 'itest_db_slow_insert';
@@ -92,7 +92,7 @@ describeMysql('DATABASE on a real MySQL', () => {
     ['a duplicate key', `INSERT INTO ${TABLE} (id) VALUES (1)`, 'Duplicate entry'],
     ['a missing table', `INSERT INTO ${TABLE}_missing (id) VALUES (1)`, "doesn't exist"],
     ['a column without a value', `INSERT INTO ${TABLE} (done) VALUES (1)`, "doesn't have a default value"],
-    ['a broken check', `INSERT INTO ${TABLE}_strict (id) VALUES (-1)`, 'Check constraint'],
+    ['a broken check', `INSERT INTO ${TABLE}_strict (id) VALUES (-1)`, isMariaDb ? 'CONSTRAINT' : 'Check constraint'],
     ['a value that is not in the list', `INSERT INTO ${TABLE}_strict (id, sex) VALUES (1, 'X')`, 'Data truncated'],
     ['a syntax error', `INSERT INTI ${TABLE} (id) VALUES (1)`, 'syntax'],
   ])('CPI-DST-22: a destination gives %s as the answer of the database (#768)', async (_what, query, reason) => {
@@ -227,7 +227,7 @@ describeMysql('DATABASE on a real MySQL', () => {
 
   it('sends only the rows that a comment at the end of the query, which MySQL runs, leaves in (#816)', async () => {
     const source = await start({
-      selectQuery: `SELECT id FROM ${TABLE} WHERE done = 0 /*!80000 AND id > 1 */ -- not the first`,
+      selectQuery: `SELECT id FROM ${TABLE} WHERE done = 0 /*!50000 AND id > 1 */ -- not the first`,
       updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}`,
     });
 
@@ -401,9 +401,12 @@ describeMysql('DATABASE on a real MySQL', () => {
       await sql(`DELETE FROM ${TABLE} WHERE id = 3`);
       const { host, port } = requireMysql();
       const root = await mysql.createConnection({ host, port, user: 'root', password: mysqlRootPassword, allowPublicKeyRetrieval: true });
-      // Not innodb_trx: it is a copy that stays as it is while it is read more than ten times a second.
+      // MySQL's innodb_trx is a copy that stays as it is while it is read more than ten times a second, and so are both of MariaDB's.
+      const blocking = isMariaDb
+        ? 'SELECT t.trx_mysql_thread_id AS id FROM information_schema.innodb_lock_waits w JOIN information_schema.innodb_trx t ON t.trx_id = w.blocking_trx_id'
+        : 'SELECT t.PROCESSLIST_ID AS id FROM performance_schema.data_lock_waits w JOIN performance_schema.threads t ON t.THREAD_ID = w.BLOCKING_THREAD_ID';
       const holders = async (): Promise<readonly unknown[]> => {
-        const [rows] = await root.query<mysql.RowDataPacket[]>('SELECT t.PROCESSLIST_ID AS id FROM performance_schema.data_lock_waits w JOIN performance_schema.threads t ON t.THREAD_ID = w.BLOCKING_THREAD_ID');
+        const [rows] = await root.query<mysql.RowDataPacket[]>(blocking);
         return rows.map((row) => row['id'] as unknown);
       };
       try {
@@ -411,7 +414,7 @@ describeMysql('DATABASE on a real MySQL', () => {
         const source = await start({ selectQuery, updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}` }, async (row) => { if (row['id'] === 2) await second.opened; });
         await expect.poll(() => source.rows.length).toBe(2);
         const corrected = sql(`UPDATE ${TABLE} SET note = 'right' WHERE id = 1`);
-        await expect.poll(holders).toHaveLength(1);
+        await expect.poll(holders, { interval: 200 }).toHaveLength(1);
         await end((await holders())[0]);
         second.open();
         await corrected;
@@ -579,7 +582,7 @@ describeMysql('a data source on a real MySQL', () => {
 
   it.each([
     `SELECT id FROM ${TABLE} ORDER BY id`, `(SELECT id FROM ${TABLE}) ORDER BY id;`, `WITH x AS (SELECT id FROM ${TABLE}) SELECT id FROM x ORDER BY id`,
-    '-- one row each\nVALUES ROW(1), ROW(2), ROW(3)', `EXPLAIN SELECT id FROM ${TABLE} UNION SELECT 4`, `SHOW COLUMNS FROM ${TABLE} WHERE Field IN ('id', 'done', 'big')`,
+    `-- one row each\nVALUES ${isMariaDb ? '(1), (2), (3)' : 'ROW(1), ROW(2), ROW(3)'}`, `EXPLAIN SELECT id FROM ${TABLE} UNION SELECT 4`, `SHOW COLUMNS FROM ${TABLE} WHERE Field IN ('id', 'done', 'big')`,
   ])('SHR-DSR-02: reads %s through a read-only one', async (query) => {
     expect(await read(query)).toHaveLength(3);
   });
@@ -607,7 +610,7 @@ describeMysql('a data source on a real MySQL', () => {
     const took = performance.now() - since;
     expect(took).toBeGreaterThan(STATEMENT_TIMEOUT_MS - 100);
     expect(took).toBeLessThan(STATEMENT_TIMEOUT_MS + 3_000);
-    expect(await read('SELECT 1 AS n')).toEqual([{ n: '1' }]);
+    expect(await read(`SELECT id FROM ${TABLE} WHERE id = 1`)).toEqual([{ id: 1 }]);
   });
 
   it("takes a time in MySQL's own form, and refuses an ISO text with a Z", async () => {
@@ -623,7 +626,7 @@ describeMysql('a data source on a real MySQL', () => {
     const waited = await pool.transaction(() => pool.query(`UPDATE ${TABLE} SET done = 1`, []));
 
     expect(waited.ok && !waited.value.ok && waited.value.error.message).toBe('No connection to the MySQL server within 2 seconds, so the statement was not run');
-    expect(await sql('SELECT 1 AS n')).toEqual([{ n: '1' }]);
+    expect(await sql(`SELECT id FROM ${TABLE} WHERE id = 1`)).toEqual([{ id: 1 }]);
     expect(await doneIds()).toEqual([]);
   });
 
@@ -654,7 +657,7 @@ describeMysql('a data source on a real MySQL', () => {
     await root.query(`CREATE FUNCTION ${FUNCTION}() RETURNS INT DETERMINISTIC NO SQL RETURN GET_LOCK('itest_db', 0)`);
 
     expect((await pool[method](`SELECT ${FUNCTION}() AS got`, [])).ok).toBe(true);
-    expect(await sql("SELECT IS_FREE_LOCK('itest_db') AS free", [], admin)).toEqual([{ free: '1' }]);
+    expect(await sql("SELECT CAST(IS_FREE_LOCK('itest_db') AS CHAR) AS free", [], admin)).toEqual([{ free: '1' }]);
   });
 
   it('keeps text whole after a reset, on a server whose own charset is latin1', async () => {
@@ -675,11 +678,11 @@ describeMysql('a data source on a real MySQL', () => {
     await root.query(`CREATE ROLE IF NOT EXISTS ${ROLE}`);
     await root.query(`GRANT ${ROLE} TO ${requireMysql().user}`);
     await sql(`SET ROLE ${ROLE}`);
-    expect(await sql('SELECT CURRENT_ROLE() AS role')).toEqual([{ role: 'NONE' }]);
+    expect(await sql("SELECT COALESCE(CURRENT_ROLE(), 'NONE') AS role")).toEqual([{ role: 'NONE' }]);
   });
 
   it('gives the connection to the next statement as a new one', async () => {
-    const HOW = 'SELECT CONNECTION_ID() AS id, DATABASE() AS db, @@character_set_client AS cs, @@collation_connection AS co, @@autocommit AS ac';
+    const HOW = 'SELECT CONNECTION_ID() AS id, DATABASE() AS db, @@character_set_client AS cs, @@collation_connection AS co, @@autocommit AS ac, @@sql_mode AS mode';
     const fresh = await sql(HOW);
     await sql('USE information_schema');
     await sql('SET autocommit = 0');
@@ -691,14 +694,16 @@ describeMysql('a data source on a real MySQL', () => {
     await sql("SELECT GET_LOCK('itest_db', 0)");
     await sql(`LOCK TABLES ${TABLE} WRITE`);
 
-    expect(await sql("SELECT @@sql_mode <> '' AS mode, @last AS last, IS_FREE_LOCK('itest_db') AS free, @@max_execution_time AS max, CONNECTION_ID() AS id"))
-      .toEqual([{ mode: '1', last: null, free: '1', max: String(STATEMENT_TIMEOUT_MS), id }]);
+    const limit = isMariaDb ? 'ROUND(@@max_statement_time * 1000)' : '@@max_execution_time';
+    expect(await sql(`SELECT @@sql_mode AS mode, @last AS last, CAST(IS_FREE_LOCK('itest_db') AS CHAR) AS free, CAST(${limit} AS CHAR) AS max, CONNECTION_ID() AS id`))
+      .toEqual([{ mode: fresh[0]?.['mode'], last: null, free: '1', max: String(STATEMENT_TIMEOUT_MS), id }]);
     expect((await pool.query('SELECT id FROM itest_db_temp', [])).ok).toBe(false);
     expect(await sql(`SELECT id FROM ${TABLE} WHERE id = 1`, [], admin)).toEqual([{ id: 1 }]);
   });
 });
 
-describeMysql('DATABASE on a MySQL that has not seen the user log in since it started', () => {
+// MariaDB has no login that encrypts the password with a key of the server.
+(isMariaDb ? describe.skip : describeMysql)('DATABASE on a MySQL that has not seen the user log in since it started', () => {
   const USER = 'itest_cold';
   const PASSWORD = 'cold-pw';
   let root: mysql.Connection;

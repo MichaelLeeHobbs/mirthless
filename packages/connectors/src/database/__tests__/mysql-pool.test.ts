@@ -1,4 +1,4 @@
-// database-mysql.itest.ts runs the same against a real MySQL. No test runs against MariaDB.
+// database-mysql.itest.ts runs the same against a real MySQL and MariaDB.
 
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
