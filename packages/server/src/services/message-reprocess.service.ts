@@ -245,16 +245,16 @@ export class MessageReprocessService {
       if (cm.status === 'RECEIVED' && cm.open) {
         throw new ServiceError('CONFLICT', `Message ${String(messageId)} is still being sent to "${dest.name}", or crash recovery is about to. Wait until that has ended; if it does not, redeploy the channel.`);
       }
+      const its = await MessageService.isForItsNumber(channelId, messageId, metaDataId);
+      if (!its.ok) throw its.error;
+      if (!its.value) {
+        throw new ServiceError('CONFLICT', `Message ${String(messageId)} cannot be resent: it is from before destinations kept their numbers, and it is not known to be for "${dest.name}". Reprocess the whole message instead.`);
+      }
       if (cm.status === 'QUEUED') {
         throw new ServiceError('CONFLICT', `Message ${String(messageId)} waits on the queue of "${dest.name}" and is sent from there.`);
       }
       if (cm.status === 'PENDING') {
         throw new ServiceError('CONFLICT', `Message ${String(messageId)} is being sent to "${dest.name}" from its queue. Wait until that has ended; if it does not, redeploy the channel.`);
-      }
-      const its = await MessageService.isForItsNumber(channelId, messageId, metaDataId);
-      if (!its.ok) throw its.error;
-      if (!its.value) {
-        throw new ServiceError('CONFLICT', `Message ${String(messageId)} cannot be resent: it is from before destinations kept their numbers, and it is not known to be for "${dest.name}". Reprocess the whole message instead.`);
       }
 
       const [content] = await db
