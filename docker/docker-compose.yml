@@ -68,7 +68,7 @@ services:
       retries: 24
 
   mariadb-test:
-    # The MySQL suite of the Database connector runs against this too (MYSQL_TEST_PORT=3308 MYSQL_TEST_SERVER=mariadb).
+    # The MySQL suite of the Database connector runs against this too (MYSQL_TEST_HOST=localhost MYSQL_TEST_PORT=3308 MYSQL_TEST_SERVER=mariadb).
     image: mariadb:11.4
     container_name: galvanigraph-mariadb-test
     profiles: ["test"]

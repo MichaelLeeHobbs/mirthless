@@ -59,7 +59,7 @@ Thirteen connector types ship today: TCP/MLLP, HTTP, File, SFTP, Database, JavaS
 Here's something a vendor sales page won't do: list what's missing.
 
 - No LDAP, SAML or MFA. Mirth charges for these; we haven't built them. Single sign-on works by OpenID Connect, so with Microsoft Entra ID and others.
-- No Oracle connector. PostgreSQL, MySQL and SQL Server work; MariaDB uses the MySQL driver and has not been tested.
+- No Oracle connector. PostgreSQL, MySQL, MariaDB and SQL Server work.
 - No clustering or failover. Run one node.
 - Mirth scripts that use E4X or Mirth's Java helper APIs do not run. The import [turns them into drafts](docs/user/mirth-scripts.md) in GalvaniGraph's API, marks what it could not convert, and keeps the channel off until a person accepts them.
 
