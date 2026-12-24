@@ -192,10 +192,10 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      # MySQL, SQL Server, Kafka and RabbitMQ have healthchecks, so --wait holds until they serve.
+      # MySQL, MariaDB, SQL Server, Kafka and RabbitMQ have healthchecks, so --wait holds until they serve.
       # rabbitmq-test writes its test TLS certificate to docker/test-certs.
       - name: Start connector test services
-        run: docker compose -f docker/docker-compose.yml --profile test --profile test-sqlserver up -d --wait mysql-test sqlserver-test sftp-test mail-test kafka-test rabbitmq-test
+        run: docker compose -f docker/docker-compose.yml --profile test --profile test-sqlserver up -d --wait mysql-test mariadb-test sqlserver-test sftp-test mail-test kafka-test rabbitmq-test
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -213,9 +213,15 @@ jobs:
       - name: Connector integration tests (real services)
         run: pnpm --filter @galvanigraph/connectors test:integration
 
+      - name: The MySQL suite against MariaDB
+        env:
+          MYSQL_TEST_PORT: '3308'
+          MYSQL_TEST_SERVER: mariadb
+        run: pnpm --filter @galvanigraph/connectors test:integration database-mysql
+
       - name: Test service logs
         if: failure()
-        run: docker compose -f docker/docker-compose.yml --profile test --profile test-sqlserver logs --no-color mysql-test sqlserver-test sftp-test mail-test kafka-test rabbitmq-test
+        run: docker compose -f docker/docker-compose.yml --profile test --profile test-sqlserver logs --no-color mysql-test mariadb-test sqlserver-test sftp-test mail-test kafka-test rabbitmq-test
 
   e2e:
     needs: changes

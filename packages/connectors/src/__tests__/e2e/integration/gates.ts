@@ -56,6 +56,8 @@ function readTestMysqlConfig(): PoolConfig | null {
 
 export const mysqlConfig = readTestMysqlConfig();
 export const describeMysql = mysqlConfig ? describe : describe.skip;
+/** The same suites run against a MariaDB server with this set. */
+export const isMariaDb = process.env.MYSQL_TEST_SERVER === 'mariadb';
 export const mysqlRootPassword = process.env.MYSQL_TEST_ROOT_PASSWORD ?? 'mirthpw';
 export function requireMysql(): PoolConfig {
   if (!mysqlConfig) throw new Error('MYSQL_TEST_HOST is not set');

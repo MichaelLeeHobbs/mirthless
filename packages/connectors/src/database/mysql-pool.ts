@@ -159,6 +159,8 @@ export class MysqlPool implements DatabasePool {
         connectTimeout: config.connectionTimeoutMs,
         ...(config.tls === true ? tlsOptions(config) : {}),
         ...serverKey(config),
+        // A mode that mysql2 asks for when it connects. A reset takes it back, and then COUNT (*) is a syntax error.
+        flags: ['-IGNORE_SPACE'],
         // Values stay exact: big integers, decimals and dates come back as text.
         supportBigNumbers: true,
         bigNumberStrings: true,

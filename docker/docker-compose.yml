@@ -67,6 +67,25 @@ services:
       timeout: 5s
       retries: 24
 
+  mariadb-test:
+    # The MySQL suite of the Database connector runs against this too (MYSQL_TEST_PORT=3308 MYSQL_TEST_SERVER=mariadb).
+    image: mariadb:11.4
+    container_name: galvanigraph-mariadb-test
+    profiles: ["test"]
+    environment:
+      MARIADB_ROOT_PASSWORD: mirthpw
+      MARIADB_DATABASE: partner
+      MARIADB_USER: mirth
+      MARIADB_PASSWORD: mirthpw
+    ports:
+      - "3308:3306"
+    healthcheck:
+      # Over TCP, as for mysql-test.
+      test: ["CMD-SHELL", "mariadb -h 127.0.0.1 -umirth -pmirthpw -e 'SELECT 1' partner > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
   sqlserver-test:
     # A partner SQL Server for the Database connector's integration suite. Not in the "test" profile, because it needs
     # about 2 GB and starts only for someone who accepts Microsoft's licence: set MSSQL_ACCEPT_EULA=Y (D-588). Its

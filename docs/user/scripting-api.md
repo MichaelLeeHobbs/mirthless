@@ -461,7 +461,7 @@ const [order] = await dbQuery('reporting-db',
 - Dates, times and large numbers come back as text, as they stand in a DATABASE source's message
   ([connector reference](connector-reference.md#database-what-it-does)).
 
-On MySQL and MariaDB (no test has run against MariaDB):
+On MySQL and MariaDB:
 
 ```js
 const [slot] = await dbQuery('ris-schedule',
@@ -473,7 +473,7 @@ const [slot] = await dbQuery('ris-schedule',
   It refuses a `CALL`, also of a procedure that only reads, the words `OUTFILE` and `DUMPFILE`, also in quoted text (pass that text as a parameter),
   and comments that the server runs (`/*! */`). Mark the data source read-write for those, and give it a login that may do no more than it needs.
 - A read-write data source runs one statement at a time. A role that a procedure chooses can stay for a later statement.
-- What the server works out, such as `COUNT(*)`, `SUM(...)` or a comparison, is a large number to MySQL, so it is text: `Number(row.n)`.
+- What the server works out, such as `COUNT(*)`, `SUM(...)` or a comparison, is a large number to MySQL, so it is text: `Number(row.n)`. MariaDB gives a comparison as a number, for which that is right too.
 - Pass a date or time as text in MySQL's own form, such as `'2026-01-15 08:30:00'`. An ISO text that ends in `Z` is refused for a `DATETIME`.
 - A write returns `[{ insertId }]` when it made a new id, and otherwise `[]`. A `CALL` returns the rows of its first result.
 - Without TLS, MySQL 8 needs its public key in the data source to log in after it restarts
