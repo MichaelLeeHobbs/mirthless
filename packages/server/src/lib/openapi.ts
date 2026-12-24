@@ -1,6 +1,6 @@
 import {
   MAX_ASSIGNMENTS_PER_USER, MESSAGE_EXPORT_CONTENT_MAX_MB, MESSAGE_EXPORT_MAX, MESSAGE_FILTER_TEXT_MAX, MESSAGE_PAGE_DEFAULT, MESSAGE_PAGE_MAX,
-  METADATA_COLUMN_NAME_MAX, SET_CHANNEL_GROUPS_MAX,
+  METADATA_COLUMN_NAME_MAX, REPROCESS_ITEM_STATE, REPROCESS_JOB_MAX_ITEMS, REPROCESS_JOB_STATE, REPROCESS_MAX_DESTINATIONS, REPROCESS_MAX_IDS, REPROCESS_MAX_PER_MINUTE, SET_CHANNEL_GROUPS_MAX,
 } from '@galvanigraph/core-models';
 
 interface OpenAPISpec {
@@ -125,6 +125,136 @@ const messageFilterParameters = [
   { name: 'metaDataColumn', in: 'query', schema: { type: 'string', maxLength: METADATA_COLUMN_NAME_MAX }, description: 'A custom metadata column that the message has' },
   { name: 'metaDataValue', in: 'query', schema: { type: 'string', maxLength: MESSAGE_FILTER_TEXT_MAX }, description: 'The value of metaDataColumn' },
 ];
+
+const reprocessSelection = {
+  filter: {
+    type: 'object', additionalProperties: false,
+    description: 'The filters of the message list. Give this or messageIds.',
+    properties: Object.fromEntries(messageFilterParameters.map(({ name, schema, description }) => [name, { ...schema, description }])),
+  },
+  messageIds: { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: REPROCESS_MAX_IDS },
+  destinations: { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: REPROCESS_MAX_DESTINATIONS, description: 'Send to these destinations only, each from its queue. Without it, each message goes through the channel again as a new message.' },
+  again: { type: 'boolean', default: false, description: 'Also the messages that were reprocessed before, or that a named destination has or may have' },
+};
+
+const reprocessConfirmed = {
+  type: 'object', additionalProperties: false, required: ['throughId', 'list', 'deployment'],
+  description: 'What the preview answered, sent back as it is',
+  properties: { throughId: { type: 'integer' }, list: { type: 'string' }, deployment: { type: 'string' } },
+};
+
+const reprocessErrors = {
+  '401': openApiErrorResponse('Not authenticated'),
+  '403': openApiErrorResponse('Without messages:reprocess and messages:read on the channel'),
+};
+
+const jsonBody = (properties: Record<string, unknown>, required: readonly string[] = []): Record<string, unknown> => ({
+  required: true,
+  content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required, properties } } },
+});
+
+const channelParameter = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } };
+const jobParameter = { name: 'jobId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } };
+
+const reprocessPaths: Record<string, Record<string, unknown>> = {
+  '/channels/{id}/reprocess-jobs/preview': {
+    post: {
+      tags: ['Messages'],
+      summary: 'Say what a reprocess job would do, and do nothing',
+      operationId: 'reprocessPreview',
+      security: bearerSecurity,
+      parameters: [channelParameter],
+      requestBody: jsonBody(reprocessSelection),
+      responses: {
+        '200': successResponse('What the job would do', { $ref: '#/components/schemas/ReprocessPreview' }),
+        '400': openApiErrorResponse(`The filter is not valid, or it matches more than ${String(REPROCESS_JOB_MAX_ITEMS)} messages`),
+        ...reprocessErrors,
+        '409': openApiErrorResponse('The channel is not deployed and started, or a named destination cannot send alone'),
+      },
+    },
+  },
+  '/channels/{id}/reprocess-jobs': {
+    post: {
+      tags: ['Messages'],
+      summary: 'Start the reprocess job that a preview showed',
+      operationId: 'reprocessStart',
+      security: bearerSecurity,
+      parameters: [channelParameter],
+      requestBody: jsonBody({
+        ...reprocessSelection,
+        ratePerMinute: { type: 'integer', minimum: 1, maximum: REPROCESS_MAX_PER_MINUTE },
+        confirmed: reprocessConfirmed,
+      }, ['ratePerMinute', 'confirmed']),
+      responses: {
+        '201': successResponse('The job runs', { type: 'object', properties: { id: { type: 'string', format: 'uuid' }, items: { type: 'integer' } } }),
+        '400': openApiErrorResponse('The request is not valid, or no message is left to reprocess'),
+        ...reprocessErrors,
+        '409': openApiErrorResponse('A job runs on the channel, or the messages or the deployment are not those of the preview any more. Nothing was started'),
+      },
+    },
+  },
+  '/channels/{id}/reprocess-jobs/latest': {
+    get: {
+      tags: ['Messages'],
+      summary: 'Get the last reprocess job of a channel, or null',
+      operationId: 'reprocessLatest',
+      security: bearerSecurity,
+      parameters: [channelParameter],
+      responses: { '200': successResponse('The job, or null', { oneOf: [{ $ref: '#/components/schemas/ReprocessJob' }, { type: 'null' }] }), ...reprocessErrors },
+    },
+  },
+  '/channels/{id}/reprocess-jobs/{jobId}/items': {
+    get: {
+      tags: ['Messages'],
+      summary: 'List the messages of a reprocess job, in the order it takes them',
+      operationId: 'reprocessItems',
+      security: bearerSecurity,
+      parameters: [
+        channelParameter, jobParameter,
+        { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
+        { name: 'state', in: 'query', schema: { type: 'string', enum: Object.values(REPROCESS_ITEM_STATE) } },
+      ],
+      responses: {
+        '200': successResponse('A page of messages', {
+          type: 'object',
+          properties: {
+            total: { type: 'integer' },
+            items: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  messageId: { type: 'integer' },
+                  metaDataId: { type: ['integer', 'null'], description: 'The destination, or null for a whole message' },
+                  state: { type: 'string', enum: Object.values(REPROCESS_ITEM_STATE) },
+                  newMessageId: { type: ['integer', 'null'] },
+                  reason: { type: ['string', 'null'], description: 'Why it failed' },
+                },
+              },
+            },
+          },
+        }),
+        ...reprocessErrors,
+        '404': openApiErrorResponse('Job not found'),
+      },
+    },
+  },
+  '/channels/{id}/reprocess-jobs/{jobId}/cancel': {
+    post: {
+      tags: ['Messages'],
+      summary: 'Cancel a reprocess job. What it has begun is finished, and what is on a queue is sent',
+      operationId: 'reprocessCancel',
+      security: bearerSecurity,
+      parameters: [channelParameter, jobParameter],
+      responses: {
+        '200': successResponse('The job takes no more messages', { type: 'null' }),
+        ...reprocessErrors,
+        '404': openApiErrorResponse('Job not found'),
+        '409': openApiErrorResponse('The job has ended already'),
+      },
+    },
+  },
+};
 
 export function generateOpenAPISpec(): OpenAPISpec {
   return {
@@ -758,6 +888,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
           },
         },
       },
+      ...reprocessPaths,
 
       '/users': {
         get: {
@@ -1490,13 +1621,58 @@ export function generateOpenAPISpec(): OpenAPISpec {
         MessageDetail: {
           type: 'object',
           properties: {
-            id: { type: 'integer' },
-            channelId: { type: 'string', format: 'uuid' },
-            status: { type: 'string' },
-            rawContent: { type: 'string' },
-            transformedContent: { type: 'string' },
-            connectorMessages: { type: 'array', items: { type: 'object' } },
-            receivedDate: { type: 'string', format: 'date-time' },
+            messageId: { type: 'integer' },
+            correlationId: { type: 'string' },
+            receivedAt: { type: 'string', format: 'date-time' },
+            processed: { type: 'boolean' },
+            processedAt: { type: ['string', 'null'], format: 'date-time' },
+            serverId: { type: ['string', 'null'] },
+            lineage: {
+              type: 'object',
+              properties: {
+                original: {
+                  type: ['object', 'null'],
+                  description: 'The message that this one was reprocessed from, as it was first received, or null',
+                  properties: { messageId: { type: 'integer' }, stored: { type: 'boolean' } },
+                },
+                later: { type: 'array', items: { type: 'integer' }, description: 'The messages made from the same original after this one, the oldest first' },
+                moreLater: { type: 'boolean', description: 'There are more than later lists' },
+              },
+            },
+            connectors: { type: 'array', items: { type: 'object' } },
+          },
+        },
+        ReprocessPreview: {
+          type: 'object',
+          properties: {
+            items: { type: 'integer', description: 'What the job would do: a message, or with destinations a message for each of them' },
+            messages: { type: 'integer' },
+            receivedFrom: { type: ['string', 'null'], format: 'date-time' },
+            receivedTo: { type: ['string', 'null'], format: 'date-time' },
+            destinations: {
+              type: 'array',
+              items: { type: 'object', properties: { metaDataId: { type: 'integer' }, name: { type: 'string' }, delivered: { type: 'integer', description: 'How many of the messages it has already, or may have, and would get again' } } },
+            },
+            leftOut: { type: 'object', additionalProperties: { type: 'integer' }, description: 'How many messages match and are not in the job, by reason' },
+            confirmed: reprocessConfirmed,
+          },
+        },
+        ReprocessJob: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            state: { type: 'string', enum: Object.values(REPROCESS_JOB_STATE) },
+            endReason: { type: ['string', 'null'], description: 'Why it ended by itself before its last message' },
+            startedBy: { type: ['string', 'null'] },
+            startedAt: { type: 'string', format: 'date-time' },
+            endedAt: { type: ['string', 'null'], format: 'date-time' },
+            destinations: { type: ['array', 'null'], items: { type: 'integer' } },
+            ratePerMinute: { type: 'integer' },
+            total: { type: 'integer' },
+            done: { type: 'integer' },
+            failed: { type: 'integer' },
+            ended: { type: 'object', properties: { error: { type: 'integer' }, underWay: { type: 'integer' } }, description: 'Of the messages it made or queued: those with an error, and those not at an end' },
+            waitsFor: { type: ['string', 'null'], description: 'The state of the channel that the job waits for to change, or null' },
           },
         },
         Event: {

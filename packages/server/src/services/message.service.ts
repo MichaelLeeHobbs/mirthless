@@ -18,6 +18,7 @@ import {
   type Message,
   type MessageStatistic,
 } from '../db/schema/index.js';
+import { claimReprocess, markReprocessed } from './reprocess-claims.js';
 
 export interface CreateMessageResult {
   readonly messageId: number;
@@ -73,7 +74,7 @@ function emitStatsUpdate(): void {
  * Whether a `connector_messages` row is for the destination that has its number now; see `OldNumbers`.
  * Not true when that is not known.
  */
-function isForItsNumber(channelId: string): SQL {
+export function isForItsNumber(channelId: string): SQL {
   const old = sql`(SELECT old_numbers FROM channels WHERE id = ${channelId})`;
   return sql`(connector_messages.number_kept AND connector_messages.message_id > COALESCE((${old} ->> 'upTo')::bigint, 0)
     OR connector_messages.connector_name = ${old} -> 'names' ->> connector_messages.meta_data_id::text)`;
@@ -811,9 +812,10 @@ export class MessageService {
     { encrypted = false, ...origin }: MessageOrigin & { readonly encrypted?: boolean } = {},
   ): Promise<Result<CreateMessageResult>> {
     return tryCatch(async () => {
-      const message = await MessageService.insertReceived(db, {
-        channelId, serverId, connectorName, contentRows, correlationId, origin, encrypted, interruptedRuns: 0,
-      });
+      const received: Received = { channelId, serverId, connectorName, contentRows, correlationId, origin, encrypted, interruptedRuns: 0 };
+      const message = origin.originalMessageId === undefined
+        ? await MessageService.insertReceived(db, received)
+        : await db.transaction((tx) => MessageService.insertReprocessed(tx, received));
       emitMessageNew(channelId);
       emitStatsUpdate();
       return message;
@@ -831,7 +833,8 @@ export class MessageService {
       const stored = await db.transaction(async (tx) => {
         const ids: CreateMessageResult[] = [];
         for (const message of received) {
-          ids.push(await MessageService.insertReceived(tx, { ...message, channelId, serverId, connectorName: 'Source', encrypted, interruptedRuns: NEVER_RUN }));
+          const insert = message.origin?.originalMessageId === undefined ? MessageService.insertReceived : MessageService.insertReprocessed;
+          ids.push(await insert(tx, { ...message, channelId, serverId, connectorName: 'Source', encrypted, interruptedRuns: NEVER_RUN }));
         }
         return ids;
       });
@@ -839,6 +842,16 @@ export class MessageService {
       emitStatsUpdate();
       return stored;
     });
+  }
+
+  /** The message and the mark on what asked for it, or neither. */
+  private static async insertReprocessed(tx: DbTransaction, received: Received): Promise<CreateMessageResult> {
+    const { originalMessageId, jobItem } = received.origin ?? {};
+    if (originalMessageId === undefined) throw new Error('A reprocessed message names its original');
+    await claimReprocess(tx, { channelId: received.channelId, originalMessageId, jobItem });
+    const message = await MessageService.insertReceived(tx, received);
+    if (jobItem) await markReprocessed(tx, jobItem, message.messageId);
+    return message;
   }
 
   private static async insertReceived(executor: typeof db | DbTransaction, received: Received): Promise<CreateMessageResult> {

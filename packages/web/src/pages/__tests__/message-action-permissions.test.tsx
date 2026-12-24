@@ -21,10 +21,14 @@ vi.mock('../../hooks/use-permissions.js', () => ({
 vi.mock('../../hooks/use-channels.js', () => ({ useChannel: () => ({ data: channel }), useChannels: () => ({ data: [] }) }));
 vi.mock('../../hooks/use-messages.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/use-messages.js')>()),
-  useMessageSearch: () => ({ data: { items: [], channelDeleted, total: 0, limit: 25, offset: 0 }, isLoading: false, error: null, refetch: vi.fn() }),
+  useMessageSearch: () => ({ data: { items: [], channelDeleted, total: 1, limit: 25, offset: 0 }, isLoading: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock('../../hooks/use-socket.js', () => ({ useSocketEvent: vi.fn(), useSocketRoom: vi.fn(), useThrottledSocketEvent: vi.fn() }));
 vi.mock('../../hooks/use-message-actions.js', () => ({ useReprocessMessage: idle, useBulkDeleteMessages: idle }));
+vi.mock('../../hooks/use-reprocess-jobs.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/use-reprocess-jobs.js')>()),
+  useLatestReprocessJob: () => ({ data: null }),
+}));
 vi.mock('../../hooks/use-message-export.js', () => ({ useMessageExport: () => ({ exportMessages: vi.fn(), isExporting: false, cut: null }) }));
 vi.mock('../../hooks/use-cross-channel-search.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/use-cross-channel-search.js')>()),
@@ -83,7 +87,14 @@ describe('MessageBrowserPage message actions', () => {
   it('enables Reprocess and Delete for a role with the message permissions and no channel rights', () => {
     openMessage(['channels:read', 'messages:read', 'messages:reprocess', 'messages:delete']);
     expect(button('Reprocess').disabled).toBe(false);
+    expect(button('Reprocess matching').disabled).toBe(false);
     expect(button('Delete').disabled).toBe(false);
+  });
+
+  it('offers no reprocessing of what matches to someone who may not read the messages', () => {
+    openMessage(['channels:read', 'messages:reprocess']);
+    expect(button('Reprocess').disabled).toBe(false);
+    expect(button('Reprocess matching').disabled).toBe(true);
   });
 
   it('disables Reprocess and Delete for a role with channel rights but not the message permissions', () => {
@@ -110,7 +121,7 @@ describe('MessageBrowserPage message actions', () => {
 
   it('names the missing message permission in the tooltip', () => {
     openMessage(['channels:read', 'messages:read']);
-    expect(screen.getByLabelText('Requires messages:reprocess permission on this channel')).toBeTruthy();
+    expect(screen.getAllByLabelText('Requires messages:reprocess permission on this channel')).toHaveLength(2);
     expect(screen.getByLabelText('Requires messages:delete permission on this channel')).toBeTruthy();
   });
 });

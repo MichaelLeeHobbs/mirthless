@@ -227,6 +227,13 @@ export interface MessageOrigin {
   readonly handOff?: HandOff | undefined;
   /** The message of this channel that it runs again: the first of them, when it runs one that was a reprocess itself. */
   readonly originalMessageId?: number | undefined;
+  /** What asks for that, when it is a reprocess job (D-680). */
+  readonly jobItem?: JobItem | undefined;
+}
+
+export interface JobItem {
+  readonly jobId: string;
+  readonly position: number;
 }
 
 /** A destination of another channel's message that hands this message on. */

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-q
 import { api, apiFetch } from '../api/client.js';
 import { changeError } from '../lib/lost-answer.js';
 import { deleteNotice } from '../lib/message-delete.js';
-import { bulkReprocessFailure, reprocessFailure, reprocessNotice, resendFailure } from '../lib/message-reprocess.js';
+import { reprocessFailure, resendFailure } from '../lib/message-reprocess.js';
 import { useNotificationStore } from '../stores/notification.store.js';
 import { SEARCH_KEYS } from './use-cross-channel-search.js';
 import { MESSAGE_KEYS } from './use-messages.js';
@@ -16,19 +16,6 @@ export interface BulkDeleteResult {
   readonly deletedCount: number;
   /** Still being processed or sent, so not deleted. */
   readonly refusedIds: readonly number[];
-}
-
-export interface BulkReprocessItemResult {
-  readonly messageId: number;
-  readonly newMessageId?: number;
-  readonly error?: string;
-  readonly code?: string;
-}
-
-export interface BulkReprocessResult {
-  readonly requested: number;
-  readonly reprocessed: number;
-  readonly results: readonly BulkReprocessItemResult[];
 }
 
 export interface ResendDestinationResult {
@@ -84,29 +71,6 @@ export function useBulkDeleteMessages(): ReturnType<typeof useMutation<BulkDelet
     },
     onError: (error) => {
       useNotificationStore.getState().notify(`Delete failed: ${error.message}`, 'error');
-      void readMessagesAgain(queryClient);
-    },
-  });
-}
-
-export function useBulkReprocessMessages(): ReturnType<typeof useMutation<BulkReprocessResult, Error, { channelId: string; messageIds: readonly number[] }>> {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ channelId, messageIds }: { channelId: string; messageIds: readonly number[] }) => {
-      const result = await api.post<BulkReprocessResult>(
-        `/channels/${channelId}/messages/bulk-reprocess`,
-        { messageIds: [...messageIds] },
-      );
-      if (!result.success) throw changeError(result.error);
-      return result.data;
-    },
-    onSuccess: (result) => {
-      useNotificationStore.getState().notify(...reprocessNotice(result));
-      return readMessagesAgain(queryClient);
-    },
-    onError: (error, { messageIds }) => {
-      useNotificationStore.getState().notify(bulkReprocessFailure(error, messageIds.length), 'error');
       void readMessagesAgain(queryClient);
     },
   });

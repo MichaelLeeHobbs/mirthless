@@ -9,6 +9,7 @@ const SOURCE = connector(0, 'TRANSFORMED', { raw: 'hello', sourceMap: '{"file":"
 function message(destinations: readonly ConnectorDetail[], over: Partial<MessageDetail> = {}, source = SOURCE): MessageDetail {
   return {
     messageId: 41, correlationId: 'corr', receivedAt: '2026-12-01T10:00:00.000Z', processed: true, processedAt: null, serverId: null,
+    lineage: { original: null, later: [], moreLater: false },
     connectors: [source, ...destinations], ...over,
   };
 }

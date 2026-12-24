@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import type { BulkDeleteInput, BulkReprocessInput } from '@galvanigraph/core-models';
+import type { BulkDeleteInput } from '@galvanigraph/core-models';
 import { MessageReprocessService } from '../services/message-reprocess.service.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
@@ -19,23 +19,6 @@ export class MessageReprocessController {
     }
 
     logger.info({ channelId, messageId, newMessageId: result.value.newMessageId }, 'Message reprocessed');
-    res.json({ success: true, data: result.value });
-  }
-
-  static async bulkReprocess(req: Request, res: Response): Promise<void> {
-    const channelId = req.params['id'] as string;
-    const input = req.body as BulkReprocessInput;
-    const context = { userId: req.user?.id ?? null, ipAddress: req.ip ?? null };
-    const result = await MessageReprocessService.bulkReprocess(channelId, input.messageIds, context);
-
-    if (!result.ok) {
-      const status = mapErrorToStatus(result.error);
-      logger.warn({ errMsg: result.error.message, channelId }, 'Failed to bulk reprocess messages');
-      res.status(status).json({ success: false, error: errorResponse(result.error) });
-      return;
-    }
-
-    logger.info({ channelId, requested: result.value.requested, reprocessed: result.value.reprocessed }, 'Messages bulk reprocessed');
     res.json({ success: true, data: result.value });
   }
 

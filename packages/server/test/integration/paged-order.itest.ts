@@ -1,7 +1,7 @@
 // Rows with one time or one name have no order of their own, so a page can repeat one and leave another out (#613).
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { deleteTestChannel, describeIntegration, loadServerModules, unwrap, type ServerModules } from './_setup.js';
+import { deleteTestChannel, describeIntegration, insertTestChannel, loadServerModules, unwrap, type ServerModules } from './_setup.js';
 
 const COUNT = 40;
 const PAGE = 7;
@@ -124,6 +124,23 @@ describeIntegration('a list read page by page, of rows that nothing but their id
     expect((JSON.parse(file.text) as { id: number }[]).map((e) => e.id)).toEqual(expected.slice(0, PAGE));
     expect(file.exported).toBe(PAGE);
     if (which === 'of one channel') expect(file.matched).toBe(COUNT);
+  });
+
+  it('a reprocess job shows its messages in the order in which it does them, each once', async () => {
+    const { ReprocessJobService } = await import('../../src/services/reprocess-job.service.js');
+    const { REPROCESS_ITEMS_PAGE } = await import('@galvanigraph/core-models');
+    const total = REPROCESS_ITEMS_PAGE * 2 + 1;
+    const channelId = newChannelId();
+    await insertTestChannel(mods, channelId);
+    const { rows: [job] } = await mods.pool.query<{ id: string }>(
+      `INSERT INTO reprocess_jobs (channel_id, started_by, rate_per_minute, deployment, state) VALUES ($1, $2, 1, '', 'DONE') RETURNING id`, [channelId, randomUUID()]);
+    await mods.pool.query('INSERT INTO reprocess_items (job_id, position, message_id, original_id) SELECT $1, n, 1, 1 FROM generate_series(1, $2::int) n ORDER BY n * 7 % 101', [job!.id, total]);
+    await mods.pool.query('UPDATE reprocess_items SET message_id = position WHERE job_id = $1', [job!.id]);
+
+    const read: number[] = [];
+    for (const page of [1, 2, 3]) read.push(...unwrap(await ReprocessJobService.items(channelId, job!.id, { page })).items.map((i) => i.messageId));
+
+    expect(read).toEqual(Array.from({ length: total }, (_, i) => i + 1));
   });
 
   it('the channel list shows each channel once when they have one name', async () => {

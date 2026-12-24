@@ -6,7 +6,7 @@ export const DELETE_WARNING = 'A message that still waits on a queue is not sent
 
 const MAX_NAMED = 5;
 
-export function namedMessages(ids: readonly number[]): string {
+function namedMessages(ids: readonly number[]): string {
   const more = ids.length > MAX_NAMED ? ` and ${String(ids.length - MAX_NAMED)} more` : '';
   return ids.slice(0, MAX_NAMED).map((id) => `#${String(id)}`).join(', ') + more;
 }

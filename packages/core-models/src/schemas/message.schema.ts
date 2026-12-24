@@ -11,7 +11,7 @@ export const MESSAGE_EXPORT_MAX = 10_000;
 export const MESSAGE_EXPORT_CONTENT_MAX_MB = 100;
 
 /** What the message list and its export are filtered by (#835). */
-const messageFilterSchema = z.object({
+export const messageFilterSchema = z.object({
   status: z
     .union([
       z.enum(['RECEIVED', 'FILTERED', 'TRANSFORMED', 'SENT', 'QUEUED', 'ERROR', 'PENDING']),
@@ -34,9 +34,9 @@ const messageFilterSchema = z.object({
 
 export type MessageFilter = z.infer<typeof messageFilterSchema>;
 
-const valueHasColumn = (filter: { readonly metaDataColumn?: string | undefined; readonly metaDataValue?: string | undefined }): boolean =>
+export const valueHasColumn = (filter: { readonly metaDataColumn?: string | undefined; readonly metaDataValue?: string | undefined }): boolean =>
   filter.metaDataValue === undefined || filter.metaDataColumn !== undefined;
-const VALUE_HAS_COLUMN = { path: ['metaDataColumn'], message: 'Say which metadata column has the value' };
+export const VALUE_HAS_COLUMN = { path: ['metaDataColumn'], message: 'Say which metadata column has the value' };
 
 export const messageSearchQuerySchema = messageFilterSchema.extend({
   limit: z.coerce.number().int().positive().max(MESSAGE_PAGE_MAX).default(MESSAGE_PAGE_DEFAULT),

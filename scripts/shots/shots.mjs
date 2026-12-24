@@ -15,6 +15,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
 const DEPLOYS_IMAGING = { permissions: ['channels:read', 'channels:deploy'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'channels:deploy', scope: ['g2'] }] };
 
+const JOB_PATH = '/channels/c1/reprocess-jobs/latest';
+const JOB = {
+  id: 'j1', state: 'RUNNING', endReason: null, startedBy: 'kpatel', startedAt: '2026-10-26T13:20:00.000Z', endedAt: null, destinations: null, ratePerMinute: 60,
+  total: 3120, done: 1204, failed: 2, ended: { error: 7, underWay: 1 }, waitsFor: null,
+};
 const REPROCESSES_IMAGING = { permissions: ['channels:read', 'messages:read', 'messages:reprocess'], grants: [{ permission: 'channels:read', scope: 'all' }, { permission: 'messages:read', scope: 'all' }, { permission: 'messages:reprocess', scope: ['g2'] }] };
 
 const NEEDS_IDENTITY = { status: 401, code: 'REAUTH_REQUIRED', message: 'Confirm that it is you before you change who has access.' };
@@ -152,14 +157,18 @@ const PAGES = {
   'message-delete-dicom': { url: '/channels/c5/messages', click: ['48210', 'Delete'] },
   'message-unread-answer': { url: '/channels/c1/messages', click: ['48210', 'To EHR', 'Response Error'] },
   'message-transformed-response': { url: '/channels/c1/messages', click: ['48210', 'To EHR', 'Transformed Response'] },
-  'message-reprocess-problems': {
-    notOnPhone: 'the list has no selection there', url: '/channels/c1/messages', click: ['Select message 48211', 'Select message 48210', 'Select message 48209', 'Select message 48208', 'Reprocess', { last: 'Reprocess' }],
-    posts: { requested: 4, reprocessed: 1, results: [
-      { messageId: 48210, error: 'The raw content of this message was pruned, so it cannot be reprocessed', code: 'CONFLICT' },
-      { messageId: 48209, error: 'The image of this message is gone. Put it back under /var/lib/galvanigraph/dicom/1.2.840.113619.2.55.3.604688119.868.1234567890.1.dcm to reprocess it', code: 'CONFLICT' },
-      { messageId: 48208, error: 'Internal server error', code: 'INTERNAL' },
-    ] },
+  'message-reprocess': { url: '/channels/c1/messages', click: 'Reprocess matching' },
+  'message-reprocess-dry-run': {
+    url: '/channels/c1/messages', click: ['Reprocess matching', 'Show what it would do', { wait: 'Type 3120 to confirm' }],
+    posts: {
+      items: 3120, messages: 3120, receivedFrom: '2026-10-25T06:12:00.000Z', receivedTo: '2026-10-26T13:40:00.000Z',
+      destinations: [{ metaDataId: 1, name: 'To EHR', delivered: 48 }], leftOut: { IN_WORK: 3, OLDER_COPY: 112, REPROCESSED: 41, NOT_STORED: 9 },
+      confirmed: { throughId: 48211, list: 'l', deployment: 'd' },
+    },
   },
+  'message-reprocess-running': { url: '/channels/c1/messages', gets: { [JOB_PATH]: JOB } },
+  'message-reprocess-ended': { url: '/channels/c1/messages', gets: { [JOB_PATH]: { ...JOB, state: 'ENDED', endReason: 'DEPLOYED_ANEW', endedAt: '2026-10-26T13:58:00.000Z' } } },
+  'message-reprocess-items': { url: '/channels/c1/messages', click: ['Show messages', { wait: '#48208' }], gets: { [JOB_PATH]: JOB } },
   // Someone who reprocesses the messages of another group than this channel's (#639).
   'message-other-group': { url: '/channels/c1/messages', click: '48210', user: REPROCESSES_IMAGING },
   'message-groups-failed': { url: '/channels/c1/messages', click: ['48210'], user: REPROCESSES_IMAGING, fail: '/channel-groups/memberships' },
@@ -322,7 +331,8 @@ async function shoot(browser, name, target, variantName) {
     if (refused && r.request().method() !== 'GET') return r.fulfill({ status: refused.status, json: { success: false, error: { code: refused.code, message: refused.message } } });
     if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: (typeof posts === 'function' ? posts(u.pathname) : posts) ?? null } });
     const given = Object.entries(gets ?? {}).find(([end]) => u.pathname.endsWith(end));
-    return r.fulfill({ json: { success: true, data: given ? given[1] : route(u.pathname, u.search) ?? [] } });
+    const data = given ? given[1] : route(u.pathname, u.search);
+    return r.fulfill({ json: { success: true, data: data === undefined ? [] : data } });
   });
   const signedIn = !url.startsWith('/login');
   await page.addInitScript(([auth, mode]) => {

@@ -36,6 +36,7 @@ async function open(columns: readonly string[]): Promise<void> {
     const [path, query] = input.replace('/api/v1', '').split('?');
     if (path === `/channels/${A}`) return ok(channel);
     if (path === `/channels/${A}/messages/export`) { exports.push(new URLSearchParams(query)); return new Response('x'); }
+    if (path === `/channels/${A}/reprocess-jobs/latest`) return ok(null);
     if (path !== `/channels/${A}/messages`) return ok([]);
     searches.push(new URLSearchParams(query));
     return ok({ items: [message(2, { MRN: 'E2E2', STAT: false, COUNT: 0 }), message(1, {})], channelDeleted: false, total: 60, limit: 25, offset: Number(new URLSearchParams(query).get('offset')) });

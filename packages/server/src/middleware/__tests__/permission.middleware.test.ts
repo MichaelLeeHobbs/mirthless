@@ -99,7 +99,7 @@ describe('requirePermission', () => {
 describe('requireAllPermissions', () => {
   it('says that it needs each of its permissions', () => {
     expect(guardNeedsAll(requireAllPermissions('channels:read', 'channels:write'))).toBe(true);
-    expect(guardNeedsAll(requirePermission('channels:read'))).toBe(false);
+    expect(guardNeedsAll(requirePermission('channels:read', 'channels:write'))).toBe(false);
     expect(guardNeedsAll(undefined)).toBe(false);
   });
 

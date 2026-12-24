@@ -5,6 +5,7 @@ import { db } from '../lib/db.js';
 import { ServiceError } from '../lib/service-error.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { findFirstLimit, matchedMessages, messageConditions } from '../lib/message-filter.js';
+import { messageLineage, type MessageLineage } from './message-lineage.js';
 import {
   messages,
   connectorMessages,
@@ -57,6 +58,7 @@ export interface MessageDetail {
   readonly processed: boolean;
   readonly processedAt: string | null;
   readonly serverId: string | null;
+  readonly lineage: MessageLineage;
   readonly connectors: readonly ConnectorDetail[];
 }
 
@@ -258,6 +260,7 @@ export class MessageQueryService {
         processed: message.processed,
         processedAt: message.processedAt?.toISOString() ?? null,
         serverId: message.serverId,
+        lineage: await messageLineage(channelId, messageId, message.originalMessageId),
         connectors,
       };
     });

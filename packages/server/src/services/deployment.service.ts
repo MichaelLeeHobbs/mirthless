@@ -341,6 +341,7 @@ export class DeploymentService {
       }
       deployed.queueConsumers.forEach((c) => c.start());
       deployed.receiptQueue?.start();
+      deployed.reprocessQueue.start();
 
       // Crash recovery needs started destination dispatchers, so it runs here
       // (once per deploy), not at deploy time. It runs in the background: a

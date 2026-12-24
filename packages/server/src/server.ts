@@ -19,6 +19,7 @@ import { PartitionManagerService } from './services/partition-manager.service.js
 import { AlertDeliveryService } from './services/alert-delivery.service.js';
 import { GrantService } from './services/grant.service.js';
 import { deleteExpiredRecords } from './services/expired-records.js';
+import { ReprocessJobService } from './services/reprocess-job.service.js';
 import { startImageRemoval, stopImageRemoval } from './services/image-removal.service.js';
 import { serverTimeZone } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
@@ -48,8 +49,9 @@ const ensureAuditPartitions = (): Promise<Result<void>> =>
     }
   });
 const deleteExpired = async (): Promise<Result<void>> => {
-  const run = await deleteExpiredRecords();
-  return run.ok ? { ok: true, value: undefined, error: null } : run;
+  const [run, jobs] = await Promise.all([deleteExpiredRecords(), ReprocessJobService.cleanUp()]);
+  if (!run.ok) return run;
+  return jobs;
 };
 const startupDeps = {
   logger,
@@ -69,7 +71,7 @@ const startupDeps = {
   deleteExpiredRecords: deleteExpired,
 };
 void runStartupSteps(startupDeps);
-// At start, then daily: audit partitions are kept three months ahead (D-312), expired records deleted (D-499).
+// At start, then daily: audit partitions are kept three months ahead (D-312), expired records deleted (D-499), idle reprocess jobs ended (D-680).
 setInterval(() => {
   void rerunStep(startupDeps, STARTUP_STEP.AUDIT_PARTITIONS, ensureAuditPartitions);
   void rerunStep(startupDeps, STARTUP_STEP.EXPIRED_RECORDS, deleteExpired);

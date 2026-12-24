@@ -46,6 +46,13 @@ export interface ConnectorDetail {
   readonly content: ConnectorContent;
 }
 
+export interface MessageLineage {
+  /** The message as it was first received, or null when this one is. */
+  readonly original: { readonly messageId: number; readonly stored: boolean } | null;
+  readonly later: readonly number[];
+  readonly moreLater: boolean;
+}
+
 export interface MessageDetail {
   readonly messageId: number;
   readonly correlationId: string;
@@ -53,6 +60,7 @@ export interface MessageDetail {
   readonly processed: boolean;
   readonly processedAt: string | null;
   readonly serverId: string | null;
+  readonly lineage: MessageLineage;
   readonly connectors: readonly ConnectorDetail[];
 }
 

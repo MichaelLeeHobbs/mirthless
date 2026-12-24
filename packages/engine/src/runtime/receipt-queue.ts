@@ -1,5 +1,5 @@
-import { retryWaitMs, settleUnlessAborted, settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
-import type { RuntimeQueue } from './channel-runtime.js';
+import { retryWaitMs, settleWithin, tryCatch, type Result } from '@galvanigraph/core-util';
+import { WokenQueue } from './woken-queue.js';
 
 export interface ReceiptQueueConfig {
   /** Resolves false when `stop` was aborted first. Asked at each start. */
@@ -19,44 +19,20 @@ const RETRY_MS = 1_000;
  * Runs the messages of a channel that answers on receipt, one at a time and in order (D-501). The store is the
  * queue: this holds no list of what waits, so what a stop or a crash leaves is found at the next start.
  */
-export class ReceiptQueue implements RuntimeQueue {
-  private stopping: AbortController | null = null;
-  private ended: Promise<void> = Promise.resolve();
-  private woken = false;
-  private wakeUp = (): void => undefined;
+export class ReceiptQueue extends WokenQueue {
   /** Since the last read. */
   private readonly ran = new Set<number>();
   /** Run here, and the store has them unfinished all the same: a write failed. Running one again could send it twice. */
   private readonly unrecorded = new Set<number>();
 
-  constructor(private readonly config: ReceiptQueueConfig) {}
+  constructor(private readonly config: ReceiptQueueConfig) { super(); }
 
-  start(): void {
-    if (this.stopping) return;
-    const stopping = new AbortController();
-    this.stopping = stopping;
-    this.ended = this.ended.then(() => this.work(stopping.signal));
+  /** Whether it has run here, and the store may not show it. */
+  hasRun(messageId: number): boolean {
+    return this.ran.has(messageId) || this.unrecorded.has(messageId);
   }
 
-  /** After a message is in the store. */
-  wake(): void {
-    this.woken = true;
-    this.wakeUp();
-  }
-
-  /** The message under way ends first; what is behind it stays for the next start. */
-  async stop(): Promise<void> {
-    this.stopping?.abort();
-    this.stopping = null;
-    await this.ended;
-  }
-
-  /** The channel's halt signal is what ends the message under way. */
-  halt(): Promise<void> {
-    return this.stop();
-  }
-
-  private async work(stop: AbortSignal): Promise<void> {
+  protected async work(stop: AbortSignal): Promise<void> {
     if (stop.aborted || !(await this.config.mayBegin(stop))) return;
     let failures = 0;
     while (!stop.aborted) {
@@ -89,10 +65,5 @@ export class ReceiptQueue implements RuntimeQueue {
       this.ran.add(messageId);
     }
     return read.value.length === 0 ? 'NONE_LEFT' : 'MAY_HAVE_MORE';
-  }
-
-  private async sleep(stop: AbortSignal): Promise<void> {
-    if (this.woken) return;
-    await settleUnlessAborted(new Promise<void>((resolve) => { this.wakeUp = resolve; }), stop);
   }
 }

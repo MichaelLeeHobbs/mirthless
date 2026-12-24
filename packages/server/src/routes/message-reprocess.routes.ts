@@ -3,7 +3,6 @@ import {
   reprocessParamsSchema,
   bulkDeleteInputSchema,
   bulkDeleteParamsSchema,
-  bulkReprocessInputSchema,
   resendParamsSchema,
 } from '@galvanigraph/core-models';
 import { MessageReprocessController } from '../controllers/message-reprocess.controller.js';
@@ -14,15 +13,8 @@ const router: IRouter = Router();
 // Every route here that names a channel checks its permission on that channel (D-310).
 scopeToChannel(router);
 
-// Literal segments (bulk, bulk-reprocess) come before `/:msgId` routes so they
-// are not captured as message ids.
-router.post(
-  '/:id/messages/bulk-reprocess',
-  requirePermission('messages:reprocess'),
-  validate({ params: bulkDeleteParamsSchema, body: bulkReprocessInputSchema }),
-  MessageReprocessController.bulkReprocess,
-);
-
+// The literal segment (bulk) comes before `/:msgId` routes so it
+// is not captured as a message id.
 router.delete(
   '/:id/messages/bulk',
   requirePermission('messages:delete'),

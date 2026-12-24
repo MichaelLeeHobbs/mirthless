@@ -14,6 +14,7 @@ import { recordReadBestEffort } from '../lib/audited-read.js';
 import { redactChannelDetail } from '../lib/secret-redaction.js';
 import logger from '../lib/logger.js';
 import { getEngine } from '../engine.js';
+import { ReprocessJobService } from '../services/reprocess-job.service.js';
 import { channelScopeOf, holdsOnRouteChannel } from '../lib/channel-scope.js';
 import { assertCertificatesInScope } from '../services/connector-tls-resolver.js';
 import { GrantService } from '../services/grant.service.js';
@@ -166,6 +167,9 @@ export class ChannelController {
         if (getEngine().getRuntime(id)) throw new ServiceError('CONFLICT', 'Cannot delete a deployed channel. Stop and undeploy it first.');
         const deleted = await ChannelService.delete(id, context);
         if (!deleted.ok) throw deleted.error;
+        // Its rows are kept, and an idle job is ended within a day in any case.
+        const ended = await ReprocessJobService.endOfDeleted(id);
+        if (!ended.ok) logger.error({ ...errorInfo(ended.error), channelId: id }, 'The reprocess job of a deleted channel could not be ended');
       });
     });
 

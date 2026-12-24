@@ -70,6 +70,12 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 | MSG-REP-05 | The system shall reprocess, or resend to chosen destinations, every message that matches a search filter or a list of IDs as one background job, in message order, at a rate the user sets, with its progress shown, and shall stop before the next message when the user cancels it. | P2 | Test | Proposed |
 | MSG-REP-06 | After a server restart the system shall continue an unfinished reprocess job where it stopped, and shall reprocess each of its messages once. | P2 | Test | Proposed |
 | MSG-REP-07 | Before a reprocess job starts, the system shall show the number of messages, their date range, the destinations affected and how many were already delivered, and shall make the user type that number to confirm when it is over 100. | P2 | Test | Proposed |
+| MSG-REP-08 | A reprocess job shall leave out, and count by reason before it starts, a message that is still being processed or waits in a queue, one that was reprocessed before or is already delivered to the chosen destination unless the user asks for it, and one whose content to send is not kept. | P1 | Test | Proposed |
+| MSG-REP-09 | The system shall run at most one reprocess job at a time on a channel, and while a message is still to be done by a job shall refuse, with the reason, to reprocess or resend it by hand. | P1 | Test | Proposed |
+| MSG-REP-10 | The system shall refuse, with the reason, to start a reprocess job on other messages or another deployment than the user was shown, or on more than 100,000. | P1 | Test | Proposed |
+| MSG-REP-11 | The system shall end a reprocess job, and say why, when its channel is deployed anew or deleted, when it has processed no message for 24 hours, and before the next message when the user who started it may no longer reprocess or read messages of the channel. | P1 | Test | Proposed |
+| MSG-REP-12 | A reprocess job shall record for each of its messages whether it is done, with the new message, or why it was not, and shall show how many of the new messages failed at a destination. | P2 | Test | Proposed |
+| MSG-REP-13 | The system shall record in the audit log each look at what a reprocess job would do and each start, also a refused one, with the filter, and as events the job's end and each message it reprocessed or resent. | P1 | Test | Proposed |
 
 - MSG-REP-01: source: docs/user/capabilities.md "Reprocess and resend messages" (Yes). The refusals are from the code.
 - MSG-REP-02: source: issue #339 ("No lineage view").
@@ -78,6 +84,7 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 - MSG-REP-05: source: issue #339; ROADMAP V9; docs/user/capabilities.md "Bulk and per-destination reprocess with guardrails" (Partial: up to 500 hand-picked IDs). The dead-letter queue in V9 (REC5, B9) is left to the Pipeline area.
 - MSG-REP-06: source: issue #339 acceptance ("a job over 2,000 messages keeps order, survives a restart and reprocesses each message once").
 - MSG-REP-07: source: issue #339 ("Above a threshold the user types the count to confirm"). The issue gives no threshold; 100 is a placeholder.
+- MSG-REP-08 to MSG-REP-13: source: issue #339; D-680, which says why. 100,000 and 24 hours are its choices.
 
 ## Export and attachments (EXP)
 

@@ -100,7 +100,7 @@ interface StoppableQueue {
 }
 
 export interface UndeployableEngine {
-  getAll(): ReadonlyMap<string, { readonly queueConsumers: readonly StoppableQueue[]; readonly receiptQueue: StoppableQueue | null }>;
+  getAll(): ReadonlyMap<string, { readonly queueConsumers: readonly StoppableQueue[]; readonly receiptQueue: StoppableQueue | null; readonly reprocessQueue: StoppableQueue }>;
   undeploy(channelId: string): Promise<void>;
 }
 
@@ -114,8 +114,8 @@ export async function undeployAll(
   engine: UndeployableEngine,
   log: { error(obj: object, msg: string): void },
 ): Promise<void> {
-  const queuesEnd = [...engine.getAll().values()].flatMap(({ queueConsumers, receiptQueue }) =>
-    [...queueConsumers, ...(receiptQueue ? [receiptQueue] : [])].map((queue) => queue.stop()));
+  const queuesEnd = [...engine.getAll().values()].flatMap(({ queueConsumers, receiptQueue, reprocessQueue }) =>
+    [reprocessQueue, ...queueConsumers, ...(receiptQueue ? [receiptQueue] : [])].map((queue) => queue.stop()));
   const undeployed = [...engine.getAll().keys()].map(async (id) => {
     try {
       await engine.undeploy(id);

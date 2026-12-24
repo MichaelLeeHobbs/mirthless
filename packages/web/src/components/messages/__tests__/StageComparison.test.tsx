@@ -12,7 +12,7 @@ const NAMES = ['Source', 'Lab', 'Ward'];
 vi.mock('../../../hooks/use-messages.js', () => ({
   useMessageDetail: () => ({
     data: {
-      messageId: 7, receivedAt: '2026-11-25T10:00:00Z', processedAt: null, processed: true,
+      messageId: 7, receivedAt: '2026-11-25T10:00:00Z', processedAt: null, processed: true, lineage: { original: null, later: [], moreLater: false },
       connectors: stored.map((content, i) => ({ metaDataId: i, connectorName: NAMES[i], status: 'SENT', sendAttempts: 0, content })),
     },
     isLoading, error: null,
@@ -32,7 +32,7 @@ const client = new QueryClient();
 let view: RenderResult;
 const panel = (messageId = 7): ReactElement => (
   <QueryClientProvider client={client}>
-    <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={messageId} channelDeleted={false} /></ThemeProvider>
+    <ThemeProvider theme={lightTheme}><MessageDetailPanel channelId="c1" messageId={messageId} channelDeleted={false} onOpenMessage={() => undefined} /></ThemeProvider>
   </QueryClientProvider>
 );
 

@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import { ThemeProvider } from '@mui/material/styles';
+import { REPROCESS_ITEMS_PAGE, type ReprocessJobView } from '@galvanigraph/core-models';
 import { darkTheme } from '../../styles/theme.js';
 import { AlertsPage } from '../AlertsPage.js';
 import { CollectionRecordsPage } from '../CollectionRecordsPage.js';
@@ -23,12 +24,18 @@ const COLLECTION = {
   createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z',
 };
 
+const JOB: ReprocessJobView = {
+  id: 'j1', state: 'DONE', endReason: null, startedBy: 'kim', startedAt: AT, endedAt: AT, destinations: null, ratePerMinute: 60,
+  total: 51, done: 51, failed: 0, ended: { error: 0, underWay: 0 }, waitsFor: null,
+};
+
 const messageId = (name: string): number => 1000 + rows.indexOf(name);
 
 function answer(path: string): unknown {
   if (path === '/collections/k1') return COLLECTION;
   if (path === '/channels/c1') return { id: 'c1', name: 'ADT in', destinations: [], metadataColumns: [], encryptData: false };
   if (path === '/channels/statistics') return [];
+  if (path === '/channels/c1/reprocess-jobs/latest') return JOB;
   const url = new URL(path, 'http://server.test');
   const number = (name: string): number => Number(url.searchParams.get(name));
   if (url.pathname === '/messages' || url.pathname === '/channels/c1/messages') {
@@ -40,7 +47,11 @@ function answer(path: string): unknown {
     return { items, channelDeleted: false, total: rows.length, limit, offset };
   }
   if (url.pathname.startsWith('/channels/c1/messages/')) {
-    return { messageId: 1025, correlationId: 'x', receivedAt: AT, processed: true, processedAt: AT, serverId: null, connectors: [] };
+    return { messageId: 1025, correlationId: 'x', receivedAt: AT, processed: true, processedAt: AT, serverId: null, lineage: { original: null, later: [], moreLater: false }, connectors: [] };
+  }
+  if (url.pathname === '/channels/c1/reprocess-jobs/j1/items') {
+    const start = (number('page') - 1) * REPROCESS_ITEMS_PAGE;
+    return { items: rows.slice(start, start + REPROCESS_ITEMS_PAGE).map((name) => ({ messageId: messageId(name), metaDataId: null, state: 'WAITING', newMessageId: null, reason: null })), total: rows.length };
   }
   const [page, pageSize] = [number('page'), number('pageSize')];
   const shown = rows.slice((page - 1) * pageSize, page * pageSize);
@@ -250,6 +261,20 @@ describe.each(LISTS)('the emptied last page of $list', (list) => {
 
     expect(await screen.findByText(list.failed)).toBeTruthy();
   });
+});
+
+it('shows the last page left of what a reprocess job has to do, once the page on screen is done', async () => {
+  rows = Array.from({ length: REPROCESS_ITEMS_PAGE + 1 }, (_, i) => row(i + 1));
+  open({ path: '/channels/c1/messages', route: '/channels/:id/messages', element: <MessageBrowserPage /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'Show messages' }));
+  await screen.findByText('1–50 of 51');
+  nextPage();
+  await screen.findByText('#1050');
+
+  await goneMeanwhile();
+
+  expect(await screen.findByText('1–50 of 50')).toBeTruthy();
+  expect(screen.getByText('#1049')).toBeTruthy();
 });
 
 it('shows the first page of the events that a filter leaves', async () => {

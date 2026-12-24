@@ -3,9 +3,8 @@ import { eq, and, inArray, sql } from 'drizzle-orm';
 import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import { errorInfo } from '@galvanigraph/core-util';
 import { parseStoredVariables } from '@galvanigraph/engine';
-import { errorResponse } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
-import { ServiceError } from '../lib/service-error.js';
+import { ServiceError, isServiceError } from '../lib/service-error.js';
 import { whyNotTaking } from '../lib/taking-messages.js';
 import { db } from '../lib/db.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
@@ -14,7 +13,8 @@ import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { EventService } from './event.service.js';
 import { deleteMessagesByIds, type DeletedMessages, type RecordDeletion } from './message-delete-helper.js';
 import { MessageService } from './message.service.js';
-import { getEngine, type DeployedChannel } from '../engine.js';
+import { claimReprocess, markReprocessed } from './reprocess-claims.js';
+import { getEngine, type DeployedChannel, type ReprocessOf } from '../engine.js';
 
 export interface ReprocessResult {
   readonly messageId: number;
@@ -27,19 +27,8 @@ export interface BulkDeleteResult {
   readonly refusedIds: readonly number[];
 }
 
-export interface BulkReprocessItemResult {
-  readonly messageId: number;
-  readonly newMessageId?: number;
-  readonly error?: string;
-  /** Beside `error`. INTERNAL: the new message may be stored (D-460). */
-  readonly code?: string;
-}
-
-export interface BulkReprocessResult {
-  readonly requested: number;
-  readonly reprocessed: number;
-  readonly results: readonly BulkReprocessItemResult[];
-}
+/** Who reprocesses, and the job it is for when it is one. */
+export interface ReprocessedBy extends AuditContext, Partial<Pick<ReprocessOf, 'jobItem' | 'onStored'>> {}
 
 export interface ResendResult {
   readonly messageId: number;
@@ -87,6 +76,16 @@ function sourceMapAgain(messageId: number, stored: string | null): Readonly<Reco
   return rest;
 }
 
+/** A refusal of the store, which the pipeline wraps. */
+function refusalIn(error: unknown): ServiceError | null {
+  for (let at: unknown = error; at instanceof Error; at = at.cause) if (isServiceError(at)) return at;
+  return null;
+}
+
+function ofJob(by: ReprocessedBy | undefined): { readonly jobId?: string } {
+  return by?.jobItem ? { jobId: by.jobItem.jobId } : {};
+}
+
 function refuseMissing(destination: string, missing: string | null): void {
   if (missing === null) return;
   throw new ServiceError('CONFLICT', `"${destination}" needs ${missing}, which is gone or out of reach. Put it back where the message says, while the channel that received it runs, and try again.`);
@@ -131,7 +130,7 @@ export class MessageReprocessService {
   static async reprocessMessage(
     channelId: string,
     messageId: number,
-    context?: AuditContext,
+    context?: ReprocessedBy,
   ): Promise<Result<ReprocessResult>> {
     return tryCatch(async () => {
       const stored = await db
@@ -173,8 +172,10 @@ export class MessageReprocessService {
 
       // The id of the original, by which a source keeps an input that both of them name (#753).
       const { correlationId, originalMessageId } = original.value;
-      const injected = await deployed.processMessage(rawContent, { ...sourceMap, reprocessedFrom: messageId, correlationId }, originalMessageId);
+      const injected = await deployed.processMessage(rawContent, { ...sourceMap, reprocessedFrom: messageId, correlationId }, { originalMessageId, jobItem: context?.jobItem, onStored: context?.onStored });
       if (!injected.ok) {
+        const refusal = refusalIn(injected.error);
+        if (refusal) throw refusal;
         logger.error({ ...errorInfo(injected.error), channelId, messageId }, 'Failed to store a reprocessed message');
         throw new ServiceError('INTERNAL', 'The server failed while storing the new message. Look for it in the channel before you reprocess this one again.');
       }
@@ -183,51 +184,10 @@ export class MessageReprocessService {
         level: 'INFO', name: 'MESSAGE_REPROCESSED', outcome: 'SUCCESS',
         userId: context?.userId ?? null, channelId,
         serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { originalMessageId: messageId, newMessageId: injected.value.messageId },
+        attributes: { originalMessageId: messageId, newMessageId: injected.value.messageId, ...ofJob(context) },
       });
 
       return { messageId, newMessageId: injected.value.messageId };
-    });
-  }
-
-  /** A failing message is recorded in its result and does not abort the batch. */
-  static async bulkReprocess(
-    channelId: string,
-    messageIds: readonly number[],
-    context?: AuditContext,
-  ): Promise<Result<BulkReprocessResult>> {
-    return tryCatch(async () => {
-      const deployed = getEngine().getRuntime(channelId);
-      if (!deployed) {
-        throw new ServiceError('CONFLICT', `Channel ${channelId} is not deployed; deploy and start it to reprocess.`);
-      }
-      const why = whyNotTaking(deployed.runtime);
-      if (why !== null) {
-        throw new ServiceError('CONFLICT', `Channel is ${why}, must be STARTED to reprocess messages.`);
-      }
-
-      const results: BulkReprocessItemResult[] = [];
-      let reprocessed = 0;
-      for (const messageId of messageIds) {
-        const r = await MessageReprocessService.reprocessMessage(channelId, messageId, context);
-        if (r.ok) {
-          reprocessed += 1;
-          results.push({ messageId, newMessageId: r.value.newMessageId });
-        } else {
-          logger.warn({ ...errorInfo(r.error), channelId, messageId }, 'Failed to reprocess message');
-          const { code, message } = errorResponse(r.error);
-          results.push({ messageId, error: message, code });
-        }
-      }
-
-      emitEvent({
-        level: 'INFO', name: 'MESSAGES_REPROCESSED', outcome: 'SUCCESS',
-        userId: context?.userId ?? null, channelId,
-        serverId: null, ipAddress: context?.ipAddress ?? null,
-        attributes: { requested: messageIds.length, reprocessed },
-      });
-
-      return { requested: messageIds.length, reprocessed, results };
     });
   }
 
@@ -242,7 +202,7 @@ export class MessageReprocessService {
     channelId: string,
     messageId: number,
     metaDataId: number,
-    context?: AuditContext,
+    context?: ReprocessedBy,
   ): Promise<Result<ResendResult>> {
     return tryCatch(async () => {
       const deployed = getEngine().getRuntime(channelId);
@@ -285,13 +245,16 @@ export class MessageReprocessService {
       if (cm.status === 'RECEIVED' && cm.open) {
         throw new ServiceError('CONFLICT', `Message ${String(messageId)} is still being sent to "${dest.name}", or crash recovery is about to. Wait until that has ended; if it does not, redeploy the channel.`);
       }
-      if (cm.status === 'PENDING') {
-        throw new ServiceError('CONFLICT', `Message ${String(messageId)} is being sent to "${dest.name}" from its queue. Wait until that has ended; if it does not, redeploy the channel.`);
-      }
       const its = await MessageService.isForItsNumber(channelId, messageId, metaDataId);
       if (!its.ok) throw its.error;
       if (!its.value) {
         throw new ServiceError('CONFLICT', `Message ${String(messageId)} cannot be resent: it is from before destinations kept their numbers, and it is not known to be for "${dest.name}". Reprocess the whole message instead.`);
+      }
+      if (cm.status === 'QUEUED') {
+        throw new ServiceError('CONFLICT', `Message ${String(messageId)} waits on the queue of "${dest.name}" and is sent from there.`);
+      }
+      if (cm.status === 'PENDING') {
+        throw new ServiceError('CONFLICT', `Message ${String(messageId)} is being sent to "${dest.name}" from its queue. Wait until that has ended; if it does not, redeploy the channel.`);
       }
 
       const [content] = await db
@@ -316,7 +279,11 @@ export class MessageReprocessService {
 
       // Re-enqueue with a fresh retry budget; the running consumer picks it up. What a target channel
       // recorded for an earlier send goes with it: a resend is sent, whatever an interrupted send delivered (D-403).
+      const original = await MessageService.originOf(channelId, messageId);
+      if (!original.ok) throw original.error;
+      const originalMessageId = original.value?.originalMessageId ?? messageId;
       await db.transaction(async (tx) => {
+        await claimReprocess(tx, { channelId, originalMessageId, metaDataId, jobItem: context?.jobItem });
         const requeued = await tx
           .update(connectorMessages)
           .set({ status: 'QUEUED', sendAttempts: 0, interruptedRuns: 0 })
@@ -340,8 +307,9 @@ export class MessageReprocessService {
           level: 'INFO', name: 'MESSAGE_RESEND_QUEUED', outcome: 'SUCCESS',
           userId: context?.userId ?? null, channelId,
           serverId: null, ipAddress: context?.ipAddress ?? null,
-          attributes: { messageId, metaDataId },
+          attributes: { messageId, metaDataId, ...ofJob(context) },
         });
+        if (context?.jobItem) await markReprocessed(tx, context.jobItem, null);
       });
 
       return { messageId, metaDataId, status: 'QUEUED' as const };

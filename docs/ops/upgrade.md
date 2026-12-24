@@ -1021,7 +1021,7 @@ If a client of yours sends messages this way, check what it does with each answe
 
 The console says so too: "It is not known whether the message to ... arrived."
 
-`POST /channels/:id/messages/:msgId/reprocess` answered 500 for this before, and still does. The same holds for it: look for the new message before you reprocess again. In the answer to `bulk-reprocess`, each message without a `newMessageId` now has a `code` beside its `error`, and `INTERNAL` means that the new message may be there (D-460, #685). These answers no longer carry the failed SQL statement; the server log has it.
+`POST /channels/:id/messages/:msgId/reprocess` answered 500 for this before, and still does. The same holds for it: look for the new message before you reprocess again. (D-460, #685) These answers no longer carry the failed SQL statement; the server log has it.
 
 ## The text of a failed database statement is shorter (#688)
 
@@ -1033,9 +1033,9 @@ When one of the server's own database statements fails, the error text says why 
 
 ## The id of a message is a number everywhere (D-463, #686)
 
-The answers of `POST /channels/:id/send-message`, `POST /channels/:id/messages/:msgId/reprocess` and `bulk-reprocess` gave the id of the new message as text (`"messageId": "47"`), and the lists gave it as a number. They all give a number now (`"messageId": 47`).
+The answers of `POST /channels/:id/send-message` and `POST /channels/:id/messages/:msgId/reprocess` gave the id of the new message as text (`"messageId": "47"`), and the lists gave it as a number. They give a number now (`"messageId": 47`).
 
-- **API clients:** a client that reads the id strictly as text, or compares it with text, needs a change. One that puts it in an address needs none. The id can go into `bulk-reprocess` and `DELETE /channels/:id/messages/bulk` as it is.
+- **API clients:** a client that reads the id strictly as text, or compares it with text, needs a change. One that puts it in an address needs none. The id can go into `DELETE /channels/:id/messages/bulk` as it is.
 - **Scripts:** `routeMessage(...).messageId`, `connectorMessage.messageId` in a JavaScript destination and `$s('sourceMessageId')` in a channel that takes messages from another channel are numbers. Look for `===`, `!==`, `switch`, `typeof` and text methods such as `padStart` on them, and for `+`, which adds two numbers where it joined two texts. An id that a script put into a map before the upgrade is still text, and so is `sourceMessageId` of a message that was stored before it. The fields of a collection's records are always text, also for new records, though `find` takes a number too. So compare with `String(...)` on both sides.
 - **What a script sends:** JSON that a script builds from an id has a number where it had text (`{"id":47}`), and the `body` of `httpFetch` has to be text. Use `String(...)` where the receiver needs text.
 - **Log:** `messageId` is a number in every line. A log query that looks for `"messageId":"47"` has to look for `"messageId":47`. The audit event of a reprocess has `newMessageId` as a number too.

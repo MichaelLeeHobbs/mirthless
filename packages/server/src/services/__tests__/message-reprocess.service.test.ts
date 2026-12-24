@@ -20,6 +20,13 @@ vi.mock('../../lib/logger.js', () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
+const mockClaim = vi.fn();
+const mockMark = vi.fn();
+vi.mock('../reprocess-claims.js', () => ({
+  claimReprocess: (...args: unknown[]): unknown => mockClaim(...args),
+  markReprocessed: (...args: unknown[]): unknown => mockMark(...args),
+}));
+
 const mockGetRuntime = vi.fn();
 const mockIsAtRest = vi.fn();
 vi.mock('../../engine.js', () => ({
@@ -34,6 +41,7 @@ vi.mock('../message-delete-helper.js', () => ({
 import { MessageReprocessService } from '../message-reprocess.service.js';
 import type { RecordDeletion } from '../message-delete-helper.js';
 import { db } from '../../lib/db.js';
+import { ServiceError } from '../../lib/service-error.js';
 import logger from '../../lib/logger.js';
 import { messageContent } from '../../db/schema/index.js';
 
@@ -87,6 +95,8 @@ beforeEach(() => {
   mockIsAtRest.mockReset();
   mockDeleteMessagesByIds.mockReset();
   mockCreateInTx.mockReset();
+  mockClaim.mockReset().mockResolvedValue(undefined);
+  mockMark.mockReset().mockResolvedValue(undefined);
   vi.mocked(logger.error).mockReset();
   vi.mocked(logger.warn).mockReset();
   mockVariablesUsed.mockReset().mockReturnValue([]);
@@ -108,7 +118,7 @@ describe('MessageReprocessService.reprocessMessage', () => {
       expect(result.value.messageId).toBe(1);
       expect(result.value.newMessageId).toBe(42);
     }
-    expect(processMessage).toHaveBeenCalledWith('MSH|^~\\&|...', { reprocessedFrom: 1, correlationId: 'corr-1' }, 1);
+    expect(processMessage).toHaveBeenCalledWith('MSH|^~\\&|...', { reprocessedFrom: 1, correlationId: 'corr-1' }, { originalMessageId: 1 });
   });
 
   it('gives the new message the source map of the original, with a new count of hops (#756)', async () => {
@@ -118,7 +128,7 @@ describe('MessageReprocessService.reprocessMessage', () => {
 
     expect((await MessageReprocessService.reprocessMessage('ch-001', 1)).ok).toBe(true);
 
-    expect(processMessage).toHaveBeenCalledExactlyOnceWith('MSH|...', { connectorType: 'CHANNEL', sourceChannelId: 'ch-000', reprocessedFrom: 1, correlationId: 'corr-1' }, 1);
+    expect(processMessage).toHaveBeenCalledExactlyOnceWith('MSH|...', { connectorType: 'CHANNEL', sourceChannelId: 'ch-000', reprocessedFrom: 1, correlationId: 'corr-1' }, { originalMessageId: 1 });
   });
 
   it.each(['DOE^JANE', '[]'])('reprocesses nothing when the stored source map cannot be read, and does not quote it (%s)', async (sourceMap) => {
@@ -196,10 +206,8 @@ describe('MessageReprocessService.reprocessMessage', () => {
     mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage, AbortSignal.abort()));
 
     const one = await MessageReprocessService.reprocessMessage('ch-001', 1);
-    const bulk = await MessageReprocessService.bulkReprocess('ch-001', [1]);
 
     expect(one.error?.message).toBe('Channel is stopping, must be STARTED to reprocess a message.');
-    expect(bulk.error?.message).toBe('Channel is stopping, must be STARTED to reprocess messages.');
     expect(processMessage).not.toHaveBeenCalled();
   });
 
@@ -212,6 +220,15 @@ describe('MessageReprocessService.reprocessMessage', () => {
 
     expect(result.error).toMatchObject({ code: 'INTERNAL', message: 'The server failed while storing the new message. Look for it in the channel before you reprocess this one again.' });
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'Failed query (Connection terminated)', statement: 'INSERT INTO messages', channelId: 'ch-001', messageId: 1 }), expect.any(String));
+  });
+
+  it('is refused as the claim says why, although the server failed to store it for that (D-680)', async () => {
+    mockRawContent('MSH|...');
+    const refused = new Error('storing failed', { cause: new ServiceError('CONFLICT', 'The reprocess job still has this message to do.') });
+    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', vi.fn().mockResolvedValue({ ok: false, value: null, error: refused })));
+
+    expect((await MessageReprocessService.reprocessMessage('ch-001', 1)).error).toMatchObject({ code: 'CONFLICT', message: 'The reprocess job still has this message to do.' });
+    expect(logger.error).not.toHaveBeenCalled();
   });
 
   it('returns error on DB failure', async () => {
@@ -368,66 +385,6 @@ describe('MessageReprocessService, deleting', () => {
   });
 });
 
-describe('MessageReprocessService.bulkReprocess', () => {
-  it('reprocesses every message and returns per-item results', async () => {
-    mockRawContent('MSH|raw');
-    const processMessage = vi.fn().mockResolvedValue({ ok: true, value: { messageId: 100, status: 'PROCESSED' }, error: null });
-    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
-
-    const result = await MessageReprocessService.bulkReprocess('ch-001', [1, 2]);
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.requested).toBe(2);
-    expect(result.value.reprocessed).toBe(2);
-    expect(result.value.results).toHaveLength(2);
-    expect(result.value.results[0]).toEqual({ messageId: 1, newMessageId: 100 });
-  });
-
-  it('records a per-item error without aborting the batch (partial success)', async () => {
-    // First message has raw content; second does not (NOT_FOUND).
-    mockSelectSequence([{ contentType: 1, content: 'MSH|raw' }], []);
-    const processMessage = vi.fn().mockResolvedValue({ ok: true, value: { messageId: 100, status: 'PROCESSED' }, error: null });
-    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', processMessage));
-
-    const result = await MessageReprocessService.bulkReprocess('ch-001', [1, 999]);
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.reprocessed).toBe(1);
-    expect(result.value.results[0]).toHaveProperty('newMessageId', 100);
-    expect(result.value.results[1]).toEqual({ messageId: 999, code: 'NOT_FOUND', error: expect.stringContaining('Raw content not found') as string });
-  });
-
-  it('lists a message whose content could not be read without the failed statement, and logs it (#685)', async () => {
-    mockSelect.mockReturnValue({ from: () => ({ where: () => Promise.reject(new QueryError('select content', new Error('timeout'))) }) } as never);
-    mockGetRuntime.mockReturnValue(deployedChannel('STARTED', vi.fn()));
-
-    const result = await MessageReprocessService.bulkReprocess('ch-001', [1]);
-
-    expect(result.value?.results).toEqual([{ messageId: 1, code: 'INTERNAL', error: 'Internal server error' }]);
-    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ errMsg: 'Failed query (timeout)', statement: 'select content', messageId: 1 }), expect.any(String));
-  });
-
-  it('returns CONFLICT up front when the channel is not deployed', async () => {
-    mockGetRuntime.mockReturnValue(undefined);
-
-    const result = await MessageReprocessService.bulkReprocess('ch-001', [1, 2]);
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toHaveProperty('code', 'CONFLICT');
-  });
-
-  it('returns CONFLICT when the channel is not STARTED', async () => {
-    mockGetRuntime.mockReturnValue(deployedChannel('PAUSED', vi.fn()));
-
-    const result = await MessageReprocessService.bulkReprocess('ch-001', [1]);
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toHaveProperty('code', 'CONFLICT');
-  });
-});
-
 describe('MessageReprocessService.resendDestination', () => {
   it('re-enqueues a queue-enabled destination and returns QUEUED', async () => {
     mockGetRuntime.mockReturnValue(deployedWithDests('STARTED', [{ metaDataId: 1, queueMode: 'ALWAYS' }]));
@@ -444,6 +401,29 @@ describe('MessageReprocessService.resendDestination', () => {
     expect(set).toHaveBeenCalledWith({ status: 'QUEUED', sendAttempts: 0, interruptedRuns: 0 });
     // Without what a target channel recorded for an earlier send, the queue sends it (D-403).
     expect(mockDelete).toHaveBeenCalledExactlyOnceWith(messageContent);
+  });
+
+  it('claims the message first, and marks the item of the job that asks for it (D-680)', async () => {
+    mockGetRuntime.mockReturnValue(deployedWithDests('STARTED', [{ metaDataId: 1, queueMode: 'ALWAYS' }]));
+    mockSelectSequence([{ status: 'ERROR' }], [{ content: 'MSH|sent' }]);
+    mockUpdateCapture();
+    const jobItem = { jobId: 'job-1', position: 3 };
+
+    expect((await MessageReprocessService.resendDestination('ch-001', 5, 1, { userId: 'user-1', jobItem })).ok).toBe(true);
+
+    expect(mockClaim).toHaveBeenCalledExactlyOnceWith(expect.anything(), { channelId: 'ch-001', originalMessageId: 1, metaDataId: 1, jobItem });
+    expect(mockMark).toHaveBeenCalledExactlyOnceWith(expect.anything(), jobItem, null);
+    expect(mockCreateInTx.mock.calls[0]![1]).toMatchObject({ attributes: { messageId: 5, metaDataId: 1, jobId: 'job-1' } });
+  });
+
+  it('queues nothing when the claim is refused', async () => {
+    mockGetRuntime.mockReturnValue(deployedWithDests('STARTED', [{ metaDataId: 1, queueMode: 'ALWAYS' }]));
+    mockSelectSequence([{ status: 'ERROR' }], [{ content: 'MSH|sent' }]);
+    const { set } = mockUpdateCapture();
+    mockClaim.mockRejectedValue(new ServiceError('CONFLICT', 'in a job'));
+
+    expect(await MessageReprocessService.resendDestination('ch-001', 5, 1)).toMatchObject({ ok: false, error: { message: 'in a job' } });
+    expect(set).not.toHaveBeenCalled();
   });
 
   it('removes nothing when it did not queue the destination again', async () => {
@@ -549,12 +529,15 @@ describe('MessageReprocessService.resendDestination', () => {
     });
   });
 
-  it('refuses one that its queue has claimed, which may be sending it', async () => {
+  it.each([
+    ['has claimed, which may be sending it', 'PENDING', 'being sent to "Lab" from its queue'],
+    ['will send anyway', 'QUEUED', 'waits on the queue of "Lab"'],
+  ])('refuses one that its queue %s', async (_what, status, why) => {
     mockGetRuntime.mockReturnValue(deployedWithDests('STARTED', [{ metaDataId: 1, queueMode: 'ALWAYS' }]));
-    mockSelectSequence([{ status: 'PENDING', open: false }]);
+    mockSelectSequence([{ status, open: false }]);
     const { set } = mockUpdateCapture();
 
-    expect(await MessageReprocessService.resendDestination('ch-001', 5, 1)).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringContaining('being sent to "Lab" from its queue') } });
+    expect(await MessageReprocessService.resendDestination('ch-001', 5, 1)).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringContaining(why) } });
     expect(set).not.toHaveBeenCalled();
   });
 

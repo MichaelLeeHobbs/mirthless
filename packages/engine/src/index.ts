@@ -30,6 +30,7 @@ export type {
   ContentRow,
   HandOff,
   MessageOrigin,
+  JobItem,
   StageTiming,
   TimingCallback,
   StoreFailure,
@@ -39,10 +40,12 @@ export { ChannelRuntime, readyConnectors } from './runtime/channel-runtime.js';
 export type {
   RuntimeConnector,
   RuntimeSourceConnector,
+  RuntimeQueue,
   ChannelRuntimeConfig,
 } from './runtime/channel-runtime.js';
 export { QueueConsumer } from './runtime/queue-consumer.js';
 export { ReceiptQueue } from './runtime/receipt-queue.js';
+export { WokenQueue } from './runtime/woken-queue.js';
 export { SourceHealth } from './runtime/source-health.js';
 export type { QueueConsumerConfig } from './runtime/queue-consumer.js';
 export { GlobalChannelMap } from './runtime/global-channel-map.js';

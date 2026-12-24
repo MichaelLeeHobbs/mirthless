@@ -26,6 +26,7 @@ import { CollectionController } from '../../controllers/collection.controller.js
 import { DataPrunerController } from '../../controllers/data-pruner.controller.js';
 import { CodeTemplateController } from '../../controllers/code-template.controller.js';
 import { AuditController } from '../../controllers/audit.controller.js';
+import { ReprocessJobController } from '../../controllers/reprocess-job.controller.js';
 import { RoleController } from '../../controllers/role.controller.js';
 import { ApiKeyController } from '../../controllers/api-key.controller.js';
 import { SingleSignOnController } from '../../controllers/single-sign-on.controller.js';
@@ -50,7 +51,11 @@ const ENDPOINTS: readonly Endpoint[] = [
   { method: 'DELETE', path: `${C}/messages/:msgId`, permission: 'messages:delete', handler: MessageController.delete },
   { method: 'DELETE', path: `${C}/messages/bulk`, permission: 'messages:delete', handler: MessageReprocessController.bulkDelete },
   { method: 'POST', path: `${C}/messages/:msgId/reprocess`, permission: 'messages:reprocess', handler: MessageReprocessController.reprocess },
-  { method: 'POST', path: `${C}/messages/bulk-reprocess`, permission: 'messages:reprocess', handler: MessageReprocessController.bulkReprocess },
+  { method: 'POST', path: `${C}/reprocess-jobs/preview`, permission: 'messages:reprocess', also: 'messages:read', handler: ReprocessJobController.preview },
+  { method: 'POST', path: `${C}/reprocess-jobs`, permission: 'messages:reprocess', also: 'messages:read', handler: ReprocessJobController.start },
+  { method: 'GET', path: `${C}/reprocess-jobs/latest`, permission: 'messages:reprocess', also: 'messages:read', handler: ReprocessJobController.latest },
+  { method: 'GET', path: `${C}/reprocess-jobs/:jobId/items`, permission: 'messages:reprocess', also: 'messages:read', handler: ReprocessJobController.items },
+  { method: 'POST', path: `${C}/reprocess-jobs/:jobId/cancel`, permission: 'messages:reprocess', also: 'messages:read', handler: ReprocessJobController.cancel },
   { method: 'POST', path: `${C}/messages/:msgId/connectors/:metaDataId/resend`, permission: 'messages:reprocess', handler: MessageReprocessController.resend },
   { method: 'POST', path: `${C}/send-message`, permission: 'channels:deploy', handler: DeploymentController.sendMessage },
   { method: 'POST', path: `${C}/replay`, permission: 'channels:write', also: 'messages:read', handler: ChannelTestController.replay },

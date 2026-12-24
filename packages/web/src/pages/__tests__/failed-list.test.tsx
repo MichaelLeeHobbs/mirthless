@@ -88,6 +88,7 @@ function answer(path: string): unknown {
       asOf: null, throughCode: [], throughSharedData: [],
       people: rows({ userId: 'u1', username: ROW, permissions: ['channels:read'], through: [{ role: 'viewer', permissions: ['channels:read'], groupIds: null, expiresAt: null }] }),
     };
+    case '/channels/c1/reprocess-jobs/latest': return null;
     default: return empty ? [] : ANSWERS[pathname] ?? [];
   }
 }

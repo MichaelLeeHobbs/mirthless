@@ -23,6 +23,7 @@ import { useResendDestination } from '../../hooks/use-message-actions.js';
 import { isHl7 } from '../../lib/hl7-view.js';
 import { ContentViewer } from './ContentViewer.js';
 import { FIRST_HL7_VIEW, Hl7Content } from './Hl7Content.js';
+import { MessageLineage } from './MessageLineage.js';
 import { ScriptLogView } from './ScriptLogView.js';
 import { StageComparison, type ComparedStage } from './StageComparison.js';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
@@ -35,6 +36,7 @@ interface MessageDetailProps {
   readonly channelDeleted: boolean;
   /** The channel's HL7 setting for hex escapes (D-392). */
   readonly codePoints?: boolean;
+  readonly onOpenMessage: (messageId: number) => void;
 }
 
 const CONTENT_TABS = [
@@ -172,7 +174,7 @@ function resendTitle(mayResend: boolean | undefined, channelDeleted: boolean): s
     : missingOnChannel(PERMISSION.MESSAGES_REPROCESS, mayResend);
 }
 
-export function MessageDetailPanel({ channelId, messageId, channelDeleted, codePoints = false }: MessageDetailProps): ReactNode {
+export function MessageDetailPanel({ channelId, messageId, channelDeleted, codePoints = false, onOpenMessage }: MessageDetailProps): ReactNode {
   const { data: detail, isLoading, error } = useMessageDetail(channelId, messageId);
   const deleteMutation = useDeleteMessage();
   const deleteWarning = useDeleteWarning(channelId);
@@ -253,6 +255,8 @@ export function MessageDetailPanel({ channelId, messageId, channelDeleted, codeP
           </span>
         </Tooltip>
       </Box>
+
+      <MessageLineage lineage={detail.lineage} onOpen={onOpenMessage} />
 
       <ConfirmDialog
         open={confirmDeleteOpen}

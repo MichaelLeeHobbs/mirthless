@@ -18,12 +18,6 @@ export const bulkDeleteParamsSchema = z.object({
   id: idSchema,
 });
 
-export const bulkReprocessInputSchema = z.object({
-  messageIds: z.array(z.number().int().positive()).min(1).max(500),
-});
-
-export type BulkReprocessInput = z.infer<typeof bulkReprocessInputSchema>;
-
 export const resendParamsSchema = z.object({
   id: idSchema,
   msgId: z.coerce.number().int().positive(),

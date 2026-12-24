@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
-import { messageExportQuerySchema, messageSearchQuerySchema } from '@galvanigraph/core-models';
+import {
+  messageExportQuerySchema, messageFilterSchema, messageSearchQuerySchema, reprocessItemsQuerySchema, reprocessPreviewInputSchema, reprocessStartInputSchema,
+} from '@galvanigraph/core-models';
 import { generateOpenAPISpec } from '../openapi.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { version: string };
@@ -76,10 +78,21 @@ describe('generateOpenAPISpec', () => {
   it.each([
     ['/channels/{id}/messages', messageSearchQuerySchema],
     ['/channels/{id}/messages/export', messageExportQuerySchema],
+    ['/channels/{id}/reprocess-jobs/{jobId}/items', reprocessItemsQuerySchema],
   ])('names every query parameter that %s reads, and no other', (path, schema) => {
     const { parameters } = spec.paths[path]!['get'] as { readonly parameters: ReadonlyArray<{ readonly name: string; readonly in: string }> };
     const documented = parameters.filter((p) => p.in === 'query').map((p) => p.name);
     expect(documented.sort()).toEqual(Object.keys(schema.shape).sort());
+  });
+
+  it.each([
+    ['/channels/{id}/reprocess-jobs/preview', reprocessPreviewInputSchema],
+    ['/channels/{id}/reprocess-jobs', reprocessStartInputSchema],
+  ])('names every field of the body that %s takes, and no other', (path, schema) => {
+    const { requestBody } = spec.paths[path]!['post'] as { readonly requestBody: { readonly content: { readonly 'application/json': { readonly schema: { readonly properties: Readonly<Record<string, { readonly properties?: object }>> } } } } };
+    const { properties } = requestBody.content['application/json'].schema;
+    expect(Object.keys(properties).sort()).toEqual(Object.keys(schema.shape).sort());
+    expect(Object.keys(properties['filter']!.properties!).sort()).toEqual(Object.keys(messageFilterSchema.shape).sort());
   });
 
   it('contains expected user endpoints', () => {

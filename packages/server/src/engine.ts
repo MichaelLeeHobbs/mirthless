@@ -49,6 +49,7 @@ import {
   RefusedCallError,
   reportUnsaved,
   type DestinationResponse,
+  type JobItem,
   type MessageOrigin,
 } from '@galvanigraph/engine';
 import { charsetFlag, errorInfo, halfCharacter, hl7BatchMessages, isPlainObject, loneSurrogate, settleUnlessAborted, settleWithin } from '@galvanigraph/core-util';
@@ -98,6 +99,7 @@ import { draftRefusal } from './lib/mirth-drafts.js';
 import { replyRefusal } from './lib/reply-refusal.js';
 import { isReadOnlyContent, shouldStoreContent, shownNul, storageRefusal } from './lib/storage-mode.js';
 import { deleteCall, findCall, storeCall, updateCall } from './lib/collection-calls.js';
+import { ReprocessQueue } from './lib/reprocess-queue.js';
 import { whyNotTaking } from './lib/taking-messages.js';
 import { handOffIn, pauseBeforeNextLook, sendOnce, type HandOffStore } from './lib/channel-hand-off.js';
 import { safeHttpFetch } from './lib/safe-http-fetch.js';
@@ -129,6 +131,14 @@ interface ChannelRecovery {
   readonly answers?: RedispatchConfig['answers'];
 }
 
+/** Of a message that is made by reprocessing another. */
+export interface ReprocessOf {
+  readonly originalMessageId: number;
+  readonly jobItem?: JobItem | undefined;
+  /** The message is stored and its run begins. Not called by a channel that answers on receipt, which runs it later. */
+  readonly onStored?: (() => void) | undefined;
+}
+
 export interface DeployedChannel {
   readonly channelId: string;
   readonly runtime: ChannelRuntime;
@@ -142,7 +152,14 @@ export interface DeployedChannel {
   /** Of a channel that answers on receipt. Each start starts it with the queue consumers. */
   readonly receiptQueue: ReceiptQueue | null;
   readonly scripts: ChannelScripts;
-  readonly processMessage: (rawContent: string, sourceMap?: Record<string, unknown>, originalMessageId?: number) => Promise<Result<SourceDispatchOutcome>>;
+  readonly processMessage: (rawContent: string, sourceMap?: Record<string, unknown>, reprocess?: ReprocessOf) => Promise<Result<SourceDispatchOutcome>>;
+  /**
+   * Runs a message that this deployment stored and did not run. False when it is still to run. After true it is not
+   * run again before the next deployment, also when the store does not show its end: it may have been sent.
+   */
+  readonly finishMessage: (messageId: number, stop: AbortSignal) => Promise<boolean>;
+  /** Each start starts it with the queue consumers. */
+  readonly reprocessQueue: ReprocessQueue;
   readonly variablesUsed: VariablesUsed;
   /** By `metaDataId`: the destinations whose content only names what they send, with `missingInput` of each. */
   readonly missingInput: ReadonlyMap<number, {
@@ -1028,15 +1045,40 @@ export class EngineManager {
       const stored = await store.receiveMessages(channel.id, this.serverId, parts.map((part) => ({
         contentRows: receivedContent(part, sourceMap, channel.inboundDataType), correlationId, origin: hooks?.origin,
       })));
+      // Also after an error: it can be stored although the answer to that was lost.
+      receiptQueue?.wake();
       if (!stored.ok) return notTaken(new Error(`Failed to initialize message: ${stored.error.message}`, { cause: stored.error }));
       hooks?.onStored?.();
-      receiptQueue?.wake();
       return { ok: true, value: { messageId: stored.value.at(-1)!.messageId, status: DISPATCH_STATUS.PROCESSED, queued: true }, error: null };
     };
     const take = (rawContent: string, sourceMap?: Record<string, unknown>, hooks?: MessageHooks): Promise<Result<SourceDispatchOutcome>> =>
       this.track(channel.id, answersOnReceipt ? receive([rawContent], sourceMap ?? {}, hooks) : processOne(rawContent, sourceMap, undefined, hooks));
-    const processMessage = (rawContent: string, sourceMap?: Record<string, unknown>, originalMessageId?: number): Promise<Result<SourceDispatchOutcome>> =>
-      take(rawContent, sourceMap, { origin: { originalMessageId } });
+    const processMessage: DeployedChannel['processMessage'] = (rawContent, sourceMap, reprocess) => {
+      const { onStored, ...origin }: Partial<ReprocessOf> = reprocess ?? {};
+      return take(rawContent, sourceMap, { origin, onStored: answersOnReceipt ? undefined : onStored });
+    };
+    const finishMessage = async (messageId: number, stop: AbortSignal): Promise<boolean> => {
+      if (receiptQueue !== null) {
+        if (receiptQueue.hasRun(messageId)) return true;
+        receiptQueue.wake();
+        return false;
+      }
+      // Crash recovery had its turn, and may have sent it.
+      if (!recoveryHorizon.ok || messageId <= recoveryHorizon.value) return true;
+      const ended = await this.track(channel.id, this.recoveryManager(recovery(stop)).finishMessage(channel.id, messageId, stop));
+      if (!ended && !stop.aborted) throw new Error(`Message ${String(messageId)} could not be read, or how it went not be saved; the server log says why`);
+      return ended;
+    };
+    const reprocessQueue = new ReprocessQueue({
+      channelId: channel.id,
+      recovered: () => this.runtimes.get(channel.id)?.recoverOnce() ?? Promise.resolve(),
+      // Imported when it is used: it reprocesses through this engine.
+      step: async (run) => {
+        const deployed = this.runtimes.get(channel.id);
+        const { reprocessStep } = await import('./services/reprocess-step.js');
+        return deployed ? reprocessStep(deployed, run) : 'NO_JOB';
+      },
+    });
 
     const processHl7Batch = async (raw: { readonly content: string; readonly sourceMap: Record<string, unknown>; readonly variablesWanted?: readonly string[] | undefined }): Promise<Result<SourceDispatchOutcome>> => {
       // Read once: a halt issues a new signal, which the messages after it must not take.
@@ -1064,7 +1106,7 @@ export class EngineManager {
       channelId: channel.id,
       source,
       destinations,
-      queues: receiptQueue === null ? queueConsumers : [...queueConsumers, receiptQueue],
+      queues: [reprocessQueue, ...queueConsumers, ...(receiptQueue === null ? [] : [receiptQueue])],
       onMessage: async (raw) => (batched
         ? processHl7Batch(raw)
         : take(raw.content, raw.sourceMap, {
@@ -1114,7 +1156,7 @@ export class EngineManager {
       return recovering;
     };
 
-    this.runtimes.set(channel.id, { channelId: channel.id, runtime, config: channel, globalChannelMap: gcm, globalMapProxy: globalMapProxyInstance, configMap: maps.configMap, alertManager, queueConsumers, receiptQueue, scripts, processMessage, variablesUsed, missingInput, recoverOnce, resetClaimsOnce, activity });
+    this.runtimes.set(channel.id, { channelId: channel.id, runtime, config: channel, globalChannelMap: gcm, globalMapProxy: globalMapProxyInstance, configMap: maps.configMap, alertManager, queueConsumers, receiptQueue, scripts, processMessage, finishMessage, reprocessQueue, variablesUsed, missingInput, recoverOnce, resetClaimsOnce, activity });
     if (alertChanges !== this.alertChanges) void this.refreshAlerts();
     this.alertTimer ??= setInterval(() => { this.checkSilentChannels(); this.checkErrorRates(); }, ALERT_CHECK_INTERVAL_MS).unref();
     this.queueTimer ??= this.queueCheckIn(QUEUE_CHECK_SECONDS.default * 1_000);

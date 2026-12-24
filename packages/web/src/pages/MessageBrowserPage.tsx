@@ -23,6 +23,8 @@ import { MessageSearchBar } from '../components/messages/MessageSearchBar.js';
 import { MessageTable } from '../components/messages/MessageTable.js';
 import { MessageDetailPanel } from '../components/messages/MessageDetail.js';
 import { BulkMessageActionsToolbar } from '../components/messages/BulkMessageActionsToolbar.js';
+import { ReprocessDialog } from '../components/messages/ReprocessDialog.js';
+import { ReprocessJobPanel } from '../components/messages/ReprocessJobPanel.js';
 import { useReprocessMessage, useBulkDeleteMessages } from '../hooks/use-message-actions.js';
 import { useMessageExport, type ExportFormat } from '../hooks/use-message-export.js';
 import { PageHeader } from '../components/common/PageHeader.js';
@@ -34,6 +36,8 @@ import { missingOnChannel, UNKNOWN_MESSAGE_ACTIONS, useChannelPermissions } from
 import { sentDateTimeLocal } from '../lib/datetime-local.js';
 import { PERMISSION } from '../lib/permissions.js';
 import { useDeleteWarning } from '../hooks/use-delete-warning.js';
+import { plural } from '../lib/format.js';
+import { reprocessFilter, type ReprocessSelection } from '../lib/reprocess-job.js';
 
 const SEARCH_DELAY_MS = 500;
 const NEWEST_FIRST: MessageSort = { by: 'receivedAt', dir: 'desc' };
@@ -85,6 +89,10 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
   // The same permissions the server checks on the reprocess and delete routes.
   const mayDelete = may(PERMISSION.MESSAGES_DELETE, channelId);
   const mayReprocess = may(PERMISSION.MESSAGES_REPROCESS, channelId);
+  // A job goes by a search, so it needs both.
+  const mayRead = may(PERMISSION.MESSAGES_READ, channelId);
+  const mayRunJob = mayReprocess === true && mayRead !== true ? mayRead : mayReprocess;
+  const [toReprocess, setToReprocess] = useState<{ readonly selection: ReprocessSelection; readonly selected: string } | null>(null);
   const reprocessMutation = useReprocessMessage();
   const bulkDeleteMutation = useBulkDeleteMessages();
   const deleteWarning = useDeleteWarning(channelId);
@@ -132,6 +140,12 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
     (page) => { setOffset(page * limit); },
   );
   const channelDeleted = searchResult?.channelDeleted ?? false;
+  const total = searchResult?.total ?? 0;
+  const isSettled = contentSearch === settledContentSearch && metaData === settledMetaData;
+  const reprocessMatching = (): void => {
+    const filter = reprocessFilter(filters);
+    setToReprocess({ selection: { filter }, selected: Object.keys(filter).length === 0 ? `All messages of this channel: ${plural(total, 'message')} now.` : `The messages that match the filters of the page: ${plural(total, 'message')} now.` });
+  };
 
   const handlePageChange = useCallback((newOffset: number) => {
     setOffset(newOffset);
@@ -209,6 +223,13 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
         title={channel ? `${channel.name} messages` : 'Messages'}
         description="Search, inspect, reprocess and export what this channel received."
         actions={<>
+        <Tooltip title={channelDeleted ? '' : missingOnChannel(PERMISSION.MESSAGES_REPROCESS, mayRunJob)}>
+          <span>
+            <Button variant="outlined" startIcon={<ReplayIcon />} disabled={channelDeleted || mayRunJob !== true || total === 0 || !isSettled} onClick={reprocessMatching}>
+              Reprocess matching
+            </Button>
+          </span>
+        </Tooltip>
         <Button
           variant="outlined"
           startIcon={isExporting ? <CircularProgress size={16} /> : <DownloadIcon />}
@@ -268,6 +289,18 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
         <ErrorState title={UNKNOWN_MESSAGE_ACTIONS} error={groupsError} onRetry={retryGroups} sx={{ mb: 2 }} />
       ) : null}
 
+      <ReprocessJobPanel channelId={channelId} enabled={mayRunJob === true && !channelDeleted} destinations={channel?.destinations ?? []} onOpenMessage={setSelectedMessageId} />
+      {toReprocess !== null ? (
+        <ReprocessDialog
+          channelId={channelId}
+          selection={toReprocess.selection}
+          selected={toReprocess.selected}
+          destinations={channel?.destinations ?? []}
+          onClose={() => { setToReprocess(null); }}
+          onStarted={() => { setToReprocess(null); clearChecked(); }}
+        />
+      ) : null}
+
       <MessageSearchBar
         receivedFrom={receivedFrom}
         receivedTo={receivedTo}
@@ -321,13 +354,15 @@ function MessageBrowser({ channelId }: { readonly channelId: string }): ReactNod
       )}
 
       {selectedMessageId !== null && (
-        <MessageDetailPanel channelId={channelId} messageId={selectedMessageId} channelDeleted={channelDeleted} codePoints={hexCodePoints(channel)} />
+        <MessageDetailPanel channelId={channelId} messageId={selectedMessageId} channelDeleted={channelDeleted} codePoints={hexCodePoints(channel)} onOpenMessage={setSelectedMessageId} />
       )}
 
       <BulkMessageActionsToolbar
         channelId={channelId}
         selectedIds={checkedIds}
         channelDeleted={channelDeleted}
+        mayReprocess={mayRunJob}
+        onReprocess={() => { setToReprocess({ selection: { messageIds: [...checkedIds] }, selected: `${plural(checkedIds.size, 'selected message')}.` }); }}
         onClear={clearChecked}
       />
 
