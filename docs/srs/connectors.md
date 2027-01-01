@@ -254,7 +254,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-SMTP-02 | The SMTP destination shall send no email whose sender is not exactly one address, and shall record such a send as an error that is not retried. | P1 | Test | Proposed |
 
 - CONN-SMTP-01: source: `packages/connectors/src/smtp/smtp-dispatcher.ts` (an error when every recipient is refused; SENT with a count when some are), so the all-refused half is from code only; interfaces/connector.md CPI-DST-02 (a part refused is an error). CONN-DST-09 keeps it from being sent again. D-398: the addresses go into the response, not the error text, which also reaches alerts and the log; this narrows CPI-DST-02 for recipients. D-595: a recipient that cannot be read as an address counts as refused (#822).
-- CONN-SMTP-02: source: #869, D-597; D-692 (a name that needs quotes gets them).
+- CONN-SMTP-02: source: #869, D-597; D-693 (a name that needs quotes gets them).
 
 ## Email (EML)
 
@@ -268,7 +268,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-EML-01: source: docs/user/connector-reference.md "EMAIL: what it does"; D-195, D-430. A mailbox that refuses custom keywords can have an email delivered twice after a restart; that is logged.
 - CONN-EML-02: source: #369 (what the content should be is undecided); docs/user/capabilities.md "Read email over IMAP". Bytes that are not UTF-8 are replaced today, which is also CONN-SRC-05.
 - CONN-EML-03: source: D-412.
-- CONN-EML-04: source: docs/user/connector-reference.md "EMAIL: what it does"; D-692.
+- CONN-EML-04: source: docs/user/connector-reference.md "EMAIL: what it does"; D-693.
 
 ## FHIR (FHIR)
 
