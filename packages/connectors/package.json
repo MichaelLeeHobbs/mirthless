@@ -43,7 +43,7 @@
     "@types/node": "24.19.5",
     "@types/pg": "^8.23.1",
     "@vitest/coverage-v8": "5.1.2",
-    "rimraf": "6.1.6",
+    "rimraf": "6.1.7",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }
