@@ -1183,7 +1183,7 @@ Left out to keep the areas readable, or because no area clearly owns it. Say "ad
 - Connectors: DICOM query/retrieve and storage commitment (#350 steps 4 and 5); HTTP multipart, repeated parameters and proxy (#342); FHIR OperationOutcome reasons and CapabilityStatement (#349); Kafka join limit, orphaned member, bracketed IPv6 brokers (ROADMAP V15); Database JavaScript mode (ROADMAP 1); File subfolders, size range, rename on move; TCP client-mode listener and reply on a new connection (doc 12); WebSocket, serial and Form sources (ROADMAP Someday, #152); SOAP attachments.
 - Formats: HL7 v2 to FHIR maps (V12, B7); ASTM.
 - Console: "My access" in the account menu. Access: API key limits holding in total across several servers.
-- Data sources beyond PostgreSQL (doc 11).
+- Data sources beyond PostgreSQL (doc 11); extension enable and disable (doc 05) (removed, D-692).
 - From ROADMAP: throughput and SLA alerts (B1); CDC (PARTNER); configuration values from the environment or a secret store and a promotion record (V2, #346); docs site and a page on maps and the message model (V13, V8); HTTP source choosing binary by content type (10); row limit in the Database Writer; a pipeline trace in the editor (v1.1); custom data type SDK (v2.1); IHE profiles, AI error explanation and channel generation, FHIR Subscription source, GraphQL, time-travel debugging (Someday).
 - From capabilities.md, carried only in general: that a script can make an HTTP call at all (only its limits have rows), editing the configuration map from the web, raw text, a database URL that lists several hosts.
 - #210's rule against a password equal to the username, and #209's strength rule for inbound connector credentials.
