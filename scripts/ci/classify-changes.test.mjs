@@ -252,10 +252,14 @@ test('only the audit job audits, so that a new advisory fails no other check', (
 });
 
 test('the shards of the integration suite are all there', () => {
-  const shards = /^ {8}shard: \[(.+)\]$/m.exec(ciJobs().get('pg-integration') ?? '')?.[1]?.split(', ').map(Number) ?? [];
+  const shards = /^ {8}shard: \[(.+)\]$/m.exec(ciJobs().get('pg-integration') ?? '')?.[1]?.split(', ') ?? [];
   assert.ok(shards.length > 0);
-  assert.deepEqual(shards, shards.map((_, i) => i + 1));
-  assert.ok(commandsOf('pg-integration').includes('pnpm test:integration --shard=${{ matrix.shard }}/${{ strategy.job-total }}'));
+  assert.deepEqual(shards, shards.map((_, i) => `${i + 1}/${shards.length}`));
+  assert.ok(commandsOf('pg-integration').includes('pnpm test:integration --shard=${{ matrix.shard }}'));
+});
+
+test('every job has a time limit', () => {
+  for (const [id, body] of ciJobs()) assert.match(body, /^ {4}timeout-minutes: \d+$/m, id);
 });
 
 function changesOutputs() {

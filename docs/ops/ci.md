@@ -7,7 +7,7 @@
 | `lint` | Build, lint and the tests of the CI scripts |
 | `audit` | `pnpm audit` of what production installs |
 | `unit (server)`, `unit (web)`, `unit (other)` | Unit tests with each package's coverage minimums. `other` is every package but those two |
-| `pg-integration (1)`, `(2)`, `(3)` | The server's integration suite, a third of its files in each, on a Postgres of its own |
+| `pg-integration (1/3)`, `(2/3)`, `(3/3)` | The server's integration suite, a third of its files in each, on a Postgres of its own |
 | `connector-integration` | The connector suites against real brokers and servers |
 | `e2e` | The Playwright specs |
 | `docs` | The unit tests that read a changed doc |
@@ -45,15 +45,19 @@ The `audit` job runs beside the gate, whenever that does. Dependency changes mov
 
 ## What a run costs
 
-Measured on GitHub's runners on 2026-11-16, after #177 (job selection) and #181 (4 Playwright workers). The wall clock runs from `changes` starting to `ci-ok` finishing. Before both, every change ran every job and took 7m21s, with e2e alone at 7m20s.
+The wall clock runs from `changes` starting to `ci-ok` finishing, on GitHub's runners.
 
-| Change | Jobs that ran | Wall clock |
-|---|---|---|
-| Docs only ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43784518184)) | docs 32s | 46s |
-| Web only ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43784090750)) | gate with web tests 1m21s, e2e 2m49s, docs 30s | 3m02s |
-| Everything: a connectors, engine or core change, CI files, root config, a push to `main` ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43783845444)) | gate 2m22s, e2e 3m06s, connector integration 1m09s | 3m29s |
+| Change | Measured | Jobs that ran | Wall clock |
+|---|---|---|---|
+| Docs only ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43784518184)) | 2026-11-16, before the split | docs 32s | 46s |
+| Web only ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43784090750)) | 2026-11-16, before the split | gate with web tests in one job 1m21s, e2e 2m49s, docs 30s | 3m02s |
+| Everything: a connectors, engine or core change, CI files, root config, a push to `main` ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/53215316786/attempts/1), [the same again](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/53215316786/attempts/2)) | 2027-01-01, after the split | e2e 6m37s and 6m28s; pg-integration 6m27s and 5m29s, 6m07s and 5m53s, 3m48s and 4m29s; unit: web 3m38s and 4m47s, other 3m27s and 4m18s, server 2m23s and 2m24s; connector-integration 2m47s and 2m49s; lint 1m57s and 1m41s | 6m53s and 7m03s |
+| Everything ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/53212427939)) | 2027-01-01, before the split, the same code | gate with the Postgres suite in one job 22m10s, e2e 6m03s, connector-integration 2m46s | 22m24s |
+| Everything ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43783845444)) | 2026-11-16, before the split | gate with the Postgres suite in one job 2m22s, e2e 3m06s, connector-integration 1m09s | 3m29s |
 
-e2e is the longest job whenever it runs. Since #182 every spec checks its result instead of sleeping, so the Playwright step takes about 2m24s rather than 1m59s ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43798945084/job/133074235512)). Of 480 s of summed test time, about 200 s is each test logging in through the UI.
+The `audit` job came after these runs. It takes about 10 s.
+
+e2e is the longest job, with the longest `pg-integration` shard close behind. GitHub's runners come in faster and slower ones, so the same tests took up to a third longer in one of these two rounds than in the other. Since #182 every spec checks its result instead of sleeping, which took the Playwright step from 1m59s to about 2m24s in November 2026 ([run](https://github.com/MichaelLeeHobbs/mirthless/actions/runs/43798945084/job/133074235512)). Of its 480 s of summed test time then, about 200 s was each test logging in through the UI.
 
 The specs run with `prefers-reduced-motion`, under which the theme opens menus and dialogs at once, so no step meets one that still moves (D-562). A check of an animation itself has to ask for `reducedMotion: 'no-preference'`.
 
@@ -87,7 +91,9 @@ The trace has no screenshots, only the page's own content at each step. Playwrig
 
 `ci-ok` needs every other job and runs even when they fail. It passes when each job that `changes` planned passed and each other one was skipped, and fails for anything else: a job that failed or was cancelled, and one that was skipped although it was planned ([`scripts/ci/check-results.mjs`](../../scripts/ci/check-results.mjs)). A skipped job never reports a status, so branch protection on `main` requires `ci-ok` alone, not the individual jobs. The check must come from the GitHub Actions app. A branch need not be up to date with `main` to merge; the full run on every push to `main` catches what two green pull requests break together. Force pushes to `main` and deleting it are blocked. Admins can still merge past a red `ci-ok`, for an emergency.
 
-A new push to a pull request cancels the round of the push before it, so `ci-ok` is red on that older commit. Rounds on `main` and on a tag are never cancelled.
+A new push to a pull request cancels the round of the push before it, so `ci-ok` is red on that older commit. Re-running an older round of a pull request does the same the other way round: it joins the same group and cancels the current round, so re-run the newest one only. Rounds on `main` and on a tag are never cancelled.
+
+Each job also has a time limit (`timeout-minutes`): three times what it takes, rounded up to the next five minutes. A job that reaches it ends, and `ci-ok` is red.
 
 ## Checking a diff locally
 
@@ -99,6 +105,6 @@ prints the jobs a diff from `origin/main` to `HEAD` would run, with the reason w
 
 ## Adding a job
 
-Add it with its `changes` output to `JOB_OUTPUT` in the classifier, add it to `ci-ok`'s `needs`, and give it an `if:` on that output. `classify-changes.test.mjs` fails until all three agree.
+Add it with its `changes` output to `JOB_OUTPUT` in the classifier, add it to `ci-ok`'s `needs`, and give it an `if:` on that output and a `timeout-minutes`. `classify-changes.test.mjs` fails until all four are there.
 
 The account runs about 20 jobs at once, for all pull requests together, and a round that runs everything takes 10 of them.

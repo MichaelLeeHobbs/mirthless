@@ -21,9 +21,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+# Three times the minutes each job takes, rounded up to the next five. A hung
+# job would hold a runner for six hours otherwise.
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       full: ${{ steps.classify.outputs.full }}
       gate: ${{ steps.classify.outputs.gate }}
@@ -75,6 +78,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.gate == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,6 +112,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.gate == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -156,10 +161,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.pg_integration == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1/3, 2/3, 3/3]
 
     services:
       postgres:
@@ -208,7 +214,7 @@ jobs:
       # data-source.itest.ts stores encrypted credentials, so it needs a
       # content key. Test-only value (64 hex chars), scoped to this step.
       - name: Integration tests (real Postgres)
-        run: pnpm test:integration --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: pnpm test:integration --shard=${{ matrix.shard }}
         env:
           CONTENT_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 
@@ -220,6 +226,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.gate == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -241,6 +248,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.connector_integration == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     services:
       postgres:
@@ -316,6 +324,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -400,6 +409,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -441,6 +451,7 @@ jobs:
     if: always()
     needs: [changes, lint, audit, unit, pg-integration, connector-integration, e2e, docs]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
