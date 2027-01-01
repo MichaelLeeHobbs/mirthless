@@ -43,11 +43,15 @@ const mockInsert = vi.fn().mockReturnValue({ values: mockInsertValues });
 const mockDeleteWhere = vi.fn().mockResolvedValue(undefined);
 const mockDelete = vi.fn().mockReturnValue({ where: mockDeleteWhere });
 
+const mockUpdateSet = vi.fn((_values: unknown) => ({ where: vi.fn().mockResolvedValue(undefined) }));
+const mockUpdate = vi.fn(() => ({ set: mockUpdateSet }));
+
 const mockTransaction = vi.fn().mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(mockDb));
 
 const mockDb: Record<string, unknown> = {
   select: mockSelect,
   insert: mockInsert,
+  update: mockUpdate,
   delete: mockDelete,
   execute: vi.fn(),
   transaction: mockTransaction,
@@ -59,7 +63,7 @@ vi.mock('../../lib/db.js', () => ({
 }));
 
 vi.mock('drizzle-orm', () => ({
-  sql: vi.fn(),
+  sql: vi.fn(() => 'the next revision'),
   eq: vi.fn((_col: unknown, val: unknown) => ({ type: 'eq', val })),
   inArray: vi.fn((_col: unknown, vals: unknown) => ({ type: 'inArray', vals })),
 }));
@@ -70,9 +74,10 @@ vi.mock('../event.service.js', () => ({ EventService: { create: recorded } }));
 const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
 vi.mock('../../lib/logger.js', () => ({ default: log }));
 
-const { SettingsService } = await import('../settings.service.js');
+const { onCaReplaced, SettingsService } = await import('../settings.service.js');
 const { SCRIPT_LOG_SETTING, serverScriptLog } = await import('../../lib/script-log.js');
 
+type Tx = Parameters<typeof onCaReplaced>[0];
 const NOW = new Date('2026-03-01T12:00:00Z');
 const SETTING_ID = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
 
@@ -337,6 +342,54 @@ describe('SettingsService', () => {
 
       expect(await SettingsService.upsert({ key: NAME, value: 'Mine' })).toMatchObject({ ok: true, value: { revision: 8 } });
       expect(mockSelect).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a change of the mail server (#655)', () => {
+    const CA = '0b5c1d1e-7c43-4a55-9f0e-1a2b3c4d5e6f';
+    const stored = (password: string | null): unknown => [{ key: 'smtp.host', value: 'mail.example.test' }, { key: 'smtp.ca_cert_id', value: CA }, { key: 'smtp.auth_pass', value: password }];
+    const NEXT = expect.objectContaining({ revision: 'the next revision' });
+
+    it.each([
+      ['host', 'smtp.host', 'other.example.test'],
+      ['CA', 'smtp.ca_cert_id', ''],
+    ])("raises the password's revision with another %s, also when none is stored, and records a password as cleared only when there was one", async (_what, key, value) => {
+      mockReturning.mockResolvedValue([makeSettingRow()]);
+      for (const [password, record] of [['hunter2', { key, cleared: 'smtp.auth_pass' }], ['', { key }], [null, { key }]] as const) {
+        mockUpdateSet.mockClear();
+        recorded.mockClear();
+        pushResponse(stored(password));
+
+        expect((await SettingsService.upsert({ key, value })).ok).toBe(true);
+
+        expect(mockUpdateSet).toHaveBeenCalledExactlyOnceWith(NEXT);
+        expect(recorded).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ attributes: record }));
+      }
+    });
+
+    it("leaves the password's revision for a save of the same host", async () => {
+      pushResponse(stored(''));
+      mockReturning.mockResolvedValue([makeSettingRow()]);
+
+      expect((await SettingsService.upsert({ key: 'smtp.host', value: 'mail.example.test' })).ok).toBe(true);
+      expect(mockUpdateSet).not.toHaveBeenCalled();
+    });
+
+    it("raises the password's revision with another certificate under the id of the CA while none is stored, and for no other certificate", async () => {
+      pushResponse(stored(''));
+      await onCaReplaced(mockDb as unknown as Tx, CA.toUpperCase());
+      expect(mockUpdateSet).toHaveBeenCalledExactlyOnceWith(NEXT);
+
+      pushResponse(stored(''));
+      await onCaReplaced(mockDb as unknown as Tx, SETTING_ID);
+      expect(mockUpdateSet).toHaveBeenCalledOnce();
+    });
+
+    it('is refused for another certificate under the id of the CA while a password is stored', async () => {
+      pushResponse(stored('hunter2'));
+
+      await expect(onCaReplaced(mockDb as unknown as Tx, CA)).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(mockUpdateSet).not.toHaveBeenCalled();
     });
   });
 

@@ -2,7 +2,8 @@ import { errorInfo } from '@galvanigraph/core-util';
 import type { PgBoss } from 'pg-boss';
 import { tryCatch, type Result } from 'stderr-lib';
 import { getBoss } from '../lib/queue.js';
-import { NEVER_SAVED_REVISION, SettingsService } from './settings.service.js';
+import { NEVER_SAVED_REVISION } from '../lib/never-saved-revision.js';
+import { SettingsService, type SettingDetail } from './settings.service.js';
 import { DataPrunerService, type PruneAllResult } from './data-pruner.service.js';
 import { PRUNER_CRON, PRUNER_ENABLED, PRUNER_JOB, scheduleOf, type PrunerSchedule } from './pruner-schedule.js';
 import { inTurn } from '../lib/channel-turns.js';
@@ -44,9 +45,19 @@ async function readEnabled(): Promise<boolean> {
   return scheduleOf(foundOrThrow(await SettingsService.getByKey(PRUNER_ENABLED))?.value, null).enabled;
 }
 
-async function readSchedule(): Promise<Pick<PrunerScheduleStatus, 'enabled' | 'cronExpression' | 'revisions'>> {
-  const enabled = foundOrThrow(await SettingsService.getByKey(PRUNER_ENABLED));
-  const cron = foundOrThrow(await SettingsService.getByKey(PRUNER_CRON));
+interface StoredSchedule {
+  readonly enabled: SettingDetail | null;
+  readonly cron: SettingDetail | null;
+}
+
+async function readStored(): Promise<StoredSchedule> {
+  return {
+    enabled: foundOrThrow(await SettingsService.getByKey(PRUNER_ENABLED)),
+    cron: foundOrThrow(await SettingsService.getByKey(PRUNER_CRON)),
+  };
+}
+
+function shown({ enabled, cron }: StoredSchedule): Pick<PrunerScheduleStatus, 'enabled' | 'cronExpression' | 'revisions'> {
   return {
     ...scheduleOf(enabled?.value, cron?.value),
     revisions: { enabled: enabled?.revision ?? NEVER_SAVED_REVISION, cronExpression: cron?.revision ?? NEVER_SAVED_REVISION },
@@ -88,7 +99,7 @@ async function startInTurn(boss: PgBoss): Promise<void> {
   }
 
   // After the worker: when this fails, a schedule an earlier start stored still runs.
-  const { enabled, cronExpression } = await readSchedule();
+  const { enabled, cronExpression } = shown(await readStored());
 
   if (enabled) {
     await boss.schedule(PRUNER_JOB, cronExpression, {});
@@ -125,7 +136,7 @@ export class PrunerSchedulerService {
 
   static async getStatus(): Promise<Result<PrunerScheduleStatus>> {
     return tryCatch(async () => {
-      return { ...(await readSchedule()), lastRunAt, lastRunResult };
+      return { ...shown(await readStored()), lastRunAt, lastRunResult };
     });
   }
 
@@ -134,6 +145,8 @@ export class PrunerSchedulerService {
     context?: AuditContext,
   ): Promise<Result<PrunerScheduleStatus>> {
     return tryCatch(async () => {
+      // Before the save: a read that fails after it would report a change that is stored as failed.
+      const before = await readStored();
       const saved = await SettingsService.bulkUpsert([
         ...(enabled === undefined ? [] : [{
           key: PRUNER_ENABLED,
@@ -153,7 +166,8 @@ export class PrunerSchedulerService {
         }]),
       ], context);
       if (!saved.ok) throw saved.error;
-      return { ...(await readSchedule()), lastRunAt, lastRunResult };
+      const savedRow = (key: string): SettingDetail | undefined => saved.value.find((row) => row.key === key);
+      return { ...shown({ enabled: savedRow(PRUNER_ENABLED) ?? before.enabled, cron: savedRow(PRUNER_CRON) ?? before.cron }), lastRunAt, lastRunResult };
     });
   }
 

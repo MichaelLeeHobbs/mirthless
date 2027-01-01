@@ -1,10 +1,11 @@
 import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
-import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
+import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { idSchema, isQueueCheckSeconds, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, type UpsertSettingInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
+import { NEVER_SAVED_REVISION } from '../lib/never-saved-revision.js';
 import { SCRIPT_LOG_SETTING, setScriptLogging } from '../lib/script-log.js';
 import { REDACTED, redactSettingValue } from '../lib/secret-redaction.js';
 import { db, type DbTransaction } from '../lib/db.js';
@@ -48,9 +49,6 @@ const SMTP_CA = 'smtp.ca_cert_id';
 const SMTP_SERVER: readonly string[] = ['smtp.host', SMTP_CA];
 const SMTP_PASSWORD = 'smtp.auth_pass';
 
-/** The revision of a setting that is not stored, so that two first saves conflict too. */
-export const NEVER_SAVED_REVISION = 0;
-
 const nextRevision = (): SQL => sql`${systemSettings.revision} + 1`;
 
 /**
@@ -72,37 +70,37 @@ async function refuseOutdated(tx: DbTransaction, inputs: readonly UpsertSettingI
   throw new ServiceError('CONFLICT', `${outdated.size === 1 ? 'Setting' : 'Settings'} ${[...outdated].join(', ')} ${outdated.size === 1 ? 'has' : 'have'} been modified by another user`);
 }
 
-/** True when there was one. */
-async function clearPassword(tx: DbTransaction): Promise<boolean> {
-  const cleared = await tx.update(systemSettings).set({ value: '', revision: nextRevision(), updatedAt: new Date() })
-    .where(and(eq(systemSettings.key, SMTP_PASSWORD), ne(systemSettings.value, '')))
-    .returning({ id: systemSettings.id });
-  return cleared.length > 0;
+/** A change of the mail server raises the password's revision, also when none is stored (D-697). */
+async function clearPassword(tx: DbTransaction): Promise<void> {
+  await tx.update(systemSettings).set({ value: '', revision: nextRevision(), updatedAt: new Date() }).where(eq(systemSettings.key, SMTP_PASSWORD));
 }
 
 /**
  * The password was typed for the server that was there: kept, a settings writer who never sees it
  * could have it sent to a server of theirs (D-332). A save that sets the password too keeps that one.
+ * True when there was one to clear.
  */
 async function clearPasswordOfChangedServer(tx: DbTransaction, inputs: readonly Pick<UpsertSettingInput, 'key' | 'value'>[]): Promise<boolean> {
   const server = inputs.filter(({ key }) => SMTP_SERVER.includes(key));
   if (server.length === 0 || inputs.some((i) => i.key === SMTP_PASSWORD)) return false;
-  const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [...SMTP_SERVER]));
+  const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [...SMTP_SERVER, SMTP_PASSWORD]));
   const stored = new Map(rows.map((row) => [row.key, row.value]));
   if (server.every(({ key, value }) => (value ?? '') === (stored.get(key) ?? ''))) return false;
-  return clearPassword(tx);
+  await clearPassword(tx);
+  return Boolean(stored.get(SMTP_PASSWORD));
 }
 
 /**
  * For a change of a stored certificate: another one under the id that the setting names changes who may vouch for the
- * mail server, and leaves the setting as it is (D-598). Refused and not cleared, or a renewed CA would end alert email
- * without a word.
+ * mail server, and leaves the setting as it is (D-598). Refused while a password is stored and not cleared, or a renewed
+ * CA would end alert email without a word.
  */
-export async function refuseForAlertEmail(tx: DbTransaction, certificateId: string): Promise<void> {
+export async function onCaReplaced(tx: DbTransaction, certificateId: string): Promise<void> {
   await lockSettings(tx);
   const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [SMTP_CA, SMTP_PASSWORD]));
   const stored = new Map(rows.map((row) => [row.key, row.value]));
-  if (!stored.get(SMTP_PASSWORD) || stored.get(SMTP_CA)?.toLowerCase() !== certificateId.toLowerCase()) return;
+  if (stored.get(SMTP_CA)?.toLowerCase() !== certificateId.toLowerCase()) return;
+  if (!stored.get(SMTP_PASSWORD)) return clearPassword(tx);
   throw new ServiceError('CONFLICT', 'Alert email signs in to the mail server that this CA vouches for. Add the new CA as a certificate of its own, then pick it as Trust CA on the Settings page and type the password again');
 }
 

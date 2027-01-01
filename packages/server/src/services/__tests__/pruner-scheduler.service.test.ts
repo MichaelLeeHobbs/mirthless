@@ -19,7 +19,6 @@ vi.mock('../settings.service.js', () => ({
     getByKey: mockSettingsGetByKey,
     bulkUpsert: mockSettingsBulkUpsert,
   },
-  NEVER_SAVED_REVISION: 0,
 }));
 
 const mockPruneAll = vi.fn();
@@ -47,6 +46,14 @@ function errResult(error: Error): { ok: false; value: null; error: Error } {
 }
 
 const NOT_FOUND = errResult(new ServiceError('NOT_FOUND', 'Setting not found'));
+
+/** Saved, and nothing can be read after it. */
+function mockSavedOnly(): void {
+  mockSettingsBulkUpsert.mockImplementation(async (inputs: ReadonlyArray<{ key: string; value: string }>) => {
+    mockSettingsGetByKey.mockResolvedValue(errResult(new Error('connection refused')));
+    return okResult(inputs.map(({ key, value }) => ({ key, value, revision: 4 })));
+  });
+}
 
 function mockStored(values: Readonly<Record<string, string | Error>>): void {
   mockSettingsGetByKey.mockImplementation(async (key: string) => {
@@ -261,8 +268,9 @@ describe('PrunerSchedulerService', () => {
   });
 
   describe('updateSchedule', () => {
-    it('saves both settings and answers what is stored, with the revisions', async () => {
-      mockStored({ 'pruner.enabled': 'true', 'pruner.cron_expression': '0 6 * * *' });
+    it('saves both settings and answers what was saved, with the revisions', async () => {
+      mockStored({ 'pruner.enabled': 'false', 'pruner.cron_expression': '0 4 * * *' });
+      mockSavedOnly();
       const result = await PrunerSchedulerService.updateSchedule({
         enabled: true,
         cronExpression: '0 6 * * *',
@@ -272,7 +280,7 @@ describe('PrunerSchedulerService', () => {
       if (!result.ok) return;
       expect(result.value.enabled).toBe(true);
       expect(result.value.cronExpression).toBe('0 6 * * *');
-      expect(result.value.revisions).toEqual({ enabled: 3, cronExpression: 3 });
+      expect(result.value.revisions).toEqual({ enabled: 4, cronExpression: 4 });
       expect(mockSettingsBulkUpsert.mock.calls[0]?.[0]).toMatchObject([
         { key: 'pruner.enabled', value: 'true' },
         { key: 'pruner.cron_expression', value: '0 6 * * *' },
@@ -280,17 +288,26 @@ describe('PrunerSchedulerService', () => {
     });
 
     it.each([
-      ['the time', { cronExpression: '0 6 * * *', revisions: { cronExpression: 4 } }, { key: 'pruner.cron_expression', value: '0 6 * * *', revision: 4 }],
-      ['whether it is on', { enabled: false, revisions: { enabled: 2 } }, { key: 'pruner.enabled', value: 'false', revision: 2 }],
-    ])('saves only %s, on the version it was read at, when that is all it gets, and answers the other one as stored (#655)', async (_what, change, setting) => {
-      mockStored({ 'pruner.enabled': 'false', 'pruner.cron_expression': '0 6 * * *' });
+      ['the time', { cronExpression: '0 6 * * *', revisions: { cronExpression: 3 } }, { key: 'pruner.cron_expression', value: '0 6 * * *', revision: 3 }, { enabled: true, cronExpression: '0 6 * * *', revisions: { enabled: 3, cronExpression: 4 } }],
+      ['whether it is on', { enabled: false, revisions: { enabled: 3 } }, { key: 'pruner.enabled', value: 'false', revision: 3 }, { enabled: false, cronExpression: '0 4 * * *', revisions: { enabled: 4, cronExpression: 3 } }],
+    ])('saves only %s, on the version it was read at, when that is all it gets, and answers the other one as stored (#655)', async (_what, change, setting, answer) => {
+      mockStored({ 'pruner.enabled': 'true', 'pruner.cron_expression': '0 4 * * *' });
+      mockSavedOnly();
 
-      expect(await PrunerSchedulerService.updateSchedule(change)).toMatchObject({ ok: true, value: { enabled: false, cronExpression: '0 6 * * *' } });
+      expect(await PrunerSchedulerService.updateSchedule(change)).toMatchObject({ ok: true, value: answer });
 
       expect(mockSettingsBulkUpsert.mock.calls[0]?.[0]).toEqual([expect.objectContaining(setting)]);
     });
 
+    it('saves nothing when the schedule cannot be read', async () => {
+      mockStored({ 'pruner.enabled': new Error('connection refused') });
+
+      expect((await PrunerSchedulerService.updateSchedule({ cronExpression: '0 6 * * *' })).ok).toBe(false);
+      expect(mockSettingsBulkUpsert).not.toHaveBeenCalled();
+    });
+
     it('fails when the settings cannot be saved', async () => {
+      mockStored({});
       mockSettingsBulkUpsert.mockResolvedValue(errResult(new Error('connection refused')));
 
       expect(await PrunerSchedulerService.updateSchedule({ enabled: true, cronExpression: '0 6 * * *' })).toMatchObject({ ok: false, error: { message: 'connection refused' } });
