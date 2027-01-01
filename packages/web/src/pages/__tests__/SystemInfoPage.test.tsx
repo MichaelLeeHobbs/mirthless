@@ -34,7 +34,7 @@ vi.mock('../../hooks/use-logs.js', () => ({
   useLogStream: () => ({ entries: [], paused: false, setPaused: vi.fn(), clear: vi.fn() }),
 }));
 vi.mock('../../hooks/use-pruner.js', () => ({
-  usePrunerStatus: () => ({ data: { enabled: true, cronExpression: '0 2 * * *', lastRunAt: null, lastRunResult: null }, isLoading: false }),
+  usePrunerStatus: () => ({ data: { enabled: true, cronExpression: '0 2 * * *', revisions: { enabled: 1, cronExpression: 1 }, lastRunAt: null, lastRunResult: null }, isLoading: false }),
   useUpdatePrunerSchedule: () => ({ mutate: vi.fn(), isPending: false }),
   useRunPrunerNow: () => ({ mutate: vi.fn(), isPending: false }),
 }));

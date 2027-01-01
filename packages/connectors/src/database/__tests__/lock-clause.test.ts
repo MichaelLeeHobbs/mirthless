@@ -125,7 +125,10 @@ describe('appendLockClause', () => {
     ['SELECT id FROM t FOR SHARE /*! */', 'SELECT id FROM t FOR UPDATE /*! */'],
     ['SELECT id FROM t /*! FOR UPDATE */', `SELECT id FROM t${LOCK}`],
     ['SELECT id FROM t /*!80000 FOR SHARE SKIP LOCKED */', `SELECT id FROM t${LOCK}`],
-    ['SELECT id FROM t FOR UPDATE /*!80000 SKIP LOCKED */', 'SELECT id FROM t FOR UPDATE'],
+    ['SELECT id FROM t FOR UPDATE /*!80000 SKIP LOCKED */', 'SELECT id FROM t FOR UPDATE /*!80000 SKIP LOCKED */'],
+    ['SELECT id FROM t FOR UPDATE /*M! WAIT 5 */; -- c', 'SELECT id FROM t FOR UPDATE /*M! WAIT 5 */'],
+    ['SELECT id FROM t FOR SHARE /*! OF t */ /*! NOWAIT */', 'SELECT id FROM t FOR UPDATE /*! OF t */ /*! NOWAIT */'],
+    ['SELECT wait.id FROM t /*! wait */', `SELECT wait.id FROM t /*! wait */${LOCK}`],
   ])('keeps a comment at the end that MySQL runs, unless it is a lock: %s', (query, sent) => {
     expect(appendLockClause(query, 'mysql')).toBe(sent);
   });
@@ -185,6 +188,42 @@ describe('appendLockClause', () => {
     expect(appendLockClause("SELECT * FROM t WHERE status = '--'", 'mysql')).toBe(`SELECT * FROM t WHERE status = '--'${LOCK}`);
   });
 
+  // #949: each form was run on MySQL 8.4 or MariaDB 11.4. Only MariaDB takes a wait after LOCK IN SHARE MODE.
+  it.each([
+    ['SELECT id FROM t WHERE done = 0 LOCK IN SHARE MODE', 'SELECT id FROM t WHERE done = 0 FOR UPDATE'],
+    ['select id from t lock in share mode', 'select id from t FOR UPDATE'],
+    ['SELECT id FROM t\nLOCK\r\n  IN\tSHARE\nMODE\n', 'SELECT id FROM t\nFOR UPDATE'],
+    ['SELECT id FROM t LOCK IN SHARE MODE ; ', 'SELECT id FROM t FOR UPDATE'],
+    ['SELECT id FROM t LOCK IN SHARE MODE; -- the new ones', 'SELECT id FROM t FOR UPDATE'],
+    ['SELECT id FROM t LOCK IN SHARE MODE # the new ones', 'SELECT id FROM t FOR UPDATE'],
+    ['SELECT id FROM t LOCK/* c */IN SHARE -- c\nMODE', 'SELECT id FROM t FOR UPDATE'],
+    ["SELECT id FROM t WHERE a = 'x'LOCK IN SHARE MODE", "SELECT id FROM t WHERE a = 'x'FOR UPDATE"],
+    ["SELECT 'lock in share mode' FROM t LOCK IN SHARE MODE", "SELECT 'lock in share mode' FROM t FOR UPDATE"],
+    ['SELECT id FROM t LOCK IN SHARE MODE SKIP LOCKED', 'SELECT id FROM t FOR UPDATE SKIP LOCKED'],
+    ['SELECT id FROM t LOCK IN SHARE MODE NOWAIT', 'SELECT id FROM t FOR UPDATE NOWAIT'],
+    ['SELECT id FROM t LOCK IN SHARE MODE WAIT 5', 'SELECT id FROM t FOR UPDATE WAIT 5'],
+    ['SELECT id FROM t FOR UPDATE WAIT 5;', 'SELECT id FROM t FOR UPDATE WAIT 5'],
+    ['SELECT id FROM t LOCK IN SHARE MODE /*M! WAIT 5 */', 'SELECT id FROM t FOR UPDATE /*M! WAIT 5 */'],
+    ['SELECT id FROM t /*! LOCK IN SHARE MODE */', `SELECT id FROM t${LOCK}`],
+    ['(SELECT id FROM t LOCK IN SHARE MODE)', '(SELECT id FROM t FOR UPDATE)'],
+    ['SELECT * FROM (SELECT id FROM t LOCK IN SHARE MODE) s', `SELECT * FROM (SELECT id FROM t FOR UPDATE) s${LOCK}`],
+    ['WITH c AS (SELECT id FROM t LOCK IN SHARE MODE) SELECT * FROM c', `WITH c AS (SELECT id FROM t FOR UPDATE) SELECT * FROM c${LOCK}`],
+    ['SELECT id FROM t WHERE id = (SELECT max(id) FROM u LOCK IN SHARE MODE) LOCK IN SHARE MODE', 'SELECT id FROM t WHERE id = (SELECT max(id) FROM u LOCK IN SHARE MODE) FOR UPDATE'],
+  ])('takes LOCK IN SHARE MODE as FOR SHARE: %j', (query, claimed) => {
+    expect(appendLockClause(query, 'mysql')).toBe(claimed);
+  });
+
+  it.each([
+    "SELECT id FROM t WHERE note = 'lock in share mode'",
+    'SELECT `lock in share mode` FROM t',
+    'SELECT id /* lock in share mode */ FROM t',
+    'SELECT id # lock in share mode\nFROM t',
+    'SELECT id FROM t WHERE id IN (SELECT id FROM u LOCK IN SHARE MODE)',
+    'SELECT id, (SELECT name FROM u LOCK IN SHARE MODE) FROM t',
+  ])('leaves LOCK IN SHARE MODE that does not lock the rows of the query: %j', (query) => {
+    expect(appendLockClause(query, 'mysql')).toBe(`${query}${LOCK}`);
+  });
+
   it('changes a share lock and not the text beside it', () => {
     expect(appendLockClause("SELECT 'for share' FROM t FOR SHARE")).toBe("SELECT 'for share' FROM t FOR UPDATE");
   });
@@ -218,6 +257,24 @@ describe('withoutLocks', () => {
     ["SELECT 'for update skip locked' FROM t FOR UPDATE", "SELECT 'for update skip locked' FROM t "],
   ])('reads all rows, and none is held: %s', (query, all) => {
     expect(withoutLocks(query, 'postgresql')).toBe(all);
+  });
+});
+
+describe('withoutLocks on MySQL and MariaDB', () => {
+  it.each([
+    ['SELECT id FROM t FOR UPDATE WAIT 5', 'SELECT id FROM t '],
+    ['SELECT id FROM t for update\nwait 0.5', 'SELECT id FROM t '],
+    ['SELECT id FROM t FOR UPDATE /* c */ WAIT /* c */ 5 ', 'SELECT id FROM t  '],
+    ['SELECT id FROM t FOR UPDATE NOWAIT', 'SELECT id FROM t '],
+    ['SELECT id FROM t WHERE id = (SELECT max(id) FROM u LOCK IN SHARE MODE WAIT 5) FOR UPDATE WAIT 5', 'SELECT id FROM t WHERE id = (SELECT max(id) FROM u ) '],
+    ['SELECT id FROM t FOR UPDATE /*M! WAIT 5 */', 'SELECT id FROM t '],
+    ['SELECT id FROM t FOR UPDATE /*!80000 SKIP LOCKED*/ LIMIT 5', 'SELECT id FROM t  LIMIT 5'],
+    ['SELECT id FROM t FOR UPDATE /*! OF t */ /*M!100600 NOWAIT */', 'SELECT id FROM t '],
+    ['SELECT id FROM t FOR UPDATE OF t /*! SKIP LOCKED */', 'SELECT id FROM t '],
+    ["SELECT '/*! SKIP LOCKED */' FROM t FOR UPDATE /* WAIT 5 */", "SELECT '/*! SKIP LOCKED */' FROM t  /* WAIT 5 */"],
+    ["SELECT 'lock in share mode wait 5' FROM t wait FOR UPDATE", "SELECT 'lock in share mode wait 5' FROM t wait "],
+  ])('leaves nothing of a lock behind: %j', (query, all) => {
+    expect(withoutLocks(query, 'mysql')).toBe(all);
   });
 });
 
@@ -285,6 +342,16 @@ describe('unheldRowsReason', () => {
     expect(unheldRowsReason(`SELECT ${'(SELECT 1 FOR UPDATE), '.repeat(300)}1 FROM t`, 'mysql')).toMatch(/only lock/);
   });
 
+  it('names the tables of OF in a comment that MySQL runs', () => {
+    expect(unheldRowsReason('SELECT o.* FROM o JOIN i ON i.o_id = o.id FOR UPDATE /*! OF i */', 'mysql')).toMatch(/OF/);
+  });
+
+  it('takes LOCK IN SHARE MODE as FOR SHARE', () => {
+    expect(unheldRowsReason('SELECT id FROM t LOCK IN SHARE MODE', 'mysql')).toBeNull();
+    expect(unheldRowsReason('SELECT * FROM (SELECT id FROM t LOCK IN SHARE MODE) s', 'mysql')).toBeNull();
+    expect(unheldRowsReason('SELECT id FROM t WHERE id IN (SELECT id FROM u FOR UPDATE) LOCK IN SHARE MODE', 'mysql')).toMatch(/only lock/);
+  });
+
   it.each(BOTH)('names a UNION, INTERSECT or EXCEPT (%s)', (vendor) => {
     expect(unheldRowsReason('SELECT id FROM a UNION ALL SELECT id FROM b', vendor)).toMatch(/UNION/);
     expect(unheldRowsReason('SELECT id FROM a EXCEPT SELECT id FROM b', vendor)).toMatch(/UNION/);
@@ -321,6 +388,13 @@ describe('skipsLockedRows', () => {
     const quote = vendor === 'mysql' ? '`' : '"';
     expect(skipsLockedRows(`SELECT id FROM t FOR UPDATE OF ${quote}t${quote}SKIP LOCKED`, vendor)).toBe(true);
     expect(skipsLockedRows("SELECT 'skip locked' FROM t FOR UPDATE", vendor)).toBe(false);
+  });
+
+  it('sees SKIP LOCKED in a comment that MySQL runs, and in no other', () => {
+    expect(skipsLockedRows('SELECT id FROM t FOR UPDATE /*!80000 SKIP LOCKED */', 'mysql')).toBe(true);
+    expect(skipsLockedRows('SELECT id FROM t FOR UPDATE /* SKIP LOCKED */', 'mysql')).toBe(false);
+    expect(skipsLockedRows('SELECT id FROM t FOR UPDATE /*! SKIP LOCKED */', 'postgresql')).toBe(false);
+    expect(skipsLockedRows("SELECT '/*! SKIP LOCKED */' FROM t FOR UPDATE", 'mysql')).toBe(false);
   });
 
   it('is quick on many comments that are left open', () => {

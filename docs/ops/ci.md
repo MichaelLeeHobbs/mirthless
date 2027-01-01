@@ -19,7 +19,7 @@ The server's docs guards that read the repository through `readRepoFile` (connec
 
 A package's jobs come from the workspace dependency graph: a job runs when a package it exercises, or one of that package's dependencies, changed. Connector integration exercises connectors; the Postgres lane, server; e2e, server and web.
 
-Inside the gate, build, lint and `pnpm audit` always cover the whole repository. Lint runs ESLint and then `pnpm typecheck:tests`, which type-checks what the build leaves out: each package's tests, Vite and Vitest configs (its `tsconfig.test.json`) and `e2e/` (#242, D-305). Only the unit tests narrow, to the changed packages and the packages that depend on them, and each package's coverage minimums still apply. They run one package after the other, because each suite starts about as many workers as the machine has cores (D-540).
+Inside the gate, build and lint always cover the whole repository. Lint runs ESLint and then `pnpm typecheck:tests`, which type-checks what the build leaves out: each package's tests, Vite and Vitest configs (its `tsconfig.test.json`) and `e2e/` (#242, D-305). Only the unit tests narrow, to the changed packages and the packages that depend on them, and each package's coverage minimums still apply. They run one package after the other, because each suite starts about as many workers as the machine has cores (D-540).
 
 These run everything, whatever changed:
 
@@ -27,7 +27,7 @@ These run everything, whatever changed:
 - a version tag (`docker-build.yml` calls `ci.yml` before it publishes images),
 - an empty diff, or one the classifier cannot compute (no merge base, a script error).
 
-Dependency changes move `pnpm-lock.yaml`, so they run everything, `pnpm audit` included. A docs-only or e2e-only pull request skips the gate job and with it the audit; the next push to `main` runs it.
+The `audit` job runs beside the gate, whenever that does. Dependency changes move `pnpm-lock.yaml`, so they run everything, the audit included. A docs-only or e2e-only pull request skips both; the next push to `main` runs them.
 
 ## What a run costs
 
@@ -44,6 +44,17 @@ e2e is the longest job whenever it runs. Since #182 every spec checks its result
 The specs run with `prefers-reduced-motion`, under which the theme opens menus and dialogs at once, so no step meets one that still moves (D-562). A check of an animation itself has to ask for `reducedMotion: 'no-preference'`.
 
 Playwright is held at 1.65.x, because the Chrome that comes with 1.66 and later now and then stops answering in the script editor (D-566). Dependabot offers no later one; #797 says how to tell when a newer one is safe. After a change of version, run `npx playwright install chromium` once on your own machine.
+
+## When the audit fails
+
+`audit` fails on a high or critical advisory in a package that production installs. An advisory can be published at any time, and from then on the job fails on every branch, whatever the branch changed. On 2027-01-01 four for `ws` failed three Dependabot pull requests for test images, and looked like a fault of the images, because the audit was a step of the gate job then. Fix it once, on a branch of its own, and update the others from `main` after that: a re-run alone tests the old merge.
+
+1. `pnpm audit --prod --audit-level high` names the package, the fixed version and what pulls it in (`pnpm why -r <package>`).
+2. Nobody in the workspace depends on it directly: `pnpm update -r <package>` takes the newest version that the ranges allow and that is at least three days old (`minimumReleaseAge` in `pnpm-workspace.yaml`). When an override holds the package, raise its floor to the fixed version in the same change.
+3. The ranges do not allow the fix: update the package that pulls it in. Only when no version of that one does, add an override with its reason.
+4. The fix is younger than three days: wait for it. One that cannot wait goes in `minimumReleaseAgeExclude`, as D-404 says; the release age stays.
+
+Dependabot often cannot do step 2 itself. It asks for the newest version that is old enough, its own install ignores the release age and takes the newest of all, and it gives up because the two differ: `pnpm resolved minimatch to 11.0.31, above the requested 11.0.28`. So an alert for a package that had a release in the last three days gets no pull request, and its job under Insights, Dependency graph, Dependabot shows that line. Do step 2 by hand.
 
 ## When a browser test fails
 

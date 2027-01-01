@@ -49,6 +49,9 @@ updates:
       # This also holds back a security update to 2.23 or later.
       - dependency-name: "@platformatic/kafka"
         versions: [">=2.23.0"]
+      # Held at the audited version (D-698). Update types hold back no security update.
+      - dependency-name: "@noble/curves"
+        update-types: [version-update:semver-major, version-update:semver-minor, version-update:semver-patch]
 
   # Base images in docker/Dockerfile.*. Node and Postgres majors are deliberate
   # choices (package.json engines, PostgreSQL 17), so only minor and patch tags.
@@ -60,8 +63,11 @@ updates:
       - dependency-name: node
         update-types: [version-update:semver-major]
 
-  # Service images in docker/docker-compose*.yml. The MySQL test server stays on
-  # the 8.4 long-term-support line rather than the newest release.
+  # Service images in docker/docker-compose*.yml. The MySQL and MariaDB test
+  # servers stay on a long-term-support line (8.4 and 11.4) rather than the newest
+  # release. MariaDB has LTS and short-lived releases under the same kind of number
+  # (13.1 ends in March 2027, 11.4 in May 2029), so move to another LTS line by
+  # hand, with the user docs that name the version.
   - package-ecosystem: docker-compose
     directory: /docker
     schedule:
@@ -71,3 +77,5 @@ updates:
         update-types: [version-update:semver-major]
       - dependency-name: mysql
         update-types: [version-update:semver-major]
+      - dependency-name: mariadb
+        update-types: [version-update:semver-major, version-update:semver-minor]

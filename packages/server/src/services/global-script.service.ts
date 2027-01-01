@@ -7,6 +7,7 @@ import type { ScriptLanguageCode, UpdateGlobalScriptsInput } from '@galvanigraph
 import { GLOBAL_SCRIPT_TYPE, toScriptLanguage } from '@galvanigraph/core-models';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { db, type DbReader } from '../lib/db.js';
+import { NEVER_SAVED_REVISION } from '../lib/never-saved-revision.js';
 import { ServiceError } from '../lib/service-error.js';
 import { globalScripts } from '../db/schema/index.js';
 
@@ -41,7 +42,6 @@ const ENTRIES: ReadonlyArray<{ readonly key: string; readonly field: GlobalScrip
  * the language out stores this, the language the script was type-checked in (#228).
  */
 const NEVER_SAVED_LANGUAGE: ScriptLanguageCode = 'TYPESCRIPT';
-const NEVER_SAVED_REVISION = 0;
 
 /** A saved script keeps its language even when empty (#183). */
 async function readAll(reader: DbReader = db): Promise<StoredGlobalScripts> {

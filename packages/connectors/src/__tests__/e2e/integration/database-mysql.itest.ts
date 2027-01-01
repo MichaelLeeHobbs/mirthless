@@ -1,6 +1,9 @@
+import * as tls from 'node:tls';
+import { inspect } from 'node:util';
 import mysql from 'mysql2/promise';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { createDestinationConnector, DatabaseDispatcher, DATABASE_VENDOR, MysqlPool } from '../../../index.js';
+import { createDestinationConnector, createPool, DatabaseDispatcher, DATABASE_VENDOR, MysqlPool, type PoolConfig } from '../../../index.js';
+import { appendLockClause, withoutLocks } from '../../../database/lock-clause.js';
 import { gate, openGates, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeMysql, isMariaDb, mysqlRootPassword, requireMysql } from './gates.js';
 
@@ -254,6 +257,47 @@ describeMysql('DATABASE on a real MySQL', () => {
 
     expect(first.rows.map((row) => row['id'])).toEqual([1]);
     expect(second.rows.map((row) => row['id'])).toEqual([2]);
+  });
+
+  it('sends each row once from two sources that ask for LOCK IN SHARE MODE, and marks it (#949)', async () => {
+    const release = gate();
+    const settings = {
+      selectQuery: `select id from ${TABLE} where done = 0 order by id\nlock in share mode; -- the new ones`,
+      updateQuery: `UPDATE ${TABLE} SET done = 1 WHERE id = \${id}`,
+    };
+
+    const first = await start(settings, () => release.opened);
+    await expect.poll(() => first.rows.length).toBe(1);
+    const second = await start(settings);
+    // The second one waits for the rows that the first one holds.
+    await expect.poll(running).toBeGreaterThan(0);
+    release.open();
+    await expect.poll(doneIds).toEqual([1, 2, 3]);
+    await stopSource(second);
+
+    expect([...first.rows, ...second.rows].map((row) => row['id'])).toEqual([1, 2, 3]);
+    expect([...first.log.errors, ...second.log.errors]).toEqual([]);
+  });
+
+  it.each([
+    'LOCK IN SHARE MODE',
+    '/*! LOCK IN SHARE MODE */',
+    'FOR UPDATE NOWAIT',
+    'FOR UPDATE /*!80000 SKIP LOCKED */',
+    'FOR UPDATE /*M! WAIT 1 */',
+    ...(isMariaDb ? ['LOCK IN SHARE MODE /*M! WAIT 1 */', 'FOR UPDATE WAIT 1', 'FOR UPDATE WAIT 0.5', 'LOCK IN SHARE MODE WAIT 1', 'LOCK IN SHARE MODE NOWAIT', 'LOCK IN SHARE MODE SKIP LOCKED'] : []),
+  ])('claims rows with %s, and also finds those that another transaction holds (#949)', async (lock) => {
+    const claim = appendLockClause(`SELECT id FROM ${TABLE} ORDER BY id ${lock}`, DATABASE_VENDOR.MYSQL);
+    const all = [{ id: 1 }, { id: 2 }, { id: 3 }];
+
+    const claimed = await admin.transaction(async (tx) => {
+      const { rows } = await tx.query(claim, []);
+      const other = await admin.query(`SELECT id FROM ${TABLE} FOR UPDATE SKIP LOCKED`, []);
+      const found = await admin.firstReadOnly(withoutLocks(claim, DATABASE_VENDOR.MYSQL), 10);
+      return { rows, free: other.ok ? other.value.rows : other.error, found: found.ok ? found.value : found.error };
+    });
+
+    expect(claimed.ok ? claimed.value : claimed.error).toEqual({ rows: all, free: [], found: all });
   });
 
   describe('whose query returns more than one poll sends (#780)', () => {
@@ -745,5 +789,74 @@ describeMysql('a data source on a real MySQL', () => {
     expect(ok).toBe(false);
     expect(message).toContain('turn on tls');
     expect(message).toContain('serverPublicKey');
+  });
+});
+
+// A MySQL server has no such plugin.
+(isMariaDb ? describeMysql : describe.skip)('DATABASE on a MariaDB user with the ed25519 plugin (#948)', () => {
+  const USER = 'itest_ed25519';
+  const PASSWORD = 'a pässword of more than 32 bytes, €';
+  const TABLE_OF_USER = 'itest_ed25519_rows';
+  let root: mysql.Connection;
+  let trusted: readonly string[];
+  const login = (password = PASSWORD): PoolConfig => ({ ...requireMysql(), host: 'localhost', user: USER, password });
+
+  beforeAll(async () => {
+    const { host, port, database } = requireMysql();
+    root = await mysql.createConnection({ host, port, database, user: 'root', password: mysqlRootPassword });
+    await root.query("INSTALL PLUGIN IF NOT EXISTS ed25519 SONAME 'auth_ed25519'");
+    await root.query(`DROP USER IF EXISTS ${USER}`);
+    await root.query(`CREATE USER ${USER} IDENTIFIED VIA ed25519 USING PASSWORD('${PASSWORD}')`);
+    await root.query(`GRANT SELECT, INSERT, UPDATE ON ${database}.* TO ${USER}`);
+    const [rows] = await root.query<mysql.RowDataPacket[]>('SELECT CONVERT(LOAD_FILE(@@ssl_cert) USING utf8mb4) AS pem');
+    trusted = tls.getCACertificates('default');
+    tls.setDefaultCACertificates([...trusted, String(rows[0]?.['pem'])]);
+  });
+
+  beforeEach(async () => {
+    await root.query(`DROP TABLE IF EXISTS ${TABLE_OF_USER}`);
+    await root.query(`CREATE TABLE ${TABLE_OF_USER} (id INT PRIMARY KEY, done TINYINT NOT NULL DEFAULT 0)`);
+  });
+
+  afterAll(async () => {
+    tls.setDefaultCACertificates(trusted);
+    await root.query(`DROP TABLE IF EXISTS ${TABLE_OF_USER}`);
+    await root.query(`DROP USER IF EXISTS ${USER}`);
+    await root.end();
+  });
+
+  it.each([['over TLS', true], ['without TLS', false]] as const)('CONN-DB-13: logs in %s as a source, a destination and a data source', async (_how, useTls) => {
+    const { host, port, database, user, password } = login();
+    const writer = createDestinationConnector('DATABASE', {
+      vendor: DATABASE_VENDOR.MYSQL, host, port, database, username: user, password, tls: useTls, query: `INSERT INTO ${TABLE_OF_USER} (id) VALUES (1)`,
+    });
+    const started = await writer.onStart();
+    expect(started.ok ? null : started.error.message).toBeNull();
+    const sent = await writer.send({ channelId: 'c', messageId: 1, metaDataId: 1, content: '', dataType: 'RAW' }, AbortSignal.timeout(30_000));
+    await writer.onStop();
+    expect(sent.ok ? sent.value.status : sent.error.message).toBe('SENT');
+
+    const source = await startSource(login(), {
+      vendor: DATABASE_VENDOR.MYSQL, tls: useTls, selectQuery: `SELECT id FROM ${TABLE_OF_USER} WHERE done = 0`, updateQuery: `UPDATE ${TABLE_OF_USER} SET done = 1 WHERE id = \${id}`,
+    });
+    await expect.poll(() => source.rows).toEqual([{ id: 1 }]);
+    await stopSource(source);
+
+    const pool = createPool(DATABASE_VENDOR.MYSQL);
+    const created = await pool.create({ ...login(), tls: useTls });
+    expect(created.ok ? null : created.error.message).toBeNull();
+    const read = await pool.queryReadOnly(`SELECT id, done, (SELECT VARIABLE_VALUE <> '' FROM information_schema.SESSION_STATUS WHERE VARIABLE_NAME = 'Ssl_cipher') AS encrypted FROM ${TABLE_OF_USER}`, []);
+    await pool.destroy();
+    expect(read.ok ? read.value.rows : read.error.message).toEqual([{ id: 1, done: 1, encrypted: useTls ? 1 : 0 }]);
+  });
+
+  it.each([true, false])('CONN-DB-13: a wrong password is refused, and the error does not hold it (TLS %s)', async (useTls) => {
+    const pool = new MysqlPool();
+    const created = await pool.create({ ...login('not-the-password'), tls: useTls });
+    await pool.destroy();
+
+    expect(created.ok).toBe(false);
+    expect(created.ok ? '' : created.error.message).toContain(`Access denied for user '${USER}'`);
+    expect(inspect(created, { depth: null, showHidden: true })).not.toContain('not-the-password');
   });
 });

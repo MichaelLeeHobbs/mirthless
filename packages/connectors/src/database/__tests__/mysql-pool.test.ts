@@ -78,6 +78,7 @@ describe('MysqlPool', () => {
       supportBigNumbers: true, bigNumberStrings: true, dateStrings: true, gracefulEnd: true,
     }));
     expect(createPool.mock.calls[0]![0]).not.toHaveProperty('ssl');
+    expect(createPool.mock.calls[0]![0]).toHaveProperty('authPlugins', { client_ed25519: expect.any(Function) as unknown });
     expect(connection.release).toHaveBeenCalledTimes(1);
 
     await new MysqlPool().create({ ...CONFIG, tls: true });

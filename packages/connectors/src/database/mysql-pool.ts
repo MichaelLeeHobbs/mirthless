@@ -8,6 +8,7 @@ import { plural, settleWithin, stderr, tryCatch, type Result } from '@galvanigra
 import { TimeoutError, withTimeout } from '../timeout.js';
 import { STOPPED_STATEMENT_TIMEOUT_MS, leftOpen, type DatabasePool, type PoolConfig, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
 import { DATABASE_VENDOR } from './database-vendor.js';
+import { ED25519_PLUGIN, ed25519Login } from './ed25519-login.js';
 import { isMysqlQuery, mayLeaveSomething } from './reads-only.js';
 
 /** How much sooner the server gives up than the client, so the server's error is the one that arrives. */
@@ -159,6 +160,7 @@ export class MysqlPool implements DatabasePool {
         connectTimeout: config.connectionTimeoutMs,
         ...(config.tls === true ? tlsOptions(config) : {}),
         ...serverKey(config),
+        authPlugins: { [ED25519_PLUGIN]: ed25519Login(config.password) },
         // A mode that mysql2 asks for when it connects. A reset takes it back, and then COUNT (*) is a syntax error.
         flags: ['-IGNORE_SPACE'],
         // Values stay exact: big integers, decimals and dates come back as text.

@@ -11,7 +11,7 @@ const scheduleMutate = vi.fn();
 const refetch = vi.fn();
 
 function setting(key: string, value: string | null, type: string, category: string): Record<string, unknown> {
-  return { id: key, key, value, type, description: null, category, createdAt: '', updatedAt: '' };
+  return { id: key, key, value, revision: 4, type, description: null, category, createdAt: '', updatedAt: '' };
 }
 
 const SETTINGS = [
@@ -98,7 +98,7 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => { expect(bulkMutate).toHaveBeenCalledTimes(1); });
     expect(bulkMutate).toHaveBeenCalledWith({
-      settings: [{ key: 'smtp.port', value: '465', type: 'number', description: null, category: 'smtp' }],
+      settings: [{ key: 'smtp.port', value: '465', type: 'number', description: null, category: 'smtp', revision: 4 }],
     });
     expect(scheduleMutate).not.toHaveBeenCalled();
     await waitFor(() => { expect(saveBar()).toBeNull(); });
@@ -134,7 +134,7 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => { expect(bulkMutate).toHaveBeenCalledTimes(1); });
     expect(bulkMutate.mock.calls[0]?.[0]).toEqual({
-      settings: [{ key: 'smtp.auth_pass', value: 'n3w-secret', type: 'password', description: null, category: 'smtp' }],
+      settings: [{ key: 'smtp.auth_pass', value: 'n3w-secret', type: 'password', description: null, category: 'smtp', revision: 4 }],
     });
   });
 
@@ -148,7 +148,7 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => { expect(bulkMutate).toHaveBeenCalledTimes(1); });
     expect(bulkMutate.mock.calls[0]?.[0]).toEqual({
-      settings: [{ key: 'smtp.ca_cert_id', value: 'ca-1', type: 'string', description: null, category: 'smtp' }],
+      settings: [{ key: 'smtp.ca_cert_id', value: 'ca-1', type: 'string', description: null, category: 'smtp', revision: 4 }],
     });
   });
 
@@ -172,7 +172,7 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Prune on a schedule' }));
     fireEvent.change(field('Schedule'), { target: { value: '30 1 * * *' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => { expect(scheduleMutate).toHaveBeenCalledWith({ enabled: true, cronExpression: '30 1 * * *' }); });
+    await waitFor(() => { expect(scheduleMutate).toHaveBeenCalledWith({ enabled: true, cronExpression: '30 1 * * *', revisions: { enabled: 4, cronExpression: 4 } }); });
     expect(bulkMutate).not.toHaveBeenCalled();
     expect(refetch).toHaveBeenCalled();
     await waitFor(() => { expect(lastNotice()).toBe('2 settings saved'); });

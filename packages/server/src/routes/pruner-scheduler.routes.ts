@@ -4,10 +4,20 @@ import { PrunerSchedulerController } from '../controllers/pruner-scheduler.contr
 import { requirePermission } from '../middleware/permission.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 
-const updateScheduleSchema = z.object({
-  enabled: z.boolean(),
-  cronExpression: z.string().min(1),
-});
+const revisionSchema = z.number().int().min(0).optional();
+
+export const updateScheduleSchema = z.object({
+  enabled: z.boolean().optional(),
+  cronExpression: z.string().min(1).optional(),
+  revisions: z.object({ enabled: revisionSchema, cronExpression: revisionSchema }).optional(),
+}).refine((change) => change.enabled !== undefined || change.cronExpression !== undefined, 'Give enabled, cronExpression or both')
+  .superRefine((change, ctx) => {
+    for (const field of ['enabled', 'cronExpression'] as const) {
+      if (change[field] === undefined && change.revisions?.[field] !== undefined) {
+        ctx.addIssue({ code: 'custom', path: ['revisions', field], message: `give ${field} too, or leave its revision out` });
+      }
+    }
+  });
 
 const router: IRouter = Router();
 

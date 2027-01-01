@@ -90,8 +90,8 @@ vi.mock('../../lib/event-emitter.js', () => ({
 }));
 
 // What it asks of the settings is tested on Postgres, in smtp-password.itest.ts.
-const mockRefuseForAlertEmail = vi.fn();
-vi.mock('../settings.service.js', () => ({ refuseForAlertEmail: mockRefuseForAlertEmail }));
+const mockOnCaReplaced = vi.fn();
+vi.mock('../settings.service.js', () => ({ onCaReplaced: mockOnCaReplaced }));
 
 const mockX509 = {
   fingerprint256: 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89',

@@ -95,6 +95,11 @@ function allRefused(err: unknown, unread: readonly string[]): ConnectorResponse 
   };
 }
 
+/** Whether nodemailer itself refused the sender or every recipient, as it does for a domain that cannot be one, before it connected. */
+function isRefusedUnsent(err: unknown): boolean {
+  return err instanceof Error && 'code' in err && err.code === 'EENVELOPE' && 'command' in err && err.command === 'API';
+}
+
 /** Steps of the message itself; a refused greeting or login comes before them. {@link allRefused} has the recipients. */
 const MESSAGE_COMMANDS: readonly unknown[] = ['MAIL FROM', 'DATA'];
 /** Below it, a reply says that the server cannot take an email now, as for a full disk, and nothing of this one. */
@@ -227,6 +232,7 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
         const result = await withTimeoutSignal(
           transport.sendMail(mailOptions), SEND_TIMEOUT_MS, 'SMTP sendMail', signal,
         ).catch((err: unknown) => {
+          if (isRefusedUnsent(err)) throw new UnsendableError('No email can be sent from the sender, or to any recipient, as the address is written, so nothing was sent');
           const refused = allRefused(err, unread);
           if (refused === null) throw refusedMail(err) ?? err;
           return refused;
