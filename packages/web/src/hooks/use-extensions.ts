@@ -7,7 +7,6 @@ export interface ExtensionInfo {
   readonly version: string;
   readonly type: string;
   readonly description: string;
-  readonly enabled: boolean;
   readonly capabilities: readonly string[];
 }
 
