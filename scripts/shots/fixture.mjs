@@ -676,8 +676,8 @@ export function route(pathname, search) {
   if (p === '/certificates') return [certificate, ca];
   if (p === '/certificates/cert1') return { ...certificate, certificatePem: '-----BEGIN CERTIFICATE-----\nMIIDexample\n-----END CERTIFICATE-----' };
   if (p === '/extensions') return [
-    { id: 'x1', name: 'HL7 v2 data type', version: '0.1.0', type: 'DATA_TYPE', description: 'Parse and serialize HL7 v2', enabled: true, capabilities: ['parse', 'serialize'] },
-    { id: 'x2', name: 'DICOM connector', version: '0.1.0', type: 'CONNECTOR', description: 'C-STORE SCP and SCU', enabled: true, capabilities: ['source', 'destination'] },
+    { id: 'x1', name: 'HL7 v2 data type', version: '0.1.0', type: 'DATA_TYPE', description: 'Parse and serialize HL7 v2', capabilities: ['parse', 'serialize'] },
+    { id: 'x2', name: 'DICOM connector', version: '0.1.0', type: 'CONNECTOR', description: 'C-STORE SCP and SCU', capabilities: ['source', 'destination'] },
   ];
   if (p === '/alerts/a1') return alertDetail;
   const otherAlert = alertsOnOtherThings.find((a) => p === `/alerts/${a.id}`);

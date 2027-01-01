@@ -399,38 +399,9 @@ Tabbed settings page (admin only).
 
 ### 11. Extensions
 
-Plugin management page (admin only).
+A read-only list of the built-in connectors and data types. There is no switch, because nothing would act on it (D-692), and no plugin loading.
 
-#### Layout
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│ Extensions                                                   │
-├─────────────────────────────────────────────────────────────┤
-│ Installed Extensions                                         │
-│ ┌──────────┬────────────┬──────────┬────────────┬──────────┐│
-│ │ Name     │ Version    │ Type     │ Status     │ Actions  ││
-│ │ FHIR R4  │ 1.2.0      │ Connector│ ● Enabled  │ [⋮]     ││
-│ │ ASTM     │ 0.9.1      │ Connector│ ○ Disabled │ [⋮]     ││
-│ │ LDAP Auth│ 1.0.0      │ Auth     │ ● Enabled  │ [⋮]     ││
-│ └──────────┴────────────┴──────────┴────────────┴──────────┘│
-├─────────────────────────────────────────────────────────────┤
-│ Extension Detail: FHIR R4                                    │
-│ ┌───────────────────────────────────────────────────────────┐│
-│ │ Author: galvanigraph-contrib      License: MIT               ││
-│ │ Description: FHIR R4 client connector for REST endpoints  ││
-│ │ Provides: connector (fhir-r4), data type (fhir-bundle)    ││
-│ │ Status: Enabled    [Disable]                               ││
-│ └───────────────────────────────────────────────────────────┘│
-└─────────────────────────────────────────────────────────────┘
-```
-
-#### Features
-
-- **Extension table** — DataGrid: name, version, type (connector/data-type/auth/transmission-mode), status (enabled/disabled), author
-- **Extension detail** — Bottom panel or side drawer showing: description, author, license, capabilities list (what connectors/types it provides), dependencies, configuration options
-- **Enable/disable toggle** — Per-extension. Requires engine restart notification (or hot-reload if supported)
-- **Capability summary** — At top: count of installed extensions by type (e.g., "3 Connectors, 1 Auth Provider, 2 Data Types")
+- **Table** — name, type (connector or data type), version, description, capabilities (source, destination, inbound, outbound)
 
 ---
 
