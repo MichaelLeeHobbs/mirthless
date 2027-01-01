@@ -209,8 +209,8 @@ export class RecoveryManager {
    * A source that had routed the message (TRANSFORMED) never reached its final
    * status because the server stopped first; give it one now, from the
    * destinations as they stand after recovery and from what had failed before
-   * the stop, so the message does not sit in the browser looking unfinished. A queued destination is the queue's from
-   * here on, as it is when the pipeline ends.
+   * the stop, so the message does not sit in the browser looking unfinished.
+   * A queued destination is the queue's from here on, as it is when the pipeline ends.
    */
   private async closeMessage(
     channelId: string,
