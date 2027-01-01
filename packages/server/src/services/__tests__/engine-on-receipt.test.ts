@@ -105,8 +105,8 @@ describe('a message that a crash left routed', () => {
     ms.isForItsNumber.mockResolvedValue(ok(true));
     ms.updateConnectorMessageStatus.mockImplementation(async (_id: string, _message: number, metaDataId: number, status: string) => { statuses.set(metaDataId, status); return ok(undefined); });
     ms.updateConnectorMessageStatus.mockResolvedValueOnce(failed('db down'));
-    ms.markProcessed.mockImplementation(async () => { waiting = []; return ok(undefined); });
-    ms.markProcessed.mockResolvedValueOnce(failed('db down'));
+    ms.finalizeMessage.mockImplementation(async (_id: string, _message: number, _server: string, status: string) => { statuses.set(0, status); waiting = []; return ok(undefined); });
+    ms.finalizeMessage.mockResolvedValueOnce(failed('db down'));
     await started();
 
     await vi.waitFor(() => { expect(waiting).toEqual([]); }, { timeout: 5_000 });

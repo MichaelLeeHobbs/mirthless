@@ -23,14 +23,12 @@ export interface RecoveryStore {
    */
   getUnprocessedMessages(channelId: string, afterMessageId: number, limit: number): Promise<Result<readonly UnprocessedMessage[]>>;
   getConnectorMessages(channelId: string, messageId: number): Promise<Result<readonly ConnectorMessageRecord[]>>;
+  /** For a message whose source has its final status. */
   markProcessed(channelId: string, messageId: number): Promise<Result<void>>;
   /** Why the message failed is stored with its source, as the pipeline does before it gives the source its ERROR. */
   hasSourceError(channelId: string, messageId: number): Promise<Result<boolean>>;
-  /**
-   * Give the source connector its final status, as the pipeline would have at the end of the message:
-   * ERROR when a destination, a postprocessor or the message itself failed, SENT otherwise.
-   */
-  finishSource(channelId: string, messageId: number, status: 'SENT' | 'ERROR'): Promise<Result<void>>;
+  /** The source's final status, its count and the processed mark: all of them or none. */
+  finalizeMessage(channelId: string, messageId: number, status: 'SENT' | 'ERROR'): Promise<Result<void>>;
   runsOf(channelId: string): RunCounter;
 }
 
@@ -146,7 +144,8 @@ export class RecoveryManager {
 
   /**
    * A message the crash hit before routing is run again from its raw content, and the
-   * pipeline finishes it. Otherwise each destination still RECEIVED is redispatched, and
+   * pipeline finishes it, but for one that had failed: its sender may know, and have sent it again.
+   * Otherwise each destination still RECEIVED is redispatched, and
    * the message is closed once every destination has an outcome. One that server stops interrupted
    * too often is not run: what is left of it ends in ERROR.
    */
@@ -160,6 +159,14 @@ export class RecoveryManager {
     if (connectors.length === 0) return { recovered: 0, errors: 0, skipped: 0, left: false };
     const unrouted = stoppedBeforeRouting(connectors);
     if (!unrouted && !connectors.some((c) => c.status === 'RECEIVED')) return this.finishRouted({ channelId, messageId, connectors }, stop);
+    if (unrouted) {
+      const failed = await this.store.hasSourceError(channelId, messageId);
+      if (!failed.ok) return { recovered: 0, errors: 1, skipped: 0, left: true };
+      if (failed.value) {
+        const closed = await this.store.finalizeMessage(channelId, messageId, 'ERROR');
+        return { recovered: 0, errors: 1, skipped: 0, left: !closed.ok };
+      }
+    }
 
     const runs = this.store.runsOf(channelId);
     const begun = await runs.count(messageId);
@@ -218,16 +225,12 @@ export class RecoveryManager {
     before: readonly ConnectorMessageRecord[],
   ): Promise<boolean> {
     const source = before.find((c) => c.metaDataId === 0);
-    if (source?.status === 'TRANSFORMED') {
-      const now = await this.store.getConnectorMessages(channelId, messageId);
-      if (!now.ok) return false;
-      const sourceError = await this.store.hasSourceError(channelId, messageId);
-      if (!sourceError.ok) return false;
-      const failed = sourceError.value || now.value.some((c) => c.metaDataId > 0 && c.status === 'ERROR');
-      const finished = await this.store.finishSource(channelId, messageId, failed ? 'ERROR' : 'SENT');
-      if (!finished.ok) return false;
-    }
-    const marked = await this.store.markProcessed(channelId, messageId);
-    return marked.ok;
+    if (source?.status !== 'TRANSFORMED') return (await this.store.markProcessed(channelId, messageId)).ok;
+    const now = await this.store.getConnectorMessages(channelId, messageId);
+    if (!now.ok) return false;
+    const sourceError = await this.store.hasSourceError(channelId, messageId);
+    if (!sourceError.ok) return false;
+    const failed = sourceError.value || now.value.some((c) => c.metaDataId > 0 && c.status === 'ERROR');
+    return (await this.store.finalizeMessage(channelId, messageId, failed ? 'ERROR' : 'SENT')).ok;
   }
 }

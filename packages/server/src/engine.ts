@@ -47,7 +47,6 @@ import {
   type LoadedAlert,
   isRefusedCall,
   RefusedCallError,
-  reportUnsaved,
   type DestinationResponse,
   type JobItem,
   type MessageOrigin,
@@ -116,9 +115,14 @@ import { compileChannel, dataTypeOptionsFor } from './lib/channel-program.js';
 import { destinationScriptRunner, runChannelScript, sentTypes, type ChannelMaps } from './lib/channel-scripts.js';
 import { reportedState, toHandOffOutcome, toSourceOutcome, type SourceDispatchOutcome } from './lib/message-outcome.js';
 
+interface ChannelStore extends MessageStore, ReceiptStore {
+  /** `MessageService.failUnrouted`, with the reason as the channel stores it. */
+  failUnrouted(channelId: string, messageId: number, serverId: string, reason: string): Promise<Result<void>>;
+}
+
 interface ChannelRecovery {
   readonly channel: ChannelDetail;
-  readonly store: MessageStore;
+  readonly store: ChannelStore;
   readonly runAgain: (message: ReceivedMessage, rawContent: string, sourceMap: Record<string, unknown>) => Promise<Result<unknown>>;
   readonly sendFn: SendToDestination;
   readonly destinations: readonly DestinationConfig[];
@@ -411,7 +415,7 @@ function storesPlainText(channel: Pick<ChannelDetail, 'encryptData' | 'messageSt
   return !channel.encryptData && shouldStoreContent(channel.messageStorageMode as MessageStorageMode, CONTENT_TYPE.RAW);
 }
 
-export function createMessageStoreAdapter(config?: StorageConfig): MessageStore & ReceiptStore {
+export function createMessageStoreAdapter(config?: StorageConfig): ChannelStore {
   const mode = config?.messageStorageMode ?? MESSAGE_STORAGE_MODE.DEVELOPMENT;
   const encrypt = config?.encryptData ?? false;
   const removesOnCompletion = Boolean(config?.removeContentOnCompletion) || Boolean(config?.removeAttachmentsOnCompletion);
@@ -523,6 +527,13 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
     },
     finalizeMessage: (channelId, messageId, serverId, status) =>
       MessageService.finalizeMessage(channelId, messageId, serverId, status),
+    failUnrouted: (channelId, messageId, serverId, reason) => {
+      if (!shouldStoreContent(mode, CONTENT_TYPE.PROCESSING_ERROR)) return MessageService.failUnrouted(channelId, messageId, serverId, null);
+      if (!encrypt) return MessageService.failUnrouted(channelId, messageId, serverId, { content: reason, isEncrypted: false });
+      const encrypted = encryptContent(reason);
+      if (!encrypted.ok) return Promise.resolve(fail<void>(encrypted.error));
+      return MessageService.failUnrouted(channelId, messageId, serverId, { content: encrypted.value, isEncrypted: true });
+    },
   };
 }
 
@@ -907,6 +918,7 @@ export class EngineManager {
       onError: raiseAlert,
       onStoreFailure: logStoreFailure,
       onReadFailure: logReadFailure,
+      onFailureAfterEnd: ({ error, ...message }) => { logger.error({ ...message, ...errorInfo(error) }, 'A message has ended, and what follows its end failed'); },
       scriptLog: serverScriptLog,
       onTiming: logger.level === 'debug' || logger.level === 'trace'
         ? (messageId, totalMs, stages) => {
@@ -1531,6 +1543,9 @@ export class EngineManager {
   /** `maxId` is for a recovery of the whole channel: the newest message it may take. */
   private recoveryManager(recovery: ChannelRecovery, maxId = 0): RecoveryManager {
     const { store, runAgain, runSignal } = recovery;
+    const notClosed = (messageId: number, error: Error): void => {
+      logger.error({ channelId: recovery.channel.id, messageId, ...errorInfo(error) }, 'How an unfinished message ended could not be saved, and it was left as it was');
+    };
     const recoveryStore: RecoveryStore = {
       getUnprocessedMessages: async (channelId, afterId, limit) => {
         const r = await MessageService.getUnprocessedMessages(channelId, { afterId, maxId }, limit);
@@ -1542,17 +1557,28 @@ export class EngineManager {
         if (!connectors.ok) logger.error({ channelId, messageId, ...errorInfo(connectors.error) }, 'The connectors of an unfinished message could not be read, and it was left as it was');
         return connectors;
       },
-      markProcessed: (channelId, messageId) => MessageService.markProcessed(channelId, messageId),
+      markProcessed: async (channelId, messageId) => {
+        const marked = await MessageService.markProcessed(channelId, messageId);
+        if (!marked.ok) notClosed(messageId, marked.error);
+        return marked;
+      },
       hasSourceError: async (channelId, messageId) => {
         const found = await MessageService.hasSourceError(channelId, messageId);
         if (!found.ok) logger.error({ channelId, messageId, ...errorInfo(found.error) }, 'Whether an unfinished message had failed could not be read, and it was left as it was');
         return found;
       },
-      finishSource: async (channelId, messageId, status) => {
-        const updated = await store.updateConnectorMessageStatus(channelId, messageId, 0, status);
-        if (!updated.ok) return updated;
+      finalizeMessage: async (channelId, messageId, status) => {
+        const ended = await MessageService.finalizeMessage(channelId, messageId, this.serverId, status);
+        if (!ended.ok) {
+          notClosed(messageId, ended.error);
+          return ended;
+        }
         messagesProcessedTotal.inc();
-        return store.incrementStats(channelId, 0, this.serverId, status === 'SENT' ? 'sent' : 'errored');
+        if (status === 'ERROR') {
+          recovery.countLaterFailure();
+          logger.info({ channelId, messageId }, 'Crash recovery closed a message that a server stop interrupted as ERROR');
+        }
+        return ended;
       },
       runsOf: (channelId) => this.recoveryRuns(channelId),
     };
@@ -1671,22 +1697,16 @@ export class EngineManager {
 
   private async giveUp({ channel, store, countLaterFailure }: ChannelRecovery, messageId: number, reason: string): Promise<Result<void>> {
     const channelId = channel.id;
-    const failed = await MessageService.failUnrouted(channelId, messageId);
+    const failed = await store.failUnrouted(channelId, messageId, this.serverId, reason);
     if (!failed.ok) return failed;
     countLaterFailure();
     messagesProcessedTotal.inc();
     logger.error({ channelId, messageId, reason }, 'Crash recovery did not run a message again and marked it ERROR');
-    const saved = (what: string, write: Promise<Result<unknown>>): Promise<void> =>
-      reportUnsaved([write], { channelId, messageId, metaDataId: 0, what }, logStoreFailure);
-    await Promise.all([
-      saved('why a message failed', store.storeContent(channelId, messageId, 0, CONTENT_TYPE.PROCESSING_ERROR, reason, 'TEXT')),
-      saved('the count of a failed message', store.incrementStats(channelId, 0, this.serverId, 'errored')),
-    ]);
     return OK_VOID;
   }
 
   private redispatcherFor(recovery: ChannelRecovery): DestinationRedispatcher {
-    const { channel, store, sendFn, destinations, variablesUsed, transformResponse, raiseAlert, countLaterFailure, runSignal, haltSignal, answers } = recovery;
+    const { channel, store, sendFn, destinations, variablesUsed, transformResponse, raiseAlert, runSignal, haltSignal, answers } = recovery;
     return new DestinationRedispatcher({
       answers,
       channelId: channel.id,
@@ -1701,7 +1721,6 @@ export class EngineManager {
       haltSignal,
       onError: raiseAlert,
       onFailed: (messageId, metaDataId, reason) => {
-        countLaterFailure();
         logger.error({ channelId: channel.id, messageId, metaDataId, ...(reason === null ? {} : { reason }) }, 'Crash recovery could not deliver a message and marked the destination ERROR');
       },
       onStoreFailure: logStoreFailure,

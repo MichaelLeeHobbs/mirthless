@@ -1701,6 +1701,28 @@ describe('MessageProcessor finishes a message that fails unexpectedly', () => {
   });
 });
 
+describe('MessageProcessor ends a message once, when what follows its end throws (#947)', () => {
+  const throws = { code: 'throw new Error("bad");' };
+  it.each<[string, Parameters<typeof makeConfig>[0], SendToDestination, object]>([
+    ['a source script failed', { scripts: { sourceTransformer: throws } }, makeSendFn(), { status: 'ERROR', errorStage: 'SOURCE' }],
+    ['the source filter refused it', { scripts: { sourceFilter: { code: 'return false;' } } }, makeSendFn(), { status: 'FILTERED' }],
+    ['a destination failed', {}, vi.fn().mockResolvedValue(ok({ status: 'ERROR', content: '', errorMessage: 'refused' })), { status: 'ERROR', errorStage: 'DESTINATION' }],
+    ['it was delivered', { scripts: { postprocessor: { code: "return 'thanks';" } } }, makeSendFn(), { status: 'SENT', response: 'thanks' }],
+  ])('and answers as it ended: %s', async (_when, config, sendFn, answer) => {
+    const store = { ...makeStore(), finalizeMessage: vi.fn().mockResolvedValue(ok(undefined)) };
+    const error = new Error('the log is gone');
+    const onFailureAfterEnd = vi.fn();
+    const onTiming = (): void => { throw error; };
+
+    const result = await new MessageProcessor(sandbox, store, sendFn, makeConfig({ responseSource: { kind: 'POSTPROCESSOR' }, ...config, onTiming, onFailureAfterEnd }), DEFAULT_EXECUTION_OPTIONS).processMessage(makeInput(), noDeadline());
+
+    expect(result.ok && result.value).toMatchObject({ messageId: 1, ...answer });
+    expect(store.finalizeMessage).toHaveBeenCalledOnce();
+    expect(vi.mocked(store.storeContent).mock.calls.filter((c) => c[4].includes('Unexpected error'))).toEqual([]);
+    expect(onFailureAfterEnd).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ messageId: 1, error }));
+  });
+});
+
 describe('MessageProcessor gives a message its final status no later than its processed mark (#947)', () => {
   const throws = { code: 'throw new Error("bad");' };
   const ends: ReadonlyArray<readonly [string, Parameters<typeof makeConfig>[0], SendToDestination, string, string]> = [
