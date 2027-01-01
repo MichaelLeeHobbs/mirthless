@@ -1385,6 +1385,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             }),
             '401': openApiErrorResponse('Not authenticated'),
             '403': openApiErrorResponse('Insufficient permissions'),
+            '409': openApiErrorResponse('A setting was changed since the revision sent. The message names it, and nothing was saved'),
           },
         },
       },
@@ -1423,6 +1424,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             '200': successResponse('Setting saved', { $ref: '#/components/schemas/Setting' }),
             '401': openApiErrorResponse('Not authenticated'),
             '403': openApiErrorResponse('Insufficient permissions'),
+            '409': openApiErrorResponse('A setting was changed since the revision sent. The message names it, and nothing was saved'),
           },
         },
         delete: {
@@ -1692,6 +1694,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             key: { type: 'string' },
             value: { type: 'string' },
             category: { type: 'string' },
+            revision: { type: 'integer', description: 'Raised by every change' },
           },
         },
         UpsertSetting: {
@@ -1704,6 +1707,7 @@ export function generateOpenAPISpec(): OpenAPISpec {
             type: { type: 'string', enum: ['string', 'number', 'boolean', 'json', 'password'], description: 'string for a new setting that has none' },
             description: { type: ['string', 'null'] },
             category: { type: 'string', description: 'general for a new setting that has none' },
+            revision: { type: 'integer', minimum: 0, description: 'The one the setting was read at, 0 when it was not stored. Left out, the value is written over whatever is stored' },
           },
         },
         HealthStatus: {

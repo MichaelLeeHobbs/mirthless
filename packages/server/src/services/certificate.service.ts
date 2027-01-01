@@ -8,7 +8,7 @@ import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { db, type DbTransaction } from '../lib/db.js';
 import { containsPattern } from '../lib/like.js';
 import { certificates } from '../db/schema/index.js';
-import { refuseForAlertEmail } from './settings.service.js';
+import { onCaReplaced } from './settings.service.js';
 
 function nameTaken(name: string): ServiceError {
   return new ServiceError('ALREADY_EXISTS', `Certificate "${name}" already exists`);
@@ -17,7 +17,7 @@ function nameTaken(name: string): ServiceError {
 /** Not by the fingerprint: it is of the first certificate of the text alone, and all of them are trusted. */
 async function refuseAnotherCaOfAlertEmail(tx: DbTransaction, id: string, pem: string): Promise<void> {
   const [stored] = await tx.select({ pem: certificates.certificatePem }).from(certificates).where(eq(certificates.id, id)).for('update');
-  if (stored?.pem.replaceAll(/\s/g, '') !== pem.replaceAll(/\s/g, '')) await refuseForAlertEmail(tx, id);
+  if (stored?.pem.replaceAll(/\s/g, '') !== pem.replaceAll(/\s/g, '')) await onCaReplaced(tx, id);
 }
 
 export interface CertificateSummary {

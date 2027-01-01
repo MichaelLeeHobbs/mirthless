@@ -17,7 +17,7 @@ const runNow = vi.hoisted(() => ({ mutate: vi.fn(), state: {} as unknown }));
 const schedule = vi.hoisted(() => ({ lastRunResult: null as unknown }));
 
 vi.mock('../../../hooks/use-pruner.js', () => ({
-  usePrunerStatus: () => ({ data: { enabled: false, cronExpression: '0 3 * * *', lastRunAt: null, lastRunResult: schedule.lastRunResult }, isLoading: false }),
+  usePrunerStatus: () => ({ data: { enabled: false, cronExpression: '0 3 * * *', revisions: { enabled: 1, cronExpression: 1 }, lastRunAt: null, lastRunResult: schedule.lastRunResult }, isLoading: false }),
   useUpdatePrunerSchedule: () => ({ mutate: vi.fn(), isPending: false, isError: false, isSuccess: false, error: null }),
   useRunPrunerNow: () => ({ mutate: runNow.mutate, ...(runNow.state as RunState) }),
 }));

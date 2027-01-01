@@ -41,6 +41,7 @@
 | 16 | Invalid value | Enter 70000 as the Port | The field says what is wrong, the bar says "Fix the highlighted value to save", and Save changes is disabled | |
 | 17 | Discard | Change a value → click Discard | The saved value is back, and the bar goes away | |
 | 18 | Value put back by hand | Change a value, then change it back to original | The bar goes away (if there are no other changes) | |
+| 18a | Two people change one setting *(automated: edit-revisions.itest.ts, unsaved-edits.test.tsx, settings.spec.ts)* | Open the page in two browsers, save another Server name in one, then type one and save in the other | The second save says that the setting was modified by another user. What was typed stays, with the value stored now below it, and saving again is refused until Use stored value or Discard is clicked | |
 | 19 | Leaving with changes | Change a value → open another page from the sidebar | A dialog asks whether to leave. Stay keeps the change | |
 
 ## Reading Without Changing

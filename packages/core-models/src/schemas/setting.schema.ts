@@ -18,6 +18,8 @@ export const upsertSettingSchema = z.object({
   type: z.enum(['string', 'number', 'boolean', 'json', 'password']).optional(),
   description: z.string().nullable().optional(),
   category: z.string().max(100).optional(),
+  /** The one the setting was read at, 0 when it was not stored. Left out, the value is written over whatever is stored (D-697). */
+  revision: z.number().int().min(0).optional(),
 });
 
 export type UpsertSettingInput = z.infer<typeof upsertSettingSchema>;

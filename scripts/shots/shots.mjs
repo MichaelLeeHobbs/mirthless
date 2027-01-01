@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { chromium } from '@playwright/test';
 // The built package, which `pnpm dev:web` already needs.
 import { PERMISSIONS } from '../../packages/core-models/dist/index.js';
-import { route, REPLAY, REPLAYED_MESSAGE, TEST_CASES_RUN, TRIED_TEST_CASE, TRIED_WITHOUT_ALL } from './fixture.mjs';
+import { route, settings, REPLAY, REPLAYED_MESSAGE, TEST_CASES_RUN, TRIED_TEST_CASE, TRIED_WITHOUT_ALL } from './fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -218,10 +218,20 @@ const PAGES = {
   'settings-single-sign-on': { url: '/settings', scrollTo: 'Single sign-on' },
   'single-sign-on-edit': { url: '/settings', click: 'Edit' },
   'single-sign-on-issuer': { url: '/settings', click: 'Edit', fill: { [REQUIRED('Issuer')]: 'https://id.hospital.example' } },
+  'settings-conflict': {
+    url: '/settings', scrollTo: 'General', click: [{ fill: 'Server name', with: 'GalvaniGraph (prod)' }, 'Save changes'],
+    refused: { status: 409, code: 'CONFLICT', message: 'Setting "general.server_name" has been modified by another user' },
+    getsAfter: { '/settings': settings.map((s) => (s.key === 'general.server_name' ? { ...s, value: 'GalvaniGraph (test lab)', revision: 2 } : s)) },
+  },
   'settings-edited': { url: '/settings', fill: { 'Server name': 'GalvaniGraph (prod)', Port: '70000' } },
   system: '/system',
   'system-logs': '/system/logs',
   'system-pruner': '/system/pruner',
+  'system-pruner-conflict': {
+    url: '/system/pruner', click: [{ fill: 'Cron Expression', with: '0 1 * * *' }, 'Save Schedule'],
+    refused: { status: 409, code: 'CONFLICT', message: 'Setting "pruner.cron_expression" has been modified by another user' },
+    getsAfter: { '/admin/prune/schedule': { enabled: true, cronExpression: '0 4 * * *', revisions: { enabled: 1, cronExpression: 2 }, lastRunAt: null, lastRunResult: null } },
+  },
   'system-pruner-deployer': { url: '/system/pruner', user: { permissions: ['system:info'], grants: [{ permission: 'system:info', scope: 'all' }] } },
   'system-pruner-failed': { url: '/system/pruner', fail: '/admin/prune/schedule' },
   'system-pruner-purge': { url: '/system/pruner', click: 'Delete messages' },
@@ -307,7 +317,7 @@ async function launch() {
 }
 
 async function shoot(browser, name, target, variantName) {
-  const { url, keys, type, click, fill, scrollTo, user, fail, failText, posts, refused, gets } = typeof target === 'string' ? { url: target } : target;
+  const { url, keys, type, click, fill, scrollTo, user, fail, failText, posts, refused, gets, getsAfter } = typeof target === 'string' ? { url: target } : target;
   const auth = user ? { ...AUTH, user: { ...AUTH.user, ...user } } : AUTH;
   const v = VARIANTS[variantName];
   const context = await browser.newContext({
@@ -315,6 +325,7 @@ async function shoot(browser, name, target, variantName) {
   });
   const page = await context.newPage();
   const problems = [];
+  let changed = false;
   page.on('pageerror', (e) => problems.push(`EXC ${e.message.slice(0, 200)}`));
   // The realtime socket has no fake server, so its connection errors are expected noise.
   page.on('console', (m) => {
@@ -328,9 +339,10 @@ async function shoot(browser, name, target, variantName) {
   await page.route('**/api/v1/**', async (r) => {
     const u = new URL(r.request().url());
     if (fail && u.pathname.endsWith(fail)) return r.fulfill({ status: 500, json: { success: false, error: { code: 'INTERNAL', message: 'Internal server error' } } });
+    if (r.request().method() !== 'GET') changed = true;
     if (refused && r.request().method() !== 'GET') return r.fulfill({ status: refused.status, json: { success: false, error: { code: refused.code, message: refused.message } } });
     if (r.request().method() !== 'GET') return r.fulfill({ json: { success: true, data: (typeof posts === 'function' ? posts(u.pathname) : posts) ?? null } });
-    const given = Object.entries(gets ?? {}).find(([end]) => u.pathname.endsWith(end));
+    const given = Object.entries((changed ? getsAfter : undefined) ?? gets ?? {}).find(([end]) => u.pathname.endsWith(end));
     const data = given ? given[1] : route(u.pathname, u.search);
     return r.fulfill({ json: { success: true, data: data === undefined ? [] : data } });
   });
@@ -347,6 +359,10 @@ async function shoot(browser, name, target, variantName) {
     if (step.upload) {
       await page.locator('input[type="file"]').setInputFiles({ name: step.upload, mimeType: 'application/json', buffer: Buffer.from(step.text ?? '{"channels":[{},{},{}]}') });
       await page.waitForTimeout(200);
+      continue;
+    }
+    if (step.fill) {
+      await page.getByLabel(step.fill, { exact: true }).fill(step.with);
       continue;
     }
     if (step.wait) {

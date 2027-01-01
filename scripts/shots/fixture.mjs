@@ -429,7 +429,7 @@ const auditRows = [
   id: 500 - i, occurredAt: ago(i * 7), action, outcome, userId, channelId: null, ipAddress: '10.0.4.12', attributes,
 }));
 
-const settings = [
+export const settings = [
   ['s1', 'general.server_name', 'GalvaniGraph (staging)', 'string', 'Display name for this server instance', 'general'],
   ['s2', 'general.default_admin_address', 'integration-team@hospital.example', 'string', null, 'general'],
   ['s3', 'smtp.host', 'smtp.hospital.example', 'string', 'SMTP server hostname', 'smtp'],
@@ -446,7 +446,7 @@ const settings = [
   ['s12', 'audit.retention_years', '6', 'number', null, 'audit'],
   ['s14', 'logging.script_output', 'false', 'boolean', null, 'logging'],
   ['s15', 'alerts.queue_check_seconds', '30', 'number', null, 'alerts'],
-].map(([id, key, value, type, description, category]) => ({ id, key, value, type, description, category, createdAt: ago(90000), updatedAt: ago(500) }));
+].map(([id, key, value, type, description, category]) => ({ id, key, value, revision: 1, type, description, category, createdAt: ago(90000), updatedAt: ago(500) }));
 
 const deletedChannels = [
   ['7f3c1a52-0c1d-4c3e-9a55-2f6f2a9f1a01', 'ADT Inbound - Cerner (retired)', 182_344, 12, 20_000, 900, 30],
@@ -639,7 +639,7 @@ export function route(pathname, search) {
   if (p === '/system') return systemInfo;
   if (p === '/admin/prune/deleted-channels') return deletedChannels;
   if (p === '/system/logs') return { entries: logs, total: logs.length };
-  if (p === '/admin/prune/schedule') return { enabled: true, cronExpression: '0 2 * * *', lastRunAt: ago(720), lastRunResult: { channelsPruned: 4, totalDeleted: 18230, failed: false, failedChannelIds: [], completedAt: ago(715) } };
+  if (p === '/admin/prune/schedule') return { enabled: true, cronExpression: '0 2 * * *', revisions: { enabled: 1, cronExpression: 1 }, lastRunAt: ago(720), lastRunResult: { channelsPruned: 4, totalDeleted: 18230, failed: false, failedChannelIds: [], completedAt: ago(715) } };
   if (p === '/code-templates/libraries') return libraries;
   if (p === '/code-templates') return templates;
   if (p === '/global-scripts') {

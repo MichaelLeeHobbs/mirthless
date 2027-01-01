@@ -1,10 +1,11 @@
 import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { idSchema, isQueueCheckSeconds, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, type UpsertSettingInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
 import logger from '../lib/logger.js';
+import { NEVER_SAVED_REVISION } from '../lib/never-saved-revision.js';
 import { SCRIPT_LOG_SETTING, setScriptLogging } from '../lib/script-log.js';
 import { REDACTED, redactSettingValue } from '../lib/secret-redaction.js';
 import { db, type DbTransaction } from '../lib/db.js';
@@ -18,6 +19,7 @@ export interface SettingDetail {
   readonly type: string;
   readonly description: string | null;
   readonly category: string | null;
+  readonly revision: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -30,6 +32,7 @@ function toDetail(row: typeof systemSettings.$inferSelect): SettingDetail {
     type: row.type,
     description: row.description ?? null,
     category: row.category ?? null,
+    revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -46,46 +49,58 @@ const SMTP_CA = 'smtp.ca_cert_id';
 const SMTP_SERVER: readonly string[] = ['smtp.host', SMTP_CA];
 const SMTP_PASSWORD = 'smtp.auth_pass';
 
+const nextRevision = (): SQL => sql`${systemSettings.revision} + 1`;
+
 /**
- * One at a time, taken before either row: a host row that does not exist cannot be locked, so
- * a host saved beside a password being saved would keep it (D-332).
+ * One change of settings at a time, taken before any row: a setting that does not exist cannot be locked, so two first
+ * saves could both pass the check of their revision (D-697), and a host saved beside a password being saved would keep it (D-332).
  */
-async function lockSmtp(tx: DbTransaction, keys: readonly string[]): Promise<void> {
-  if (!keys.some((key) => key === SMTP_PASSWORD || SMTP_SERVER.includes(key))) return;
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('settings.smtp_password'))`);
+async function lockSettings(tx: DbTransaction): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('settings'))`);
 }
 
-/** True when there was one. */
-async function clearPassword(tx: DbTransaction): Promise<boolean> {
-  const cleared = await tx.update(systemSettings).set({ value: '', updatedAt: new Date() })
-    .where(and(eq(systemSettings.key, SMTP_PASSWORD), ne(systemSettings.value, '')))
-    .returning({ id: systemSettings.id });
-  return cleared.length > 0;
+/** Under the lock, so that no other save comes between this and the write. */
+async function refuseOutdated(tx: DbTransaction, inputs: readonly UpsertSettingInput[]): Promise<void> {
+  const read = inputs.filter(({ revision }) => revision !== undefined);
+  if (read.length === 0) return;
+  const rows = await tx.select({ key: systemSettings.key, revision: systemSettings.revision }).from(systemSettings).where(inArray(systemSettings.key, read.map(({ key }) => key)));
+  const stored = new Map(rows.map((row) => [row.key, row.revision]));
+  const outdated = new Set(read.filter(({ key, revision }) => revision !== (stored.get(key) ?? NEVER_SAVED_REVISION)).map(({ key }) => `"${key}"`));
+  if (outdated.size === 0) return;
+  throw new ServiceError('CONFLICT', `${outdated.size === 1 ? 'Setting' : 'Settings'} ${[...outdated].join(', ')} ${outdated.size === 1 ? 'has' : 'have'} been modified by another user`);
+}
+
+/** A change of the mail server raises the password's revision, also when none is stored (D-697). */
+async function clearPassword(tx: DbTransaction): Promise<void> {
+  await tx.update(systemSettings).set({ value: '', revision: nextRevision(), updatedAt: new Date() }).where(eq(systemSettings.key, SMTP_PASSWORD));
 }
 
 /**
  * The password was typed for the server that was there: kept, a settings writer who never sees it
  * could have it sent to a server of theirs (D-332). A save that sets the password too keeps that one.
+ * True when there was one to clear.
  */
 async function clearPasswordOfChangedServer(tx: DbTransaction, inputs: readonly Pick<UpsertSettingInput, 'key' | 'value'>[]): Promise<boolean> {
   const server = inputs.filter(({ key }) => SMTP_SERVER.includes(key));
   if (server.length === 0 || inputs.some((i) => i.key === SMTP_PASSWORD)) return false;
-  const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [...SMTP_SERVER]));
+  const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [...SMTP_SERVER, SMTP_PASSWORD]));
   const stored = new Map(rows.map((row) => [row.key, row.value]));
   if (server.every(({ key, value }) => (value ?? '') === (stored.get(key) ?? ''))) return false;
-  return clearPassword(tx);
+  await clearPassword(tx);
+  return Boolean(stored.get(SMTP_PASSWORD));
 }
 
 /**
  * For a change of a stored certificate: another one under the id that the setting names changes who may vouch for the
- * mail server, and leaves the setting as it is (D-598). Refused and not cleared, or a renewed CA would end alert email
- * without a word.
+ * mail server, and leaves the setting as it is (D-598). Refused while a password is stored and not cleared, or a renewed
+ * CA would end alert email without a word.
  */
-export async function refuseForAlertEmail(tx: DbTransaction, certificateId: string): Promise<void> {
-  await lockSmtp(tx, [SMTP_CA]);
+export async function onCaReplaced(tx: DbTransaction, certificateId: string): Promise<void> {
+  await lockSettings(tx);
   const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [SMTP_CA, SMTP_PASSWORD]));
   const stored = new Map(rows.map((row) => [row.key, row.value]));
-  if (!stored.get(SMTP_PASSWORD) || stored.get(SMTP_CA)?.toLowerCase() !== certificateId.toLowerCase()) return;
+  if (stored.get(SMTP_CA)?.toLowerCase() !== certificateId.toLowerCase()) return;
+  if (!stored.get(SMTP_PASSWORD)) return clearPassword(tx);
   throw new ServiceError('CONFLICT', 'Alert email signs in to the mail server that this CA vouches for. Add the new CA as a certificate of its own, then pick it as Trust CA on the Settings page and type the password again');
 }
 
@@ -95,7 +110,7 @@ async function upsertRow(tx: DbTransaction, input: UpsertSettingInput): Promise<
   const [row] = await tx
     .insert(systemSettings)
     .values({ key, value, type, description, category })
-    .onConflictDoUpdate({ target: systemSettings.key, set: { value, type, description, category, updatedAt: new Date() } })
+    .onConflictDoUpdate({ target: systemSettings.key, set: { value, type, description, category, revision: nextRevision(), updatedAt: new Date() } })
     .returning();
   return toDetail(row!);
 }
@@ -124,7 +139,8 @@ async function saveAll(inputs: readonly UpsertSettingInput[]): Promise<{ readonl
   refuseBadCa(inputs);
   const keys = inputs.map((i) => i.key);
   const { value, schedule } = await changeSettings(keys, async (tx) => {
-    await lockSmtp(tx, keys);
+    await lockSettings(tx);
+    await refuseOutdated(tx, inputs);
     const cleared = await clearPasswordOfChangedServer(tx, inputs);
     const detail: SettingDetail[] = [];
     for (const input of inputs) detail.push(await upsertRow(tx, input));
@@ -203,6 +219,7 @@ export class SettingsService {
     await applying;
   }
 
+  /** CONFLICT, and nothing saved, when it was changed since the revision it names. */
   static async upsert(input: UpsertSettingInput, context?: AuditContext): Promise<Result<SettingDetail>> {
     return tryCatch(async () => {
       const { detail, cleared, schedule } = await saveAll([input]);
@@ -212,6 +229,7 @@ export class SettingsService {
     });
   }
 
+  /** All or none: CONFLICT when one of them was changed since the revision it names. */
   static async bulkUpsert(inputs: readonly UpsertSettingInput[], context?: AuditContext): Promise<Result<readonly SettingDetail[]>> {
     return tryCatch(async () => {
       const { detail, cleared, schedule } = await saveAll(inputs);
@@ -233,7 +251,7 @@ export class SettingsService {
       }
 
       const { value: cleared, schedule } = await changeSettings([key], async (tx) => {
-        await lockSmtp(tx, [key]);
+        await lockSettings(tx);
         const clears = await clearPasswordOfChangedServer(tx, [{ key, value: '' }]);
         await tx.delete(systemSettings).where(eq(systemSettings.key, key));
         return clears;

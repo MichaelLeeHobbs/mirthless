@@ -9,11 +9,16 @@ const SETTING_KEYS = {
 } as const;
 
 /** What was saved is shown until the settings are read again, which can fail. */
-export function showSavedSettings(queryClient: QueryClient, saved: ReadonlyArray<Pick<SettingDetail, 'key' | 'value'>>): void {
+export function showSavedSettings(queryClient: QueryClient, saved: ReadonlyArray<Pick<SettingDetail, 'key' | 'value' | 'revision'>>): void {
   const byKey = new Map(saved.map((s) => [s.key, s]));
   queryClient.setQueriesData<readonly SettingDetail[]>({ queryKey: [...SETTING_KEYS.all, 'list'] }, (list) => (
     list?.map((s) => ({ ...s, ...byKey.get(s.key) }))
   ));
+}
+
+/** After a conflict the page shows the value that came between, beside what was typed. */
+export function readSettingsAgain(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: SETTING_KEYS.all });
 }
 
 export function useSettings(
@@ -72,6 +77,7 @@ export function useBulkUpsertSettings(): ReturnType<typeof useMutation<readonly 
       showSavedSettings(queryClient, saved);
       await queryClient.invalidateQueries({ queryKey: SETTING_KEYS.all });
     },
+    onError: () => { readSettingsAgain(queryClient); },
   });
 }
 
