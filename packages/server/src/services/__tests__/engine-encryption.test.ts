@@ -271,7 +271,7 @@ describe('message store adapter — text with U+0000, which Postgres refuses (#4
   const adapter = (encryptData: boolean): ReturnType<typeof createMessageStoreAdapter> => createMessageStoreAdapter({
     messageStorageMode: 'DEVELOPMENT', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData,
   });
-  const storedText = (): string => mockStoreContent.mock.calls[0]![4] as string;
+  const contentWritten = (): string => mockStoreContent.mock.calls[0]![4] as string;
 
   it.each([
     ['a response', CONTENT_TYPE.RESPONSE],
@@ -282,7 +282,7 @@ describe('message store adapter — text with U+0000, which Postgres refuses (#4
     const stored = await adapter(false).storeContent('ch1', 7, 2, contentType, ANSWER, 'TEXT');
 
     expect(stored.ok).toBe(true);
-    expect(storedText()).toBe('MSA|AA|MRN-8675309\u2400\u2400end');
+    expect(contentWritten()).toBe('MSA|AA|MRN-8675309\u2400\u2400end');
     expect(mockWarn).toHaveBeenCalledExactlyOnceWith({ channelId: 'ch1', messageId: 7, metaDataId: 2, contentType }, expect.stringContaining('U+0000'));
     expect(JSON.stringify(mockWarn.mock.calls)).not.toContain('8675309');
   });
@@ -293,7 +293,7 @@ describe('message store adapter — text with U+0000, which Postgres refuses (#4
   ])('is not changed in %s, which can be sent or run again', async (_what, contentType) => {
     await adapter(false).storeContent('ch1', 7, 2, contentType, ANSWER, 'TEXT');
 
-    expect(storedText()).toBe(ANSWER);
+    expect(contentWritten()).toBe(ANSWER);
     expect(mockWarn).not.toHaveBeenCalled();
   });
 
@@ -308,14 +308,14 @@ describe('message store adapter — text with U+0000, which Postgres refuses (#4
   it('is kept exactly when the channel encrypts its content', async () => {
     await adapter(true).storeContent('ch1', 7, 2, CONTENT_TYPE.RESPONSE, ANSWER, 'TEXT');
 
-    expect(decryptContent(storedText())).toMatchObject({ ok: true, value: ANSWER });
+    expect(decryptContent(contentWritten())).toMatchObject({ ok: true, value: ANSWER });
     expect(mockWarn).not.toHaveBeenCalled();
   });
 
   it('leaves other text as it is, U+2400 included, without a log line', async () => {
     await adapter(false).storeContent('ch1', 7, 2, CONTENT_TYPE.RESPONSE, 'MSA|AA|1\r\u2400', 'TEXT');
 
-    expect(storedText()).toBe('MSA|AA|1\r\u2400');
+    expect(contentWritten()).toBe('MSA|AA|1\r\u2400');
     expect(mockWarn).not.toHaveBeenCalled();
   });
 
