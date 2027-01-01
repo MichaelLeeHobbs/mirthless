@@ -1,6 +1,5 @@
 import { Router, type IRouter } from 'express';
 import { z } from 'zod';
-import { setExtensionEnabledSchema } from '@galvanigraph/core-models';
 import { ExtensionController } from '../controllers/extension.controller.js';
 import { requirePermission } from '../middleware/permission.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
@@ -20,13 +19,6 @@ router.get(
   requirePermission('settings:read'),
   validate({ params: idParam }),
   ExtensionController.getById,
-);
-
-router.patch(
-  '/:id/enabled',
-  requirePermission('settings:write'),
-  validate({ params: idParam, body: setExtensionEnabledSchema }),
-  ExtensionController.setEnabled,
 );
 
 export default router;

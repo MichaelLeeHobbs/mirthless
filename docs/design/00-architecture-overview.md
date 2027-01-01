@@ -305,7 +305,7 @@ Connect has 15 API servlets with ~120 endpoints. We consolidate into Express rou
 | `/api/v1/config` | server settings, global scripts, tags, dependencies | Server configuration |
 | `/api/v1/events` | search, export | Audit log |
 | `/api/v1/system` | info, stats, health | System monitoring |
-| `/api/v1/extensions` | list, enable/disable | Plugin management |
+| `/api/v1/extensions` | list, get | Catalog of the built-in connectors and data types (D-692) |
 
 ### Auth Model (From Scratch)
 
