@@ -19,7 +19,7 @@ export function messageConditions(channelId: string, filter: MessageFilter): SQL
     conditions.push(sql`${messages.id} IN (
       SELECT mc.message_id FROM ${messageContent} mc
       WHERE mc.channel_id = ${channelId} AND mc.content_type NOT IN (${CONTENT_TYPE.SCRIPT_LOG}, ${CONTENT_TYPE.HAND_OFF})
-        AND mc.content ILIKE ${containsPattern(filter.contentSearch)})`);
+        AND NOT mc.is_encrypted AND mc.content ILIKE ${containsPattern(filter.contentSearch)})`);
   }
   if (filter.metaDataColumn !== undefined) {
     const match = filter.metaDataValue === undefined

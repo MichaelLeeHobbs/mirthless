@@ -478,6 +478,7 @@ const [slot] = await dbQuery('ris-schedule',
 - A write returns `[{ insertId }]` when it made a new id, and otherwise `[]`. A `CALL` returns the rows of its first result.
 - Without TLS, MySQL 8 needs its public key in the data source to log in after it restarts
   ([connector reference](connector-reference.md#database-security)).
+- On MariaDB the login can be one with `mysql_native_password` or `ed25519`.
 
 On SQL Server:
 

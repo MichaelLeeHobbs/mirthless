@@ -6,11 +6,10 @@ import { sql } from 'drizzle-orm';
 import { CONTENT_TYPE, MESSAGE_EXPORT_CONTENT_MAX_MB, type MessageExportQuery } from '@galvanigraph/core-models';
 import { plural } from '@galvanigraph/core-util';
 import { db, type DbTransaction } from '../lib/db.js';
-import { decryptIfEncrypted } from '../lib/content-crypto.js';
+import { storedText } from '../lib/content-crypto.js';
 import { escapeCsvField } from '../lib/csv.js';
 import { findFirstLimit, matchedMessages, messageConditions } from '../lib/message-filter.js';
 import { ServiceError } from '../lib/service-error.js';
-import { attachmentText } from './attachment.service.js';
 
 export interface ExportedAttachment {
   readonly id: string;
@@ -81,19 +80,25 @@ async function refuseTooLarge(tx: DbTransaction, channelId: string, ids: readonl
   throw new ServiceError('INVALID_INPUT', `The content of ${plural(ids.length, 'message')} takes ${String(Math.ceil(size))} MB, and an export holds at most ${String(MESSAGE_EXPORT_CONTENT_MAX_MB)} MB of it. ${advice}`);
 }
 
+/** One message that cannot be read stops the export, which says which one: a file that left it out would be taken for complete. */
+function textOf(messageId: number, row: { readonly content: string | null; readonly is_encrypted: boolean }): string {
+  const text = tryCatch(() => storedText({ content: row.content, isEncrypted: row.is_encrypted }) ?? '');
+  if (text.ok) return text.value;
+  throw new ServiceError('INTERNAL', `Nothing was exported: what is stored encrypted of message ${String(messageId)} cannot be decrypted. The server may have no CONTENT_ENCRYPTION_KEY, or another one than when it was stored. Narrow the filters to leave this message out, or export without content.`, undefined, { cause: text.error });
+}
+
 async function loadRawContent(tx: DbTransaction, channelId: string, ids: readonly number[]): Promise<Map<number, string>> {
   const idParams = ids.map((id) => sql`${id}`);
-  const rows = await tx.execute<{ message_id: number; content: string | null }>(sql`
-    SELECT message_id, content
+  const rows = await tx.execute<{ message_id: number; content: string | null; is_encrypted: boolean }>(sql`
+    SELECT message_id, content, is_encrypted
     FROM message_content
     WHERE channel_id = ${channelId} AND meta_data_id = 0 AND content_type = ${CONTENT_TYPE.RAW}
       AND message_id IN (${sql.join(idParams, sql`, `)})
   `);
   const map = new Map<number, string>();
   for (const row of rows.rows) {
-    const decrypted = decryptIfEncrypted(row.content ?? null);
-    if (!decrypted.ok) throw decrypted.error;
-    map.set(Number(row.message_id), decrypted.value ?? '');
+    const id = Number(row.message_id);
+    map.set(id, textOf(id, row));
   }
   return map;
 }
@@ -108,11 +113,8 @@ async function loadAttachments(tx: DbTransaction, channelId: string, ids: readon
   `);
   const map = new Map<number, ExportedAttachment[]>();
   for (const row of rows) {
-    const attachment = {
-      id: row.id, mimeType: row.mime_type, size: row.attachment_size,
-      content: attachmentText({ content: row.content, isEncrypted: row.is_encrypted }),
-    };
     const id = Number(row.message_id);
+    const attachment = { id: row.id, mimeType: row.mime_type, size: row.attachment_size, content: textOf(id, row) };
     const ofMessage = map.get(id);
     if (ofMessage) ofMessage.push(attachment);
     else map.set(id, [attachment]);

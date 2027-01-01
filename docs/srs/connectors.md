@@ -93,7 +93,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-CFG-01 | Test Connection shall, for every connector type and direction that has an outside partner or folder, connect with the address, credentials, TLS settings and configuration map references a deploy would use, and shall within 10 seconds report success with the time taken or the reason it failed. | P2 | Test | Proposed |
 | CONN-CFG-02 | Test Connection shall send no message, take, change or remove no message, file or row at the partner, and create nothing there. | P1 | Test | Proposed |
 
-- CONN-CFG-01: source: D-127, D-262, D-277; #133 (configurations that pass Test Connection and fail later). Today the TCP/MLLP, DICOM and email tests open a TCP connection only (`packages/server/src/services/connection-test.service.ts`), and references are not resolved (D-276).
+- CONN-CFG-01: source: D-127, D-262, D-277; #133 (configurations that pass Test Connection and fail later). Today the TCP/MLLP, DICOM and email tests open a TCP connection only (`packages/server/src/services/connection-test.service.ts`), and references are not resolved (D-276). A test does not pass where the address or the TLS makes every send fail (D-694).
 - CONN-CFG-02: source: D-127 and docs/user/connector-reference.md "AMQP: what it does" (nothing is declared at the broker); `packages/server/src/services/connection-test.service.ts`. No source states it as a rule; it is what the testers do.
 
 ## TCP/MLLP (TCP)
@@ -214,6 +214,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-DB-10 | When the text of a Database source's query shows that it only reads, the database has not refused to run it read-only, and its rows are not marked by one statement per poll, a poll shall process at most 1,000 rows and shall read no more than that, or than the query's own limit on MySQL and MariaDB, except to look for a row that it could not mark. | P1 | Test | Proposed |
 | CONN-DB-11 | When the text of a Database source's query does not show that it only reads, or the database has refused to run it read-only, a poll shall send every row the query returns, also when the channel is stopped meanwhile. | P1 | Test | Proposed |
 | CONN-DB-12 | On PostgreSQL, MySQL and MariaDB, a statement shall find nothing that an earlier transaction set for its session, but for what a trigger, a view, a column default or the like set and, on MySQL and MariaDB, a role that a procedure chose, and a statement outside a transaction of the system that begins one and does not end it shall fail with an error that says its writes in it are undone. | P1 | Test | Proposed |
+| CONN-DB-13 | The Database source and destination and a data source shall log in to MariaDB as a user whose plugin is `mysql_native_password` or `ed25519`, over TLS and without it. | P1 | Test | Proposed |
 
 - CONN-DB-01: source: docs/user/capabilities.md "Read and write PostgreSQL", "Read and write MySQL/MariaDB"; D-182 (JSON only), D-259. SQL Server and Oracle are CONN-NEW-05 (built, D-588) and CONN-NEW-06.
 - CONN-DB-02: source: D-259 ("MySQL values stay exact"), D-208 (values are never converted because of what they look like), D-182 (the same row shape for every vendor). PostgreSQL columns go through the driver's default conversion (`packages/connectors/src/database/connection-pool.ts`), which reads a date in the server's time zone.
@@ -227,6 +228,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-DB-10: source: D-563, #780; the limit of 1,000 rows is D-216's. A source that marks all its rows with one statement per poll (CONN-DB-09) has no such bound on MySQL and MariaDB (D-518).
 - CONN-DB-11: source: D-563, #780. A function which writes and is called only by a view, an operator or a cast is not noticed by a source that marks each row. A halt, and a server that shuts down with more than 30 seconds of rows left, cannot undo a statement that is committed: docs/user/connector-reference.md "DATABASE limits".
 - CONN-DB-12: source: D-660, #846 for MySQL and MariaDB; D-662, #900 for PostgreSQL.
+- CONN-DB-13: source: D-698, #948. MariaDB's other plugins (PAM, GSSAPI, `parsec`) are not built.
 
 ## JavaScript (JS)
 
@@ -254,7 +256,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-SMTP-02 | The SMTP destination shall send no email whose sender is not exactly one address, and shall record such a send as an error that is not retried. | P1 | Test | Proposed |
 
 - CONN-SMTP-01: source: `packages/connectors/src/smtp/smtp-dispatcher.ts` (an error when every recipient is refused; SENT with a count when some are), so the all-refused half is from code only; interfaces/connector.md CPI-DST-02 (a part refused is an error). CONN-DST-09 keeps it from being sent again. D-398: the addresses go into the response, not the error text, which also reaches alerts and the log; this narrows CPI-DST-02 for recipients. D-595: a recipient that cannot be read as an address counts as refused (#822).
-- CONN-SMTP-02: source: #869, D-597.
+- CONN-SMTP-02: source: #869, D-597; D-693 (a name that needs quotes gets them).
 
 ## Email (EML)
 
@@ -263,10 +265,12 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-EML-01 | The Email source shall make one message of each unread email in its IMAP folder that its subject filter lets through, and then mark it read, delete it or move it as set; when that action fails it shall retry only the action, also after a restart. | P1 | Test | Proposed |
 | CONN-EML-02 | The Email source shall store the email byte for byte as the mail server holds it, attachments included, and shall report with the message how many attachments it has. | P2 | Test | Proposed |
 | CONN-EML-03 | When an unread email cannot be read, the Email source shall leave it unread in its folder, report it in the log and raise an alert, shall still make messages of the other unread emails, and shall try it again at later polls. | P1 | Test | Proposed |
+| CONN-EML-04 | The Email source shall report with each message the first address of the email's From field and of its To field, also beside a name that lacks its quotes, or what stands in the angle brackets when that is no address, and shall report none when the field is missing, begins with a group, or has a first entry that holds neither or may mean more than one. | P2 | Test | Proposed |
 
 - CONN-EML-01: source: docs/user/connector-reference.md "EMAIL: what it does"; D-195, D-430. A mailbox that refuses custom keywords can have an email delivered twice after a restart; that is logged.
 - CONN-EML-02: source: #369 (what the content should be is undecided); docs/user/capabilities.md "Read email over IMAP". No byte is replaced: the stored content and `charset` in the source map give the email's bytes back (D-388), so `DELETE` removes a recorded email whatever its charset (D-700).
 - CONN-EML-03: source: D-412.
+- CONN-EML-04: source: docs/user/connector-reference.md "EMAIL: what it does"; D-693.
 
 ## FHIR (FHIR)
 

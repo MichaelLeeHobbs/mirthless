@@ -206,6 +206,16 @@ describe('CONN-SMTP-02: the sender of an SMTP destination (#869)', () => {
     expect(mailServer.taken[0]?.sender).toBe('lab@example.com');
     expect(mailServer.taken[0]?.data).toMatch(/^From: The Lab <lab@example.com>$/m);
   });
+
+  it('may have a name with an @ in it, which gets its quotes', async () => {
+    mailServer = await startRefusingSmtpServer();
+
+    const channel = await deployMail('smtpsender06', 'ward@example.com', 'NEVER', '', 'Lab @ Night <lab@example.com>');
+
+    expect(statusOf(channel)).toBe('SENT');
+    expect(mailServer.taken[0]?.sender).toBe('lab@example.com');
+    expect(mailServer.taken[0]?.data).toMatch(/^From: "Lab @ Night" <lab@example.com>$/m);
+  });
 });
 
 describe('CPI-DST-22: an SMTP destination whose mail server refuses the email itself (#768)', () => {

@@ -149,7 +149,7 @@ After deploying a TCP/MLLP or HTTPS listener with TLS, check from another machin
 
 Nothing else of a message is encrypted, on any channel. That leaves readable, among other things, the values of custom metadata columns, the correlation id, times, statuses, and an attachment's id, type and size. What scripts keep outside the message (collections, the global map) and the search terms in the audit log are readable too, and DICOM images are plain files on the server's disk. So encrypt the volumes of the database and of those files as well.
 
-There is one key and no way to change it: with another key, or without it, what is stored encrypted cannot be read. Keep a copy apart from the database backups.
+There is one key and no way to change it: with another key, or without it, what is stored encrypted cannot be read. An export with content that meets such a message gives no file, and names the message (D-696). Keep a copy apart from the database backups.
 
 ---
 

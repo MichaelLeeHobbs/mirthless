@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { MessageFilter } from '@galvanigraph/core-models';
-import { findFirstLimit, matchedMessages } from '../message-filter.js';
+import { findFirstLimit, matchedMessages, messageConditions } from '../message-filter.js';
 
 const limitOf = (filter: Partial<MessageFilter>): number => findFirstLimit({ status: undefined, ...filter });
 const TEXT_LIMIT = limitOf({ contentSearch: 'DOE' });
@@ -24,6 +24,14 @@ describe('findFirstLimit', () => {
   it('is lower for a text, of which finding all matches reads all stored content', () => {
     expect(TEXT_LIMIT).toBeGreaterThan(0);
     expect(TEXT_LIMIT).toBeLessThan(LIMIT);
+  });
+});
+
+describe('messageConditions', () => {
+  it('looks for a text only in content that is not encrypted, whose ciphertext could match by chance', () => {
+    const { sql: text } = new PgDialect().sqlToQuery(messageConditions('00000000-0000-0000-0000-000000000001', { status: undefined, contentSearch: 'abc' })!);
+
+    expect(text).toMatch(/NOT mc\.is_encrypted\s+AND mc\.content ILIKE/);
   });
 });
 
