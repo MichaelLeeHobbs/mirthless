@@ -13,13 +13,24 @@ on:
 # main, a tag, a path with no rule and any error run everything. `ci-ok` is the
 # one check branch protection on main requires, since a skipped job never
 # reports.
+
+# A new push to a pull request ends the round of the push before it, whose result
+# nobody waits for: the account runs about 20 jobs at once. A push to main and a
+# tag have a group of their own, so nothing ends them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# Three times the minutes each job takes, rounded up to the next five. A hung
+# job would hold a runner for six hours otherwise.
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       full: ${{ steps.classify.outputs.full }}
       gate: ${{ steps.classify.outputs.gate }}
-      test_filter: ${{ steps.classify.outputs.test_filter }}
+      unit_groups: ${{ steps.classify.outputs.unit_groups }}
       pg_integration: ${{ steps.classify.outputs.pg_integration }}
       connector_integration: ${{ steps.classify.outputs.connector_integration }}
       e2e: ${{ steps.classify.outputs.e2e }}
@@ -49,7 +60,7 @@ jobs:
             {
               echo full=true
               echo gate=true
-              echo test_filter=-r
+              echo 'unit_groups=[{"name":"server","filter":"--filter @galvanigraph/server"},{"name":"web","filter":"--filter @galvanigraph/web"},{"name":"other","filter":"--filter !@galvanigraph/server --filter !@galvanigraph/web"}]'
               echo pg_integration=true
               echo connector_integration=true
               echo e2e=true
@@ -60,10 +71,101 @@ jobs:
             node scripts/ci/classify-changes.mjs
           fi
 
-  build-lint-test:
+  # `lint` and `unit` together run the steps of `pnpm gate`, and
+  # classify-changes.test.mjs fails if `gate` gains a step that neither has.
+  # Build and lint cover the whole repository, whatever changed.
+  lint:
     needs: changes
     if: needs.changes.outputs.gate == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # pnpm version comes from package.json "packageManager".
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Lint reads the types of the packages from their built output.
+      - name: Build
+        run: pnpm build
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Tests of the CI scripts
+        run: pnpm test:ci
+
+  # Unit tests with coverage minimums, of the changed packages and their
+  # dependents. A package is never split over two groups: its minimum is for the
+  # whole of it. Within a group one package runs after the other (D-540).
+  unit:
+    name: unit (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.gate == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.unit_groups) }}
+
+    env:
+      NODE_ENV: test
+      LOG_LEVEL: error
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # pnpm version comes from package.json "packageManager".
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Unit tests with coverage
+        env:
+          TEST_FILTER: ${{ matrix.filter }}
+        run: pnpm --fail-if-no-match $TEST_FILTER --workspace-concurrency=1 run test:coverage
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.name }}
+          path: packages/*/coverage/
+          retention-days: 14
+
+  # The integration suite that exercises real SQL (queue, partitions, pruner,
+  # channel + message round trip), on the real Drizzle migrations. It catches
+  # schema/SQL drift that the mock-DB unit tests cannot. Its files run one at a
+  # time against one database, so each shard has a Postgres of its own.
+  pg-integration:
+    name: pg-integration (${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.pg_integration == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/3, 2/3, 3/3]
 
     services:
       postgres:
@@ -101,44 +203,20 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Build, lint and unit tests with coverage minimums: the steps of
-      # `pnpm gate`, with unit tests narrowed to the changed packages and their
-      # dependents (TEST_FILTER is -r on a full run). Build and lint stay
-      # whole-repo. classify-changes.test.mjs fails if `gate` gains a step.
-      - name: Gate (build, lint, test with coverage)
-        env:
-          TEST_FILTER: ${{ needs.changes.outputs.test_filter }}
-        run: |
-          pnpm build
-          pnpm lint
-          pnpm $TEST_FILTER --workspace-concurrency=1 run test:coverage
-          pnpm test:ci
+      - name: Build
+        run: pnpm build
 
-      # Apply real Drizzle migrations to the CI Postgres, then run the
-      # integration lane that exercises real SQL (queue, partitions, pruner,
-      # channel + message round trip). These catch schema/SQL drift that the
-      # mock-DB unit tests cannot.
-      # The gate already built the server, so call drizzle-kit directly:
+      # The server is already built, so drizzle-kit runs directly:
       # `pnpm db:migrate` would run tsc again first.
       - name: Run database migrations
-        if: needs.changes.outputs.pg_integration == 'true'
         run: pnpm --filter @galvanigraph/server exec drizzle-kit migrate
 
       # data-source.itest.ts stores encrypted credentials, so it needs a
       # content key. Test-only value (64 hex chars), scoped to this step.
       - name: Integration tests (real Postgres)
-        if: needs.changes.outputs.pg_integration == 'true'
-        run: pnpm test:integration
+        run: pnpm test:integration --shard=${{ matrix.shard }}
         env:
           CONTENT_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-
-      - name: Upload coverage
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-reports
-          path: packages/*/coverage/
-          retention-days: 14
 
   # Fails on a high or critical advisory in what production installs. A job of its
   # own, because a new advisory fails it on every branch, whatever that changed:
@@ -148,6 +226,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.gate == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,6 +248,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.connector_integration == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     services:
       postgres:
@@ -244,6 +324,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       postgres:
@@ -284,7 +365,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # A pull request that changes only e2e/ skips build-lint-test, so the
+      # A pull request that changes only e2e/ skips the `lint` job, so the
       # specs are linted and type-checked here: no fixed sleeps, no
       # non-waiting isVisible() guards (#182), no type errors (#242).
       - name: Lint specs
@@ -328,6 +409,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -363,22 +445,18 @@ jobs:
             pnpm --filter "./$dir" exec vitest run "${files[@]}"
           done <<< "$DOC_TESTS"
 
-  # The one required check. Passes when every job passed or was skipped; fails
-  # when any failed or was cancelled, including `changes` itself.
+  # The one required check. Passes when each job that `changes` planned passed
+  # and each other one was skipped; anything else fails it (D-702).
   ci-ok:
     if: always()
-    needs: [changes, build-lint-test, audit, connector-integration, e2e, docs]
+    needs: [changes, lint, audit, unit, pg-integration, connector-integration, e2e, docs]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Check job results
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "Job results: $RESULTS"
-          for result in $RESULTS; do
-            case "$result" in
-              success|skipped) ;;
-              *) echo "::error::a CI job ended $result"; exit 1 ;;
-            esac
-          done
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci/check-results.mjs
