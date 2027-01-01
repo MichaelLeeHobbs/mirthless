@@ -93,7 +93,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-CFG-01 | Test Connection shall, for every connector type and direction that has an outside partner or folder, connect with the address, credentials, TLS settings and configuration map references a deploy would use, and shall within 10 seconds report success with the time taken or the reason it failed. | P2 | Test | Proposed |
 | CONN-CFG-02 | Test Connection shall send no message, take, change or remove no message, file or row at the partner, and create nothing there. | P1 | Test | Proposed |
 
-- CONN-CFG-01: source: D-127, D-262, D-277; #133 (configurations that pass Test Connection and fail later). Today the TCP/MLLP, DICOM and email tests open a TCP connection only (`packages/server/src/services/connection-test.service.ts`), and references are not resolved (D-276).
+- CONN-CFG-01: source: D-127, D-262, D-277; #133 (configurations that pass Test Connection and fail later). Today the TCP/MLLP, DICOM and email tests open a TCP connection only (`packages/server/src/services/connection-test.service.ts`), and references are not resolved (D-276). A test does not pass where the address or the TLS makes every send fail (D-694).
 - CONN-CFG-02: source: D-127 and docs/user/connector-reference.md "AMQP: what it does" (nothing is declared at the broker); `packages/server/src/services/connection-test.service.ts`. No source states it as a rule; it is what the testers do.
 
 ## TCP/MLLP (TCP)

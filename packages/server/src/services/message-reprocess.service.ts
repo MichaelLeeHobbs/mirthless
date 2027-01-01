@@ -9,7 +9,7 @@ import { whyNotTaking } from '../lib/taking-messages.js';
 import { db } from '../lib/db.js';
 import { emitEvent, type AuditContext } from '../lib/event-emitter.js';
 import { messages, messageContent, connectorMessages } from '../db/schema/index.js';
-import { decryptIfEncrypted } from '../lib/content-crypto.js';
+import { storedText } from '../lib/content-crypto.js';
 import { EventService } from './event.service.js';
 import { deleteMessagesByIds, type DeletedMessages, type RecordDeletion } from './message-delete-helper.js';
 import { MessageService } from './message.service.js';
@@ -66,9 +66,7 @@ async function deleteUnused(channelId: string, messageIds: readonly number[], re
 
 /** As it was stored, so that filters and scripts do what they did the first time (D-567). Never the hops: a loop that is gone is over (D-433). */
 function sourceMapAgain(messageId: number, stored: string | null): Readonly<Record<string, unknown>> {
-  const decrypted = decryptIfEncrypted(stored);
-  if (!decrypted.ok) throw decrypted.error;
-  const sourceMap = parseStoredVariables(decrypted.value);
+  const sourceMap = parseStoredVariables(stored);
   if (sourceMap === 'INVALID') {
     throw new ServiceError('CONFLICT', `The source map stored for message ${String(messageId)} cannot be read. Without it a filter or a script could send the message somewhere else, so it was not reprocessed.`);
   }
@@ -103,7 +101,7 @@ async function refuseWithoutInput(deployed: DeployedChannel, messageId: number, 
   });
   if (asked.length === 0) return;
   const before = await db
-    .select({ metaDataId: connectorMessages.metaDataId, status: connectorMessages.status, content: messageContent.content })
+    .select({ metaDataId: connectorMessages.metaDataId, status: connectorMessages.status, content: messageContent.content, isEncrypted: messageContent.isEncrypted })
     .from(connectorMessages)
     .leftJoin(messageContent, and(
       eq(messageContent.channelId, connectorMessages.channelId),
@@ -118,9 +116,9 @@ async function refuseWithoutInput(deployed: DeployedChannel, messageId: number, 
     ));
   for (const { metaDataId, name, of, sendsAsReceived } of asked) {
     const row = before.find((r) => r.metaDataId === metaDataId);
-    const sent = decryptIfEncrypted(row?.content ?? null);
-    if (!sent.ok) throw sent.error;
-    const content = sendsAsReceived || sent.value === rawContent ? rawContent : row?.status === 'SENT' ? sent.value : null;
+    // Both null when nothing is stored of what was sent.
+    const sent = row ? storedText({ content: row.content, isEncrypted: row.isEncrypted ?? false }) : null;
+    const content = sendsAsReceived || sent === rawContent ? rawContent : row?.status === 'SENT' ? sent : null;
     if (content !== null) refuseMissing(name, await of(content));
   }
 }
@@ -134,7 +132,7 @@ export class MessageReprocessService {
   ): Promise<Result<ReprocessResult>> {
     return tryCatch(async () => {
       const stored = await db
-        .select({ contentType: messageContent.contentType, content: messageContent.content })
+        .select({ contentType: messageContent.contentType, content: messageContent.content, isEncrypted: messageContent.isEncrypted })
         .from(messageContent)
         .where(
           and(
@@ -144,16 +142,16 @@ export class MessageReprocessService {
             inArray(messageContent.contentType, [CONTENT_TYPE.RAW, CONTENT_TYPE.SOURCE_MAP]),
           ),
         );
-      const contentOf = (type: number): string | null => stored.find(({ contentType }) => contentType === type)?.content ?? null;
-      const raw = contentOf(CONTENT_TYPE.RAW);
+      const contentOf = (type: number): string | null => {
+        const row = stored.find(({ contentType }) => contentType === type);
+        return row ? storedText(row) : null;
+      };
+      const rawContent = contentOf(CONTENT_TYPE.RAW);
 
-      if (!raw) {
+      if (rawContent === null) {
         throw new ServiceError('NOT_FOUND', `Raw content not found for message ${String(messageId)}. Reprocess requires stored raw content (DEVELOPMENT, PRODUCTION or RAW storage mode).`);
       }
 
-      const decrypted = decryptIfEncrypted(raw);
-      if (!decrypted.ok) throw decrypted.error;
-      const rawContent = decrypted.value ?? '';
       const sourceMap = sourceMapAgain(messageId, contentOf(CONTENT_TYPE.SOURCE_MAP));
 
       const deployed = getEngine().getRuntime(channelId);
@@ -257,8 +255,8 @@ export class MessageReprocessService {
         throw new ServiceError('CONFLICT', `Message ${String(messageId)} is being sent to "${dest.name}" from its queue. Wait until that has ended; if it does not, redeploy the channel.`);
       }
 
-      const [content] = await db
-        .select({ content: messageContent.content })
+      const [stored] = await db
+        .select({ content: messageContent.content, isEncrypted: messageContent.isEncrypted })
         .from(messageContent)
         .where(and(
           eq(messageContent.channelId, channelId),
@@ -266,16 +264,15 @@ export class MessageReprocessService {
           eq(messageContent.metaDataId, metaDataId),
           eq(messageContent.contentType, CONTENT_TYPE.SENT),
         ));
-      if (!content?.content) {
+      const sent = stored ? storedText(stored) : null;
+      if (sent === null) {
         throw new ServiceError('CONFLICT', `No stored sent content for message ${String(messageId)} destination ${String(metaDataId)}; cannot resend.`);
       }
-      const decrypted = decryptIfEncrypted(content.content);
-      if (!decrypted.ok) throw decrypted.error;
-      const used = deployed.variablesUsed(metaDataId, messageId, decrypted.value ?? '');
+      const used = deployed.variablesUsed(metaDataId, messageId, sent);
       if (used.length > 0 && !(await hasStoredVariables(channelId, messageId, dest))) {
         throw new ServiceError('CONFLICT', `Destination ${String(metaDataId)} uses the message's variables (${used.join(', ')}), and none are stored for message ${String(messageId)}; a resend would go without them. Reprocess the whole message instead.`);
       }
-      refuseMissing(dest.name, await deployed.missingInput.get(metaDataId)?.of(decrypted.value ?? '') ?? null);
+      refuseMissing(dest.name, await deployed.missingInput.get(metaDataId)?.of(sent) ?? null);
 
       // Re-enqueue with a fresh retry budget; the running consumer picks it up. What a target channel
       // recorded for an earlier send goes with it: a resend is sent, whatever an interrupted send delivered (D-403).
