@@ -42,6 +42,7 @@ version you run is the commit you have checked out. Tag or pin that commit.
    - `SCRIPT_HTTP_ALLOWED_HOSTS` (optional): internal hosts channel scripts may call with
      `httpFetch`, comma separated, for example `lis.hospital.local,10.20.0.15`. Without it
      scripts can reach public addresses only.
+   - `PROXY_ALLOW_UNRESOLVED_NAMES` (optional): see [Behind an outbound proxy](#behind-an-outbound-proxy).
    - `SCRIPT_MEMORY_LIMIT_MB` (optional, at least 128): how many megabytes the scripts of one process may use before the process is ended. Without it, a quarter of the memory of the container or computer, between 256 and 1,024. See [Scripts run in processes of their own](resource-and-observability.md#scripts-run-in-processes-of-their-own).
    - `FILE_CONNECTOR_ROOTS` (optional): the directories File sources and File destinations may
      use, and DICOM Listeners may store files in and DICOM Senders may send from, as absolute
@@ -89,6 +90,25 @@ Source connectors (TCP/MLLP, DICOM, HTTP sources) open their own ports inside th
   the connector's own TLS settings), per [TLS & PHI-in-transit](tls-and-phi.md).
 - Outbound connectors need no published ports, but your firewall must allow the server
   to reach its destinations.
+
+## Behind an outbound proxy
+
+Set `NODE_USE_ENV_PROXY=1` with `HTTP_PROXY`, `HTTPS_PROXY` and, for hosts to reach without it, `NO_PROXY`
+in the server's environment. Requests over HTTP and HTTPS then go through the proxy: those of channels too,
+but not databases, SFTP, mail, queues, TCP/MLLP or DICOM.
+
+Script `httpFetch`, alert webhooks, the single sign-on provider and **Test Connection** of an HTTP or FHIR server
+may not reach loopback, cloud metadata and other reserved addresses, and scripts no private ones either.
+The server looks each name up and checks its addresses before the proxy gets the request (D-701):
+
+- **The proxy needs rules of its own.** It looks the name up again and connects, so it has the last
+  word on where a request goes. Have it refuse loopback, link-local (`169.254.0.0/16`, `fe80::/10`), the cloud
+  metadata addresses, and private networks as far as your channels do not need them.
+- **A name that the server cannot look up is refused,** with an error that says so. If only the proxy can look names up
+  in your network, set `PROXY_ALLOW_UNRESOLVED_NAMES=true`. Such a name is then sent on
+  unchecked, and the proxy's rules alone decide. A name that the server can look up is checked all the same.
+
+The requests of deployed HTTP and FHIR destinations are not checked, with or without a proxy.
 
 ## Operating it
 
