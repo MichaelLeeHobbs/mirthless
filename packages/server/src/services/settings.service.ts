@@ -1,6 +1,6 @@
 import { errorInfo } from '@galvanigraph/core-util';
 import { tryCatch, type Result } from 'stderr-lib';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { idSchema, isQueueCheckSeconds, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, type UpsertSettingInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
@@ -51,7 +51,7 @@ const SMTP_PASSWORD = 'smtp.auth_pass';
 /** The revision of a setting that is not stored, so that two first saves conflict too. */
 export const NEVER_SAVED_REVISION = 0;
 
-const nextRevision = sql`${systemSettings.revision} + 1`;
+const nextRevision = (): SQL => sql`${systemSettings.revision} + 1`;
 
 /**
  * One change of settings at a time, taken before any row: a setting that does not exist cannot be locked, so two first
@@ -74,7 +74,7 @@ async function refuseOutdated(tx: DbTransaction, inputs: readonly UpsertSettingI
 
 /** True when there was one. */
 async function clearPassword(tx: DbTransaction): Promise<boolean> {
-  const cleared = await tx.update(systemSettings).set({ value: '', revision: nextRevision, updatedAt: new Date() })
+  const cleared = await tx.update(systemSettings).set({ value: '', revision: nextRevision(), updatedAt: new Date() })
     .where(and(eq(systemSettings.key, SMTP_PASSWORD), ne(systemSettings.value, '')))
     .returning({ id: systemSettings.id });
   return cleared.length > 0;
@@ -112,7 +112,7 @@ async function upsertRow(tx: DbTransaction, input: UpsertSettingInput): Promise<
   const [row] = await tx
     .insert(systemSettings)
     .values({ key, value, type, description, category })
-    .onConflictDoUpdate({ target: systemSettings.key, set: { value, type, description, category, revision: nextRevision, updatedAt: new Date() } })
+    .onConflictDoUpdate({ target: systemSettings.key, set: { value, type, description, category, revision: nextRevision(), updatedAt: new Date() } })
     .returning();
   return toDetail(row!);
 }
