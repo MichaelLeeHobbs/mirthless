@@ -1,8 +1,7 @@
 import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
-import type { PrunerSchedule } from '../services/pruner-schedule.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
-import { PrunerSchedulerService } from '../services/pruner-scheduler.service.js';
+import { PrunerSchedulerService, type PrunerScheduleChange } from '../services/pruner-scheduler.service.js';
 import logger from '../lib/logger.js';
 
 export class PrunerSchedulerController {
@@ -20,7 +19,7 @@ export class PrunerSchedulerController {
   }
 
   static async updateSchedule(req: Request, res: Response): Promise<void> {
-    const input = req.body as PrunerSchedule;
+    const input = req.body as PrunerScheduleChange;
     const result = await PrunerSchedulerService.updateSchedule(input, { userId: req.user?.id ?? null, ipAddress: req.ip ?? null });
 
     if (!result.ok) {

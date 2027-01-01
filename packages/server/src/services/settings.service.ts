@@ -18,6 +18,7 @@ export interface SettingDetail {
   readonly type: string;
   readonly description: string | null;
   readonly category: string | null;
+  readonly revision: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -30,6 +31,7 @@ function toDetail(row: typeof systemSettings.$inferSelect): SettingDetail {
     type: row.type,
     description: row.description ?? null,
     category: row.category ?? null,
+    revision: row.revision,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -46,18 +48,33 @@ const SMTP_CA = 'smtp.ca_cert_id';
 const SMTP_SERVER: readonly string[] = ['smtp.host', SMTP_CA];
 const SMTP_PASSWORD = 'smtp.auth_pass';
 
+/** The revision of a setting that is not stored, so that two first saves conflict too. */
+export const NEVER_SAVED_REVISION = 0;
+
+const nextRevision = sql`${systemSettings.revision} + 1`;
+
 /**
- * One at a time, taken before either row: a host row that does not exist cannot be locked, so
- * a host saved beside a password being saved would keep it (D-332).
+ * One change of settings at a time, taken before any row: a setting that does not exist cannot be locked, so two first
+ * saves could both pass the check of their revision (D-697), and a host saved beside a password being saved would keep it (D-332).
  */
-async function lockSmtp(tx: DbTransaction, keys: readonly string[]): Promise<void> {
-  if (!keys.some((key) => key === SMTP_PASSWORD || SMTP_SERVER.includes(key))) return;
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('settings.smtp_password'))`);
+async function lockSettings(tx: DbTransaction): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('settings'))`);
+}
+
+/** Under the lock, so that no other save comes between this and the write. */
+async function refuseOutdated(tx: DbTransaction, inputs: readonly UpsertSettingInput[]): Promise<void> {
+  const read = inputs.filter(({ revision }) => revision !== undefined);
+  if (read.length === 0) return;
+  const rows = await tx.select({ key: systemSettings.key, revision: systemSettings.revision }).from(systemSettings).where(inArray(systemSettings.key, read.map(({ key }) => key)));
+  const stored = new Map(rows.map((row) => [row.key, row.revision]));
+  const outdated = new Set(read.filter(({ key, revision }) => revision !== (stored.get(key) ?? NEVER_SAVED_REVISION)).map(({ key }) => `"${key}"`));
+  if (outdated.size === 0) return;
+  throw new ServiceError('CONFLICT', `${outdated.size === 1 ? 'Setting' : 'Settings'} ${[...outdated].join(', ')} ${outdated.size === 1 ? 'has' : 'have'} been modified by another user`);
 }
 
 /** True when there was one. */
 async function clearPassword(tx: DbTransaction): Promise<boolean> {
-  const cleared = await tx.update(systemSettings).set({ value: '', updatedAt: new Date() })
+  const cleared = await tx.update(systemSettings).set({ value: '', revision: nextRevision, updatedAt: new Date() })
     .where(and(eq(systemSettings.key, SMTP_PASSWORD), ne(systemSettings.value, '')))
     .returning({ id: systemSettings.id });
   return cleared.length > 0;
@@ -82,7 +99,7 @@ async function clearPasswordOfChangedServer(tx: DbTransaction, inputs: readonly 
  * without a word.
  */
 export async function refuseForAlertEmail(tx: DbTransaction, certificateId: string): Promise<void> {
-  await lockSmtp(tx, [SMTP_CA]);
+  await lockSettings(tx);
   const rows = await tx.select({ key: systemSettings.key, value: systemSettings.value }).from(systemSettings).where(inArray(systemSettings.key, [SMTP_CA, SMTP_PASSWORD]));
   const stored = new Map(rows.map((row) => [row.key, row.value]));
   if (!stored.get(SMTP_PASSWORD) || stored.get(SMTP_CA)?.toLowerCase() !== certificateId.toLowerCase()) return;
@@ -95,7 +112,7 @@ async function upsertRow(tx: DbTransaction, input: UpsertSettingInput): Promise<
   const [row] = await tx
     .insert(systemSettings)
     .values({ key, value, type, description, category })
-    .onConflictDoUpdate({ target: systemSettings.key, set: { value, type, description, category, updatedAt: new Date() } })
+    .onConflictDoUpdate({ target: systemSettings.key, set: { value, type, description, category, revision: nextRevision, updatedAt: new Date() } })
     .returning();
   return toDetail(row!);
 }
@@ -124,7 +141,8 @@ async function saveAll(inputs: readonly UpsertSettingInput[]): Promise<{ readonl
   refuseBadCa(inputs);
   const keys = inputs.map((i) => i.key);
   const { value, schedule } = await changeSettings(keys, async (tx) => {
-    await lockSmtp(tx, keys);
+    await lockSettings(tx);
+    await refuseOutdated(tx, inputs);
     const cleared = await clearPasswordOfChangedServer(tx, inputs);
     const detail: SettingDetail[] = [];
     for (const input of inputs) detail.push(await upsertRow(tx, input));
@@ -203,6 +221,7 @@ export class SettingsService {
     await applying;
   }
 
+  /** CONFLICT, and nothing saved, when it was changed since the revision it names. */
   static async upsert(input: UpsertSettingInput, context?: AuditContext): Promise<Result<SettingDetail>> {
     return tryCatch(async () => {
       const { detail, cleared, schedule } = await saveAll([input]);
@@ -212,6 +231,7 @@ export class SettingsService {
     });
   }
 
+  /** All or none: CONFLICT when one of them was changed since the revision it names. */
   static async bulkUpsert(inputs: readonly UpsertSettingInput[], context?: AuditContext): Promise<Result<readonly SettingDetail[]>> {
     return tryCatch(async () => {
       const { detail, cleared, schedule } = await saveAll(inputs);
@@ -233,7 +253,7 @@ export class SettingsService {
       }
 
       const { value: cleared, schedule } = await changeSettings([key], async (tx) => {
-        await lockSmtp(tx, [key]);
+        await lockSettings(tx);
         const clears = await clearPasswordOfChangedServer(tx, [{ key, value: '' }]);
         await tx.delete(systemSettings).where(eq(systemSettings.key, key));
         return clears;

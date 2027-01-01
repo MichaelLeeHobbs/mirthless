@@ -49,6 +49,7 @@ const mockDb: Record<string, unknown> = {
   select: mockSelect,
   insert: mockInsert,
   delete: mockDelete,
+  execute: vi.fn(),
   transaction: mockTransaction,
 };
 
@@ -83,6 +84,7 @@ function makeSettingRow(overrides?: Partial<Record<string, unknown>>): Record<st
     type: 'string',
     description: 'The server display name',
     category: 'general',
+    revision: 1,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -291,6 +293,50 @@ describe('SettingsService', () => {
       if (!result.ok) return;
       expect(result.value).toHaveLength(2);
       expect(mockTransaction).toHaveBeenCalled();
+    });
+  });
+
+  describe('a save on the version that was read (#655)', () => {
+    const NAME = 'general.server_name';
+    const PORT = 'smtp.port';
+
+    it.each([
+      ['one setting', () => SettingsService.upsert({ key: NAME, value: 'Mine', revision: 1 })],
+      ['several at once', () => SettingsService.bulkUpsert([{ key: PORT, value: '25', revision: 4 }, { key: NAME, value: 'Mine', revision: 1 }])],
+    ])('of %s is refused when it is an older one: nothing is written or recorded, and the answer names the setting', async (_what, save) => {
+      pushResponse([{ key: NAME, revision: 2 }, { key: PORT, revision: 4 }]);
+
+      expect(await save()).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: 'Setting "general.server_name" has been modified by another user' } });
+
+      expect(mockInsert).not.toHaveBeenCalled();
+      expect(recorded).not.toHaveBeenCalled();
+    });
+
+    it('names every setting that was changed since, once', async () => {
+      pushResponse([{ key: NAME, revision: 2 }, { key: PORT, revision: 5 }]);
+
+      expect(await SettingsService.bulkUpsert([{ key: NAME, value: 'a', revision: 1 }, { key: PORT, value: '25', revision: 4 }, { key: NAME, value: 'b', revision: 1 }]))
+        .toMatchObject({ ok: false, error: { message: 'Settings "general.server_name", "smtp.port" have been modified by another user' } });
+    });
+
+    it.each([
+      ['was deleted since it was read', [], 1, false],
+      ['was stored since it was seen missing', [{ key: NAME, revision: 1 }], 0, false],
+      ['is still missing', [], 0, true],
+      ['is as it was read', [{ key: NAME, revision: 3 }], 3, true],
+    ])('of one that %s: taken or not', async (_what, rows, revision, taken) => {
+      pushResponse(rows);
+      mockReturning.mockResolvedValue([makeSettingRow()]);
+
+      expect((await SettingsService.upsert({ key: NAME, value: 'Mine', revision })).ok).toBe(taken);
+      expect(mockInsert).toHaveBeenCalledTimes(taken ? 1 : 0);
+    });
+
+    it('is not asked of a client that sends no version', async () => {
+      mockReturning.mockResolvedValue([makeSettingRow({ revision: 8 })]);
+
+      expect(await SettingsService.upsert({ key: NAME, value: 'Mine' })).toMatchObject({ ok: true, value: { revision: 8 } });
+      expect(mockSelect).not.toHaveBeenCalled();
     });
   });
 

@@ -33,6 +33,10 @@ describe('upsertSettingSchema', () => {
     expect(upsertSettingSchema.safeParse({ key: 'some.setting' }).error?.issues.map((i) => i.path)).toEqual([['value']]);
   });
 
+  it.each([[0, true], [7, true], [-1, false], [1.5, false], ['1', false]])('takes the revision %j: %s', (revision, taken) => {
+    expect(upsertSettingSchema.safeParse({ ...VALID_UPSERT_INPUT, revision }).success).toBe(taken);
+  });
+
   it('rejects empty key', () => {
     const result = upsertSettingSchema.safeParse({
       ...VALID_UPSERT_INPUT,
