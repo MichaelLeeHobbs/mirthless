@@ -9,22 +9,23 @@ import type { Envelope } from './email-header.js';
 /** How many emails one log line names. */
 export const REPORTED_EMAILS = 20;
 
-export type EmailCharset = 'utf-8' | 'latin1';
-
 export function matchesSubject({ subject }: Pick<Envelope, 'subject'>, filter: string): boolean {
   return subject.toLowerCase().includes(filter.toLowerCase());
 }
 
-/** No byte is replaced: an email that is not valid UTF-8 is read with each as the character of its number. A throw becomes a failed result. */
+/**
+ * No byte is replaced: an email that is not valid UTF-8 is read with each as the character of its number, so
+ * content and `charset` give its bytes back, which is why any email may be removed (D-700). A throw becomes a failed result.
+ */
 export async function dispatchEmail(
   dispatcher: MessageDispatcher,
   source: Buffer,
   { subject, from, to, date }: Envelope,
-): Promise<{ readonly charset: EmailCharset; readonly result: Result<DispatchResult> }> {
+): Promise<Result<DispatchResult>> {
   const charset = isUtf8(source) ? 'utf-8' : 'latin1';
   const raw = { content: source.toString(charset), sourceMap: { subject, from, to, date, attachmentCount: countAttachments(source), charset } };
   const called = await tryCatch(() => dispatcher(raw));
-  return { charset, result: called.ok ? called.value : called };
+  return called.ok ? called.value : called;
 }
 
 /**

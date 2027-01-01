@@ -1286,7 +1286,7 @@ describe('EmailReceiver with post-action DELETE (#413)', () => {
     expect(client.mark).toHaveBeenCalledExactlyOnceWith(6, ERROR_KEYWORD);
   });
 
-  it('marks an email read, and does not delete it, when it is not valid UTF-8', async () => {
+  it('deletes an email that is not valid UTF-8 as any other, and logs no error', async () => {
     const client = makeMockClient();
     vi.mocked(client.fetchUnread)
       .mockResolvedValueOnce(listing([makeMessage({ uid: 7, source: Buffer.from('M\xfcller', 'latin1') })]))
@@ -1295,9 +1295,9 @@ describe('EmailReceiver with post-action DELETE (#413)', () => {
 
     await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(client.deleteMessage).not.toHaveBeenCalled();
-    expect(client.markRead).toHaveBeenCalledExactlyOnceWith(7);
-    expect(errors.map((e) => e.msg)).toEqual([expect.stringContaining('marked read, not deleted')]);
+    expect(client.deleteMessage).toHaveBeenCalledExactlyOnceWith(7);
+    expect(client.markRead).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
   });
 });
 
