@@ -15,12 +15,12 @@ import {
   testAmqpConnection,
   readQueueTls,
   withTimeout,
+  askStatus,
   asWritten,
   createDestinationConnector,
   createPool,
   createSourceConnector,
   databaseTarget,
-  exchange,
   fhirAddress,
   httpPartner,
   readTlsClientOptions,
@@ -32,13 +32,12 @@ import {
   resolveWithinRoots,
   type DatabasePool,
   type DatabaseVendor,
-  type HttpAnswer,
+  type OutboundRequest,
   type SftpClient,
   type SftpClientFactory,
   type SftpPathKind,
 } from '@galvanigraph/connectors';
 import { guardedLookup } from '../lib/guarded-lookup.js';
-import logger from '../lib/logger.js';
 import { ServiceError, isServiceError } from '../lib/service-error.js';
 import { buildFileRoots } from '../lib/file-roots.js';
 import { config } from '../config/index.js';
@@ -49,8 +48,6 @@ const nodeRequire = createRequire(import.meta.url);
 
 const TEST_TIMEOUT_MS = 10_000;
 const SFTP_CLOSE_TIMEOUT_MS = 2_000;
-/** Only the status of an answer is used. */
-const MAX_ANSWER_BYTES = 64 * 1024;
 
 /** `create` checks the connection. */
 type TestPool = Pick<DatabasePool, 'create' | 'destroy'>;
@@ -219,21 +216,8 @@ function isRedirect(status: number): boolean {
   return status >= 300 && status < 400;
 }
 
-type HttpQuestion = Pick<Parameters<typeof exchange>[0], 'url' | 'method' | 'headers' | 'tls'>;
-
-/** Sends as the destination does. */
-async function ask(question: HttpQuestion): Promise<Pick<HttpAnswer, 'status' | 'location'>> {
-  const answers: HttpAnswer[] = [];
-  await exchange({ body: undefined, lookup: testLookup, ...question }, {
-    message: {}, logger, signal: AbortSignal.timeout(TEST_TIMEOUT_MS), maxResponseBytes: MAX_ANSWER_BYTES,
-  }, (answer) => {
-    answers.push(answer);
-    return { status: 'SENT', content: '' };
-  });
-  const [answer] = answers;
-  if (answer === undefined) throw new Error('The server gave no answer');
-  return answer;
-}
+const ask = (question: Omit<OutboundRequest, 'body' | 'lookup'>): ReturnType<typeof askStatus> =>
+  askStatus({ ...question, body: undefined, lookup: testLookup }, AbortSignal.timeout(TEST_TIMEOUT_MS));
 
 /**
  * An HTTPS listener has no outbound URL, so this runs a real loopback TLS

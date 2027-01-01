@@ -1,6 +1,7 @@
 // Test Connection against a real server. DNS is mocked (external boundary), and the address policy is narrowed
 // to 10.0.0.0/8, so that a server on loopback can be reached. The policy itself is tested in the engine package.
 
+import type { ServerResponse } from 'node:http';
 import type { TLSSocket } from 'node:tls';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startPartner, type HttpPartner } from '../../../../connectors/src/__fixtures__/http-partner.js';
@@ -188,6 +189,21 @@ describe.each(['HTTP', 'FHIR'])('%s: a server that does not answer', (type) => {
     expect(result).toMatchObject({ success: false, message: `${type} request failed: The operation was aborted due to timeout` });
     expect(requests).toHaveLength(1);
     expect(timeout.mock.calls).toEqual([[10_000]]);
+  });
+});
+
+describe.each(['HTTP', 'FHIR'])('%s: a server that answers with a status and its headers', (type) => {
+  it.each<[string, (res: ServerResponse) => void]>([
+    ['and sends no body', () => undefined],
+    ['and stops in the middle of its body', (res) => { res.write('{'); }],
+    ['and breaks off its body', (res) => { res.write('{', () => { res.destroy(); }); }],
+  ])('has answered, %s', async (_what, then) => {
+    const { url, port } = await start((res) => {
+      res.writeHead(200, { 'Content-Length': 100 }).flushHeaders();
+      then(res);
+    });
+
+    expect(await test(type, serverAt(type, url, port))).toMatchObject({ success: true });
   });
 });
 

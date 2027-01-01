@@ -16,7 +16,7 @@ export { DISPATCH_STATUS, INPUT_STATE, isRefused, RefusedError, UnsendableError 
 export { asWritten } from './address.js';
 export { readAnswer } from './answer.js';
 export { answerHeadersWithCookies } from './http-headers.js';
-export { exchange, type Answer as HttpAnswer } from './http-exchange.js';
+export { askStatus, exchange, type Answer as HttpAnswer, type OutboundRequest } from './http-exchange.js';
 export { nestedErrorMessages } from './nested-errors.js';
 export { unreadAnswer } from './encoding.js';
 

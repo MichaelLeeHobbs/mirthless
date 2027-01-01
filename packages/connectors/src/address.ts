@@ -5,9 +5,12 @@ import { UnsendableError, wholeCharacters, type ConnectorMessage } from './base.
 
 type Filled = Pick<ConnectorMessage, 'variables'>;
 
-/** Fills each name in these texts with its own placeholder. What it cannot fill, no message can. */
+/**
+ * Fills each name in these texts with its own placeholder, without what a login in a URL cannot hold.
+ * What it cannot fill, no message can.
+ */
 export function asWritten(texts: readonly string[]): Filled {
-  return { variables: Object.fromEntries(texts.flatMap(placeholderNames).map((name) => [name, `\${${name}}`])) };
+  return { variables: Object.fromEntries(texts.flatMap(placeholderNames).map((name) => [name, `\${${name.replace(/[/?#@\\\s]/g, '_')}}`])) };
 }
 
 function valueOf(name: string, message: Filled): string {
