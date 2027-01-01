@@ -49,7 +49,7 @@ async function taken(source: Buffer): Promise<RawMessage> {
 async function stored(raw: RawMessage, messageStorageMode: MessageStorageMode, encryptData: boolean): Promise<Map<number, string>> {
   initializeMessage.mockReset().mockResolvedValue({ ok: true, value: { messageId: 1 }, error: null });
   const store = createMessageStoreAdapter({ messageStorageMode, encryptData, removeContentOnCompletion: false, removeAttachmentsOnCompletion: false });
-  await store.initializeMessage('channel', 'server', 'Source', receivedContent(raw.content, raw.sourceMap, 'RAW'), 'correlation');
+  await store.initializeMessage!('channel', 'server', 'Source', receivedContent(raw.content, raw.sourceMap, 'RAW'), 'correlation');
   const rows = initializeMessage.mock.calls[0]![3] as ReadonlyArray<{ readonly contentType: number; readonly content: string }>;
   return new Map(rows.map(({ contentType, content }) => {
     if (!encryptData) return [contentType, content];

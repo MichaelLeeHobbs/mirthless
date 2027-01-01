@@ -1436,16 +1436,16 @@ describe('EmailReceiver and what a poll lists (#413)', () => {
     expect(log.warnings).toHaveLength(1);
   });
 
-  it('marks an email read that is not valid UTF-8, and does not delete it, also when it tries again without downloading it', async () => {
+  it('deletes an email that is not valid UTF-8 when it tries again without downloading it', async () => {
     const client = makeMockClient([makeMessage({ uid: 1, source: Buffer.from([0x4d, 0xfc]) })]);
-    vi.mocked(client.markRead).mockRejectedValueOnce(new ImapRefusal('refused'));
+    vi.mocked(client.deleteMessage).mockRejectedValueOnce(new ImapRefusal('refused'));
     await startWith(client, { postAction: EMAIL_POST_ACTION.DELETE });
 
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(client.read).toHaveBeenCalledExactlyOnceWith(1);
-    expect(vi.mocked(client.markRead).mock.calls).toEqual([[1], [1]]);
-    expect(client.deleteMessage).not.toHaveBeenCalled();
+    expect(vi.mocked(client.deleteMessage).mock.calls).toEqual([[1], [1]]);
+    expect(client.markRead).not.toHaveBeenCalled();
   });
 
   it('downloads no email that it only marks or leaves (#484)', async () => {
