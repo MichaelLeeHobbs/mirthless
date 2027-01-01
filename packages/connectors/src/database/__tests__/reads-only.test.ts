@@ -186,6 +186,12 @@ describe('unpollable', () => {
     expect(unpollable(query, 'postgresql', 'ONCE')?.word).toBe('UPDATE');
   });
 
+  it('is null for a statement with a LOCK IN SHARE MODE of its own, which becomes FOR UPDATE', () => {
+    const query = 'INSERT INTO log (id) SELECT id FROM t LOCK IN SHARE MODE RETURNING id';
+    expect(appendLockClause(query, 'mysql')).toBe('INSERT INTO log (id) SELECT id FROM t FOR UPDATE RETURNING id');
+    expect(unpollable(query, 'mysql', 'EACH_ROW')).toBeNull();
+  });
+
   it('names only what sends rows on that database', () => {
     expect(unpollable('CALL due()', 'postgresql', 'EACH_ROW')?.whatWorks).toBe('On PostgreSQL a procedure returns at most one row, of its OUT values: use NEVER and select from a function that marks its rows and returns them (SELECT * FROM due()), or write a SELECT whose rows the update statement marks');
     expect(unpollable('UPDATE t SET a = 1', 'postgresql', 'ONCE')?.whatWorks).toBe('Use NEVER when the statement marks its rows and returns them, or write a SELECT whose rows the update statement marks');
