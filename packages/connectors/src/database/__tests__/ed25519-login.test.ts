@@ -40,13 +40,14 @@ describe('ed25519Login', () => {
   });
 
   it('answers one request of a login, and its error holds neither the password nor the signature', async () => {
-    const answer = asked('secret');
+    const password = 'Xq7correcthorse';
+    const answer = asked(password);
     const signature = await answer(randomBytes(32)) as Buffer;
     const error: unknown = await Promise.resolve(answer(randomBytes(32))).catch((err: unknown) => err);
 
     expect(error).toBeInstanceOf(Error);
     const shown = inspect(error, { depth: null, showHidden: true });
-    expect(shown).not.toContain("'secret'");
+    expect(shown).not.toContain(password);
     expect(shown).not.toContain(signature.toString('hex'));
     expect(shown).not.toContain(signature.toString('base64'));
   });
