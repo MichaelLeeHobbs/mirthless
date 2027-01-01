@@ -200,7 +200,7 @@ async processMessage(raw: RawMessage, signal: AbortSignal): Promise<Result<Proce
     { timeout: 30_000, signal },
   );
 
-  // 8. Mark message as processed, in one statement with its final status and count (D-692)
+  // 8. Mark message as processed, in one statement with its final status and count (D-695)
   await this.dao.markProcessed(message.id);
 
   return { ok: true, value: { messageId: message.id, status: 'SENT' } };

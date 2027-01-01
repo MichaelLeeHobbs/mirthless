@@ -120,7 +120,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 - PIPE-REC-04: source: #401 "A limit on reruns"; the developer's decision of 2026-12-22, D-495. A stop that someone asks for is not counted, and a JavaScript destination's queue counts for itself.
 - PIPE-REC-05: source: #401 "Channel destinations", reproduced in `channel-hand-off.itest.ts`; D-403 does it for a Channel destination, D-480 has it read the receiving channel's response mode, and D-506 has it not send again while the started receiving channel still has the message (#716). Not for `routeMessage` in a script that runs again, which stays at least once by the developer's decision of 2026-12-22 (D-496). Not yet: a receiving channel that splits batches or keeps no raw content, and one that is not started when the sender sends again.
 - PIPE-REC-06: source: D-130, D-233, D-343 (recovery waits for an earlier deployment); #339 (a resend is not checked against a send in progress).
-- PIPE-REC-07: source: #947, D-692; `final-status.itest.ts`. Not yet: with a storage mode that keeps no error text, a message whose postprocessor failed before the stop ends as sent.
+- PIPE-REC-07: source: #947, D-695; `final-status.itest.ts`. Not yet: with a storage mode that keeps no error text, a message whose postprocessor failed before the stop ends as sent.
 
 ## Batches and attachments (BAT)
 
