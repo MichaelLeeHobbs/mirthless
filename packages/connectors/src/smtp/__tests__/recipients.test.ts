@@ -79,16 +79,26 @@ describe('readRecipients (#822)', () => {
 
 describe('readSender (#869)', () => {
   it.each([
-    'lab@x.com', 'root@localhost', 'lab@[IPv6:::1]', 'The Lab <lab@x.com>', '"Lab, night" <lab@x.com>', '"a@b"@x.com',
-    // Mirth sends these, and so did we.
-    'Lab @ Night <lab@x.com>', 'noreply@x.com <lab@x.com>', "'lab@x.com' <lab@x.com>", '<lab@x.com> Lab',
+    'lab@x.com', 'root@localhost', 'lab@[IPv6:::1]', 'The Lab <lab@x.com>', '"Lab, night" <lab@x.com>', '"a@b"@x.com', "'lab@x.com' <lab@x.com>",
   ])('reads %s', (from) => {
     expect(readSender(` ${from} `)).toBe(from);
   });
 
+  // Mirth sends these, and so do we. nodemailer 11 reads no address in them as they are.
+  it.each([
+    ['Lab @ Night <lab@x.com>', '"Lab @ Night" <lab@x.com>'],
+    ['noreply@x.com <lab@x.com>', '"noreply@x.com" <lab@x.com>'],
+    ['<lab@x.com> Lab', '"Lab" <lab@x.com>'],
+    ['"Lab, \\"A\\"" @ Night (day) <lab@x.com>', '"Lab, A @ Night" <lab@x.com>'],
+    ['Lab @\r\n Night <lab@x.com>', '"Lab @ Night" <lab@x.com>'],
+    ['🧪 Lab @ Night <lab@x.com>', '"🧪 Lab @ Night" <lab@x.com>'],
+  ])('puts the name in %j in quotes', (from, sender) => {
+    expect(readSender(from)).toBe(sender);
+  });
+
   it.each([
     '', '<>', 'lab at x.com', 'lab@x.com, icu@x.com', 'lab@x.com, icu', 'lab@x.com icu@x.com', 'nobody:;', 'nobody:;, lab@x.com', 'Ward: lab@x.com', '<lab@x.com> <icu@x.com>', '"lab@x.com',
-    '@x.com', 'lab@', 'Lab <lab>', '<@x.com>', 'a@b@x.com', 'lab@x.com\nLab',
+    '@x.com', 'lab@', 'Lab <lab>', '<@x.com>', 'a@b@x.com', 'lab@x.com\nLab', 'Lab @ Night <"v@example.com".attacker.net>',
   ])('reads no sender in %j', (from) => {
     expect(readSender(from)).toBeNull();
   });

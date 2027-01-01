@@ -36,6 +36,23 @@ describe('the envelope of an email', () => {
     expect(envelopeOf(email('Subject: one', 'Subject: two')).subject).toBe('one');
   });
 
+  it.each([
+    ['Lab @ Night <lab@hospital.org>', 'lab@hospital.org'],
+    ['jane@home.org <noreply@hospital.org>', 'noreply@hospital.org'],
+    ['<lab@hospital.org> Lab', 'lab@hospital.org'],
+    ['lab@hospital.org Lab', 'lab@hospital.org'],
+    ['jane@home.org <noreply@hospital.org>, other@clinic.org', 'noreply@hospital.org'],
+  ])('has the address of %j, whose name should have quotes', (from, address) => {
+    expect(envelopeOf(email(`From: ${from}`)).from).toBe(address);
+  });
+
+  it.each([
+    'lab at hospital.org', '<lab@hospital.org> <icu@hospital.org>', 'lab@hospital.org icu@hospital.org', 'Lab (night <lab@hospital.org>', '"lab@hospital.org" Lab',
+    'lab at hospital.org, icu@hospital.org',
+  ])('has no address for %j, where none stands by itself', (from) => {
+    expect(envelopeOf(email(`From: ${from}`)).from).toBe('');
+  });
+
   it('has no address for a group', () => {
     expect(envelopeOf(email('To: undisclosed-recipients:;')).to).toBe('');
   });

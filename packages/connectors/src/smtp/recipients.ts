@@ -70,6 +70,8 @@ class EntryScanner {
 const ONE_ADDRESS = /^(?:[^<>@:]*:)?(?:(?<name>[^<>:]*)<\s*(?<bracketed>[^\s<>]+)\s*>|\s*(?<bare>[^\s<>:[]+(?:\[[^\s<>]*\])?))$/;
 /** In a mask. The name may be any text: a sender names one mailbox, so nobody is left out. */
 const ONE_SENDER = /^(?:[^<>:]*<\s*(?<bracketed>[^\s<>]+)\s*>[^<>:]*|\s*(?<bare>[^\s<>:[]+(?:\[[^\s<>]*\])?))$/;
+/** In a mask, `lab@x.com Lab`: no sender of ours, but one that an email may come from. */
+const NAME_AFTER = /^\s*(?<bare>[^\s<>:@[]+@[^\s<>:@]+)\s[^<>:@]*$/;
 /** nodemailer also takes `lab`, `lab@` and `@x.com` in angle brackets or beside a name, and mails to or as those. */
 const WHOLE_ADDRESS = /^[^@]+@[^@]+$/;
 const EMPTY_GROUP = /^[^<>@:]+:$/;
@@ -89,12 +91,23 @@ function withoutQuotes(text: string): string {
   return text.replaceAll(/["\\]/g, '');
 }
 
-/** Whether nodemailer mails to or as the `address` that the entry holds, and to nobody else. */
-function isMailedAsWritten({ text, mask }: Entry, address: string): boolean {
+/** What the entry has where its mask has the `address`. */
+function writtenAddress({ text, mask }: Entry, address: string): string {
   const at = mask.lastIndexOf(address);
-  const written = withoutQuotes(text.slice(at, at + address.length));
+  return text.slice(at, at + address.length);
+}
+
+/** Whether nodemailer mails to or as the address `written` in `text`, and to nobody else. */
+function isMailedAsWritten(text: string, written: string): boolean {
   const mailed = addressparser(text, { flatten: true }).map((mailbox) => withoutQuotes(mailbox.address));
-  return mailed.length === 1 && mailed[0] === written;
+  return mailed.length === 1 && mailed[0] === withoutQuotes(written);
+}
+
+/** The text beside `<address>`, before or after it, without its comments. */
+function nameBeside({ text, mask }: Entry): string {
+  const uncommented = mask.split('').map((char, at) => (char === ' ' ? ' ' : text.charAt(at))).join('');
+  const beside = `${uncommented.slice(0, mask.indexOf('<'))} ${uncommented.slice(mask.indexOf('>') + 1)}`;
+  return withoutQuotes(beside).replaceAll(/\s+/g, ' ').trim();
 }
 
 function kindOf(entry: Entry): keyof Recipients {
@@ -103,7 +116,7 @@ function kindOf(entry: Entry): keyof Recipients {
   if (open) return 'unread';
   if (EMPTY_GROUP.test(trimmed)) return endedBy === ';' ? 'nobody' : 'unread';
   const address = onlyAddress(trimmed);
-  return address !== null && isMailedAsWritten(entry, address) ? 'readable' : 'unread';
+  return address !== null && isMailedAsWritten(entry.text, writtenAddress(entry, address)) ? 'readable' : 'unread';
 }
 
 /**
@@ -117,7 +130,10 @@ export function readRecipients(list: string): Recipients {
   return { readable: of('readable'), unread: of('unread'), nobody: of('nobody') };
 }
 
-/** A sender that nodemailer mails as written, or null: without one it sends as `MAIL FROM:<>`, a bounce (#869). */
+/**
+ * A sender that nodemailer mails as written, or null: without one it refuses the email or sends it as a bounce (#869).
+ * A name that it takes only in quotes, as the one in `Lab @ Night <lab@x.com>`, gets them.
+ */
 export function readSender(from: string): string | null {
   const [entry, ...others] = new EntryScanner(from).scan();
   if (entry === undefined || others.length > 0 || entry.open) return null;
@@ -125,5 +141,24 @@ export function readSender(from: string): string | null {
   const { bracketed, bare } = ONE_SENDER.exec(mask)?.groups ?? {};
   const address = bracketed ?? bare;
   if (address === undefined || !WHOLE_ADDRESS.test(address) || LINE_END.test(mask)) return null;
-  return isMailedAsWritten(entry, address) ? entry.text.trim() : null;
+  const written = writtenAddress(entry, address);
+  if (isMailedAsWritten(entry.text, written)) return entry.text.trim();
+  const quoted = `"${nameBeside(entry)}" <${written}>`;
+  return bracketed !== undefined && isMailedAsWritten(quoted, written) ? quoted : null;
+}
+
+/**
+ * The address of the first mailbox in the field of an email that came in, or none. nodemailer reads none beside a name
+ * that should have quotes, as in `jane@home.org <noreply@x.com>`, which many systems send.
+ */
+export function firstAddress(field: string): string {
+  const [first] = addressparser(field);
+  if (first === undefined || first.group !== undefined || first.address !== '') return first?.address ?? '';
+  const [entry] = new EntryScanner(field).scan();
+  if (entry === undefined || entry.open) return '';
+  const { bracketed, bare } = (ONE_SENDER.exec(entry.mask) ?? NAME_AFTER.exec(entry.mask))?.groups ?? {};
+  const address = bracketed ?? bare;
+  if (address === undefined || !WHOLE_ADDRESS.test(address)) return '';
+  const written = writtenAddress(entry, address);
+  return isMailedAsWritten(written, written) ? written : '';
 }

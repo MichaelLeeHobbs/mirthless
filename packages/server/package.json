@@ -37,7 +37,7 @@
     "fast-xml-parser": "^5.12.2",
     "helmet": "9.0.0",
     "jsonwebtoken": "9.0.3",
-    "nodemailer": "^10.6.8",
+    "nodemailer": "^11.4.1",
     "openid-client": "6.9.1",
     "pg": "8.23.1",
     "pg-boss": "12.43.0",
