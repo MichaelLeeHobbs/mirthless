@@ -2,9 +2,10 @@
 // source's row, so the write of that status waits, and then ends the connection that waits for it, as the
 // end of the server would.
 
-import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createChannelSchema } from '@galvanigraph/core-models';
+import { AlertManager } from '@galvanigraph/engine';
 import { adminActor, deleteTestChannel, describeIntegration, heldTransactions, loadServerModules, unwrap, WAIT, waitForBlocked, type ServerModules, type TestActor } from './_setup.js';
 import { WAITS_FOR_THE_LOCK } from './support/killed-server.js';
 
@@ -27,6 +28,7 @@ describeIntegration('The final status of a message and its processed mark (real 
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await held.endAll();
     await shutdown.undeployAll(engineMod.getEngine(), silent);
     for (const id of created.splice(0)) await deleteTestChannel(mods, id);
@@ -71,14 +73,16 @@ describeIntegration('The final status of a message and its processed mark (real 
     return rows[0];
   }
 
-  /** What waits for a lock of `holder`. */
-  async function blockedBy(holder: Awaited<ReturnType<typeof held.hold>>): Promise<number> {
+  /** The connection whose write of a final status waits for a lock of `holder`. */
+  async function finalStatusBlockedBy(holder: Awaited<ReturnType<typeof held.hold>>): Promise<number> {
     const { rows: [own] } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
-    const waiting = async (): Promise<number[]> => (await mods.pool.query<{ pid: number }>(
-      'SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))', [own!.pid],
-    )).rows.map((row) => row.pid);
+    const waiting = async (): Promise<{ pid: number; query: string }[]> => (await mods.pool.query<{ pid: number; query: string }>(
+      'SELECT pid, query FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))', [own!.pid],
+    )).rows;
     await expect.poll(waiting, WAIT).toHaveLength(1);
-    return (await waiting())[0]!;
+    const [blocked] = await waiting();
+    expect(blocked?.query, 'the message came to another write than that of its final status').toContain('WITH update_message AS');
+    return blocked!.pid;
   }
 
   /** Sends a message whose script waits for the resources table, and ends the connection that gives it its final status. */
@@ -88,7 +92,7 @@ describeIntegration('The final status of a message and its processed mark (real 
     await waitForBlocked(mods.pool, 'select %"resources"');
     const row = await held.hold('SELECT 1 FROM connector_messages WHERE channel_id = $1 AND meta_data_id = 0 FOR NO KEY UPDATE', [id]);
     await held.end(scripts, 'ROLLBACK');
-    await mods.pool.query('SELECT pg_terminate_backend($1)', [await blockedBy(row)]);
+    await mods.pool.query('SELECT pg_terminate_backend($1)', [await finalStatusBlockedBy(row)]);
     await sent;
     await held.end(row, 'ROLLBACK');
   }
@@ -102,25 +106,28 @@ describeIntegration('The final status of a message and its processed mark (real 
   const refuses = `${WAITS_FOR_THE_LOCK} throw new Error('refused');`;
 
   it.each([
-    ['its source transformer fails', transformer(refuses), 'RECEIVED', 'ERROR'],
-    ['its source filter refuses it', { ...filter('return false;'), scripts: { preprocessor: WAITS_FOR_THE_LOCK } }, 'RECEIVED', 'FILTERED'],
-    ['its destination fails', destination(refuses), 'TRANSFORMED', 'ERROR'],
-    ['its postprocessor fails', { scripts: { postprocessor: refuses } }, 'TRANSFORMED', 'ERROR'],
-    ['all goes well', { scripts: { postprocessor: WAITS_FOR_THE_LOCK } }, 'TRANSFORMED', 'SENT'],
-  ])('a message whose final status is lost is not processed, and the next start gives it the status, when %s', async (_when, over, before, final) => {
+    ['its source transformer fails', transformer(refuses), 'RECEIVED', 'ERROR', ['SOURCE_TRANSFORMER']],
+    ['its source filter refuses it', { ...filter('return false;'), scripts: { preprocessor: WAITS_FOR_THE_LOCK } }, 'RECEIVED', 'FILTERED', null],
+    ['its destination fails', destination(refuses), 'TRANSFORMED', 'ERROR', ['DESTINATION_CONNECTOR']],
+    ['its postprocessor fails', { scripts: { postprocessor: refuses } }, 'TRANSFORMED', 'ERROR', ['POSTPROCESSOR_SCRIPT']],
+    ['all goes well', { scripts: { postprocessor: WAITS_FOR_THE_LOCK } }, 'TRANSFORMED', 'SENT', null],
+  ])('a message whose final status is lost is not processed, and the next start gives it the status, with an alert for an ERROR, when %s', async (_when, over, before, final, alerted) => {
     const id = await deployed(over);
 
     await losesItsFinalStatus(id);
     expect(await stored(id)).toEqual({ processed: false, status: before });
+    const alerts = vi.spyOn(AlertManager.prototype, 'handleEvent');
     await restarted(id);
 
+    const ofRecovery = (): unknown[] => alerts.mock.calls.map(([event]) => event.errorTypes);
+    await expect.poll(ofRecovery, WAIT).toEqual(alerted === null ? [] : [expect.arrayContaining(alerted)]);
     expect(await stored(id)).toEqual({ processed: true, status: final });
     expect(await counted(id)).toEqual({ SENT: 0, FILTERED: 0, ERROR: 0, [final]: 1, lifetime: 1 });
   });
 
   it('a message that had failed is not run again, though its script would pass now', async () => {
     const name = `itest-947-${randomUUID()}`;
-    const id = await deployed(transformer(`await getResource('${name}');`));
+    const id = await deployed(transformer(`if ((await getResource('${name}')) === null) throw new Error('no such resource');`));
     await losesItsFinalStatus(id);
     expect(await stored(id)).toEqual({ processed: false, status: 'RECEIVED' });
     const { ResourceService } = await import('../../src/services/resource.service.js');

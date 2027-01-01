@@ -1,4 +1,5 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
+import type { RaisedErrorType } from '../alerts/alert-evaluator.js';
 import type { RedispatchOutcome } from './destination-redispatcher.js';
 import { INTERRUPTED_TOO_OFTEN, MAX_INTERRUPTIONS, type RunCounter } from './run-limit.js';
 
@@ -29,8 +30,11 @@ export interface RecoveryStore {
   hasSourceError(channelId: string, messageId: number): Promise<Result<boolean>>;
   /** The source's final status, its count and the processed mark: all of them or none. */
   finalizeMessage(channelId: string, messageId: number, status: 'SENT' | 'ERROR'): Promise<Result<void>>;
-  /** The same, as ERROR, for a message that had failed before it was routed: nobody may have been alerted to it yet. */
-  endFailed(channelId: string, messageId: number): Promise<Result<void>>;
+  /**
+   * The same, as ERROR, for a message that had failed before the stop: nobody may have been alerted to it yet.
+   * Where it failed is not stored, so `errorTypes` has every type that the alert may be set for.
+   */
+  endFailed(channelId: string, messageId: number, errorTypes: readonly RaisedErrorType[]): Promise<Result<void>>;
   runsOf(channelId: string): RunCounter;
 }
 
@@ -70,6 +74,10 @@ interface RunOutcome extends MessageOutcome {
   readonly finished: boolean;
 }
 
+const SOURCE_FAILURE: readonly RaisedErrorType[] = ['SOURCE_CONNECTOR', 'PREPROCESSOR_SCRIPT', 'SOURCE_FILTER', 'SOURCE_TRANSFORMER'];
+const FAILURE_ONCE_ROUTED: readonly RaisedErrorType[] = ['POSTPROCESSOR_SCRIPT', 'SOURCE_CONNECTOR'];
+const DESTINATION_FAILURE: readonly RaisedErrorType[] = ['DESTINATION_CONNECTOR', 'DESTINATION_FILTER', 'DESTINATION_TRANSFORMER'];
+
 const PAGE_SIZE = 200;
 const CONCURRENCY = 5;
 
@@ -89,6 +97,10 @@ function nextToRun(messages: readonly UnprocessedMessage[], from: number): reado
 function stoppedBeforeRouting(connectors: readonly ConnectorMessageRecord[]): boolean {
   const source = connectors.find((c) => c.metaDataId === 0);
   return source?.status === 'RECEIVED' || (source?.status === 'TRANSFORMED' && !connectors.some((c) => c.metaDataId > 0));
+}
+
+function hasFailedDestination(connectors: readonly ConnectorMessageRecord[]): boolean {
+  return connectors.some((c) => c.metaDataId > 0 && c.status === 'ERROR');
 }
 
 export class RecoveryManager {
@@ -165,7 +177,8 @@ export class RecoveryManager {
       const failed = await this.store.hasSourceError(channelId, messageId);
       if (!failed.ok) return { recovered: 0, errors: 1, skipped: 0, left: true };
       if (failed.value) {
-        const closed = await this.store.endFailed(channelId, messageId);
+        const received = connectors.some((c) => c.metaDataId === 0 && c.status === 'RECEIVED');
+        const closed = await this.store.endFailed(channelId, messageId, received ? SOURCE_FAILURE : FAILURE_ONCE_ROUTED);
         return { recovered: 0, errors: 1, skipped: 0, left: !closed.ok };
       }
     }
@@ -232,7 +245,12 @@ export class RecoveryManager {
     if (!now.ok) return false;
     const sourceError = await this.store.hasSourceError(channelId, messageId);
     if (!sourceError.ok) return false;
-    const failed = sourceError.value || now.value.some((c) => c.metaDataId > 0 && c.status === 'ERROR');
-    return (await this.store.finalizeMessage(channelId, messageId, failed ? 'ERROR' : 'SENT')).ok;
+    const failedBefore = [
+      ...(sourceError.value ? FAILURE_ONCE_ROUTED : []),
+      ...(hasFailedDestination(before) ? DESTINATION_FAILURE : []),
+    ];
+    if (failedBefore.length > 0) return (await this.store.endFailed(channelId, messageId, failedBefore)).ok;
+    // The redispatch of a destination that failed just now has raised its alert.
+    return (await this.store.finalizeMessage(channelId, messageId, hasFailedDestination(now.value) ? 'ERROR' : 'SENT')).ok;
   }
 }

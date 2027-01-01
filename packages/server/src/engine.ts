@@ -1578,13 +1578,13 @@ export class EngineManager {
         return found;
       },
       finalizeMessage,
-      endFailed: async (channelId, messageId) => {
+      endFailed: async (channelId, messageId, errorTypes) => {
         const ended = await finalizeMessage(channelId, messageId, 'ERROR');
         if (!ended.ok) return ended;
-        logger.error({ channelId, messageId }, 'Crash recovery closed a message that had failed as ERROR and did not run it again');
+        logger.error({ channelId, messageId }, 'Crash recovery closed a message as ERROR that had failed before the server stopped, and did not run it again');
         await recovery.raiseAlert({
-          channelId, errorTypes: ['SOURCE_CONNECTOR'], timestamp: Date.now(),
-          errorMessage: `Crash recovery marked message ${String(messageId)} ERROR: it had failed before the server stopped, and was not run again. The message says why it failed.`,
+          channelId, errorTypes, timestamp: Date.now(),
+          errorMessage: `Crash recovery marked message ${String(messageId)} ERROR: it had failed before the server stopped, and was not run again. The message says why, if the channel's storage mode keeps that.`,
         });
         return ended;
       },
