@@ -1,6 +1,17 @@
 # What CI runs
 
-`.github/workflows/ci.yml` runs on every pull request to `main` and every push to `main`. On a pull request, its first job, `changes`, looks at which files changed and picks the jobs the change needs. The rules live in one script, [`scripts/ci/classify-changes.mjs`](../../scripts/ci/classify-changes.mjs), with table tests beside it that `pnpm gate` runs (`pnpm test:ci`). Why it works this way: D-288 in [`DECISIONS.md`](../progress/DECISIONS.md).
+`.github/workflows/ci.yml` runs on every pull request to `main` and every push to `main`. On a pull request, its first job, `changes`, looks at which files changed and picks the jobs the change needs. The rules live in one script, [`scripts/ci/classify-changes.mjs`](../../scripts/ci/classify-changes.mjs), with table tests beside it that `pnpm gate` runs (`pnpm test:ci`). Why it works this way: D-288 in [`DECISIONS.md`](../progress/DECISIONS.md), and [D-702](../progress/decisions/D-702.md).
+
+| Job | What it runs |
+|---|---|
+| `lint` | Build, lint, the tests of the CI scripts and `pnpm audit` |
+| `unit (server)`, `unit (web)`, `unit (other)` | Unit tests with each package's coverage minimums. `other` is every package but those two |
+| `pg-integration (1)`, `(2)`, `(3)` | The server's integration suite, a third of its files in each, on a Postgres of its own |
+| `connector-integration` | The connector suites against real brokers and servers |
+| `e2e` | The Playwright specs |
+| `docs` | The unit tests that read a changed doc |
+
+All of them start at the same time, and a round takes as long as its slowest job (D-702). Below, "gate" means `lint` and `unit`, which together run what `pnpm gate` does.
 
 A pull request is compared with its merge base on `main`.
 
@@ -19,7 +30,9 @@ The server's docs guards that read the repository through `readRepoFile` (connec
 
 A package's jobs come from the workspace dependency graph: a job runs when a package it exercises, or one of that package's dependencies, changed. Connector integration exercises connectors; the Postgres lane, server; e2e, server and web.
 
-Inside the gate, build, lint and `pnpm audit` always cover the whole repository. Lint runs ESLint and then `pnpm typecheck:tests`, which type-checks what the build leaves out: each package's tests, Vite and Vitest configs (its `tsconfig.test.json`) and `e2e/` (#242, D-305). Only the unit tests narrow, to the changed packages and the packages that depend on them, and each package's coverage minimums still apply. They run one package after the other, because each suite starts about as many workers as the machine has cores (D-540).
+Inside the gate, build, lint and `pnpm audit` always cover the whole repository. Lint runs ESLint and then `pnpm typecheck:tests`, which type-checks what the build leaves out: each package's tests, Vite and Vitest configs (its `tsconfig.test.json`) and `e2e/` (#242, D-305). Only the unit tests narrow, to the changed packages and the packages that depend on them, and a group with none of those has no job. A package is never split over two jobs, because its coverage minimums are for the whole of it. In `unit (other)` one package runs after the other, because each suite starts about as many workers as the machine has cores (D-540).
+
+The integration suite runs its files one at a time against one database, so it is split by file: `vitest --shard` gives each file to one shard, by a hash of its path. `classify-changes.test.mjs` checks that no shard is missing from the workflow. To run one as CI does: `pnpm test:integration --shard=2/3`.
 
 These run everything, whatever changed:
 
@@ -27,7 +40,7 @@ These run everything, whatever changed:
 - a version tag (`docker-build.yml` calls `ci.yml` before it publishes images),
 - an empty diff, or one the classifier cannot compute (no merge base, a script error).
 
-Dependency changes move `pnpm-lock.yaml`, so they run everything, `pnpm audit` included. A docs-only or e2e-only pull request skips the gate job and with it the audit; the next push to `main` runs it.
+Dependency changes move `pnpm-lock.yaml`, so they run everything, `pnpm audit` included. A docs-only or e2e-only pull request skips `lint` and with it the audit; the next push to `main` runs it.
 
 ## What a run costs
 
@@ -60,7 +73,9 @@ The trace has no screenshots, only the page's own content at each step. Playwrig
 
 ## The required check
 
-`ci-ok` needs every other job and runs even when they fail. It passes when each job passed or was skipped and fails when any failed or was cancelled. A skipped job never reports a status, so branch protection on `main` requires `ci-ok` alone, not the individual jobs. The check must come from the GitHub Actions app. A branch need not be up to date with `main` to merge; the full run on every push to `main` catches what two green pull requests break together. Force pushes to `main` and deleting it are blocked. Admins can still merge past a red `ci-ok`, for an emergency.
+`ci-ok` needs every other job and runs even when they fail. It passes when each job that `changes` planned passed and each other one was skipped, and fails for anything else: a job that failed or was cancelled, and one that was skipped although it was planned ([`scripts/ci/check-results.mjs`](../../scripts/ci/check-results.mjs)). A skipped job never reports a status, so branch protection on `main` requires `ci-ok` alone, not the individual jobs. The check must come from the GitHub Actions app. A branch need not be up to date with `main` to merge; the full run on every push to `main` catches what two green pull requests break together. Force pushes to `main` and deleting it are blocked. Admins can still merge past a red `ci-ok`, for an emergency.
+
+A new push to a pull request cancels the round of the push before it, so `ci-ok` is red on that older commit. Rounds on `main` and on a tag are never cancelled.
 
 ## Checking a diff locally
 
@@ -72,4 +87,6 @@ prints the jobs a diff from `origin/main` to `HEAD` would run, with the reason w
 
 ## Adding a job
 
-Add it to `CI_JOBS` in the classifier and to `ci-ok`'s `needs`, and give it an `if:` on a `changes` output. `classify-changes.test.mjs` fails until all three agree.
+Add it with its `changes` output to `JOB_OUTPUT` in the classifier, add it to `ci-ok`'s `needs`, and give it an `if:` on that output. `classify-changes.test.mjs` fails until all three agree.
+
+The account runs about 20 jobs at once, for all pull requests together, and a round that runs everything takes 9 of them.
