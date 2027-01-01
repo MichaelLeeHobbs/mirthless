@@ -692,10 +692,11 @@ describe('the role editor', () => {
 
 describe('the settings', () => {
   const NAME = 'Server name';
-  const setting = (key: string, value: string, type = 'string'): Json => ({ id: key, key, value, type, description: null, category: 'general', createdAt: AT, updatedAt: AT });
+  const setting = (key: string, value: string, type = 'string', revision = 1): Json => ({ id: key, key, value, revision, type, description: null, category: 'general', createdAt: AT, updatedAt: AT });
   const store = (name: string, prunerOn = 'false', cron = '0 3 * * *'): void => {
     answers['GET /settings'] = () => ok([setting('general.server_name', name), setting('pruner.enabled', prunerOn, 'boolean'), setting('pruner.cron_expression', cron)]);
   };
+  const schedule = (enabled: unknown, cronExpression: unknown): Json => ({ enabled, cronExpression, revisions: { enabled: 2, cronExpression: 2 }, lastRunAt: null, lastRunResult: null });
 
   async function openSettings(prunerOn?: string): Promise<void> {
     store('Lab', prunerOn);
@@ -705,34 +706,29 @@ describe('the settings', () => {
 
   it.each([
     ['the time leaves the pruner off', { enabled: 'true' }, { enabled: false, cronExpression: '0 3 * * *' },
-      (): void => { type('Schedule', '30 1 * * *'); }, { enabled: false, cronExpression: '30 1 * * *' }],
+      (): void => { type('Schedule', '30 1 * * *'); }, { cronExpression: '30 1 * * *', revisions: { cronExpression: 1 } }],
     ['whether it is on leaves the time', { enabled: 'false' }, { enabled: false, cronExpression: '0 5 * * *' },
-      (): void => { fireEvent.click(screen.getByRole('switch', { name: 'Prune on a schedule' })); }, { enabled: true, cronExpression: '0 5 * * *' }],
+      (): void => { fireEvent.click(screen.getByRole('switch', { name: 'Prune on a schedule' })); }, { enabled: true, revisions: { enabled: 1 } }],
   ])('of the pruner: a save of %s that a colleague set since the page was opened (#668)', async (_what, opened, theirs, change, saved) => {
     await openSettings(opened.enabled);
-    answers['GET /admin/prune/schedule'] = () => ok({ ...theirs, lastRunAt: null, lastRunResult: null });
-    answers['PUT /admin/prune/schedule'] = (body) => {
-      store('Lab', String(body['enabled']), String(body['cronExpression']));
-      return ok({ ...body, lastRunAt: null, lastRunResult: null });
+    const now = { ...theirs, ...saved };
+    answers['PUT /admin/prune/schedule'] = () => {
+      store('Lab', String(now.enabled), now.cronExpression);
+      return ok(schedule(now.enabled, now.cronExpression));
     };
     change();
     press('Save changes');
 
     expect(await sends(1)).toEqual(saved);
     await waitFor(() => { expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull(); });
-    expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Prune on a schedule' }).checked).toBe(saved.enabled);
-    expect(field('Schedule').value).toBe(saved.cronExpression);
+    expect(screen.getByRole<HTMLInputElement>('switch', { name: 'Prune on a schedule' }).checked).toBe(now.enabled);
+    expect(field('Schedule').value).toBe(now.cronExpression);
   });
 
   it('show what was saved when it cannot be read again, and save on it', async () => {
     await openSettings();
-    answers['PUT /settings/bulk'] = () => ok([setting('general.server_name', 'Lab 2')]);
-    answers['GET /admin/prune/schedule'] = () => ok({ enabled: false, cronExpression: '0 3 * * *', lastRunAt: null, lastRunResult: null });
-    answers['PUT /admin/prune/schedule'] = (body) => {
-      const saved = { ...body, lastRunAt: null, lastRunResult: null };
-      answers['GET /admin/prune/schedule'] = () => ok(saved);
-      return ok(saved);
-    };
+    answers['PUT /settings/bulk'] = () => ok([setting('general.server_name', 'Lab 2', 'string', 2)]);
+    answers['PUT /admin/prune/schedule'] = (body) => ok(schedule(body['enabled'] ?? false, '30 1 * * *'));
     answers['GET /settings'] = () => refused(503, 'Server is starting');
     type(NAME, 'Lab 2');
     type('Schedule', '30 1 * * *');
@@ -747,7 +743,12 @@ describe('the settings', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Prune on a schedule' }));
     press('Save changes');
     await sends(3);
-    expect(sent[2]).toEqual({ enabled: true, cronExpression: '30 1 * * *' });
+    expect(sent[2]).toEqual({ enabled: true, revisions: { enabled: 2 } });
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull(); });
+
+    type(NAME, 'Lab 3');
+    press('Save changes');
+    expect(await sends(4)).toMatchObject({ settings: [{ value: 'Lab 3', revision: 2 }] });
   });
 
   /** Each case has a reason of its own: the store leaves out a notice that comes again at once. */
@@ -765,7 +766,6 @@ describe('the settings', () => {
       stored('Lab 2');
       return ok([setting('general.server_name', 'Lab 2'), password]);
     };
-    answers['GET /admin/prune/schedule'] = () => ok({ enabled: false, cronExpression: '0 3 * * *', lastRunAt: null, lastRunResult: null });
     answers['PUT /admin/prune/schedule'] = () => refused(503, 'Server is starting');
     type(NAME, 'Lab 2');
     type('Password', 'typed');
@@ -785,13 +785,65 @@ describe('the settings', () => {
   ])('say that nothing was saved when %s', async (_when, label, value, reason) => {
     await openSettings();
     answers['PUT /settings/bulk'] = () => refused(503, reason);
-    answers['GET /admin/prune/schedule'] = () => refused(503, reason);
+    answers['PUT /admin/prune/schedule'] = () => refused(503, reason);
     type(label, value);
 
     press('Save changes');
 
     await waitFor(() => { expect(notices()).toContain(`Not saved: ${reason}`); });
     expect(field(label).value).toBe(value);
+  });
+
+  it('keep what was typed over a change made elsewhere, show that change, and save over it only once it was seen (#655)', async () => {
+    const message = 'Setting "general.server_name" has been modified by another user';
+    const theirs = 'Server name has been modified by another user. Stored now: Theirs';
+    await openSettings();
+    type(NAME, 'Typed');
+    answers['PUT /settings/bulk'] = () => {
+      answers['GET /settings'] = () => ok([setting('general.server_name', 'Theirs', 'string', 2)]);
+      return refused(409, message);
+    };
+    press('Save changes');
+
+    expect(await sends(1)).toMatchObject({ settings: [{ value: 'Typed', revision: 1 }] });
+    await waitFor(() => { expect(notices()).toContain(`Not saved: ${message}`); });
+    expect(await screen.findByText(theirs)).toBeTruthy();
+    expect(field(NAME).value).toBe('Typed');
+    type(NAME, 'Typed on');
+    expect(screen.getByText(theirs)).toBeTruthy();
+    press('Save changes');
+    expect(await sends(2)).toMatchObject({ settings: [{ value: 'Typed on', revision: 1 }] });
+    await waitFor(() => { expect(takesInput(NAME)).toBe(true); });
+
+    press('Use stored value of Server name');
+    expect(field(NAME).value).toBe('Theirs');
+    expect(screen.queryByText(theirs)).toBeNull();
+    type(NAME, 'Typed again');
+    press('Save changes');
+    expect(await sends(3)).toMatchObject({ settings: [{ value: 'Typed again', revision: 2 }] });
+  });
+
+  it.each([
+    // Turned off and on again meanwhile: a switch that stands as it was turned is no edit.
+    ['a switch', setting('pruner.enabled', 'true', 'boolean', 3), setting('pruner.enabled', 'true', 'boolean', 1), 'Prune on a schedule', 'on'],
+    ['a secret', setting('smtp.auth_pass', REDACTED, 'password', 2), setting('smtp.auth_pass', '', 'password', 1), 'Password', 'a value that is never shown'],
+    ['a secret that is gone', setting('smtp.auth_pass', '', 'password', 2), setting('smtp.auth_pass', REDACTED, 'password', 1), 'Password', 'nothing'],
+    ['a CA', setting('smtp.ca_cert_id', A, 'string', 2), setting('smtp.ca_cert_id', '', 'string', 1), 'Trust CA', 'Hospital CA'],
+  ])('show %s that somebody else changed as it is read, not as it is stored', async (_what, theirs, before, label, shown) => {
+    answers['GET /certificates'] = () => ok([{ id: A, name: 'Hospital CA', type: 'CA' }, { id: 'b', name: 'Lab CA', type: 'CA' }]);
+    answers['GET /settings'] = () => ok([before]);
+    open('/settings', '/settings', <SettingsPage />);
+    const input = await screen.findByLabelText(label, { selector: 'input' });
+    if (label === 'Trust CA') {
+      fireEvent.mouseDown(input);
+      fireEvent.click(await screen.findByRole('option', { name: 'Lab CA' }));
+    } else if (label === 'Password') type(label, 'typed');
+    else fireEvent.click(input);
+    answers['GET /settings'] = () => ok([theirs]);
+
+    await readAgain();
+
+    expect(await screen.findByText(`${label} has been modified by another user. Stored now: ${shown}`)).toBeTruthy();
   });
 
   it('keep what was typed when a restore has them read again, and show what it stored once that is discarded (#680)', async () => {

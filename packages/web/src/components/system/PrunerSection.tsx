@@ -10,6 +10,7 @@ import Alert from '@mui/material/Alert';
 import CircularProgress from '@mui/material/CircularProgress';
 import Chip from '@mui/material/Chip';
 import { ConfirmDialog } from '../common/ConfirmDialog.js';
+import { ChangedMeanwhile, type SettingEdit } from '../settings/ChangedMeanwhile.js';
 import { ErrorState } from '../common/states/ErrorState.js';
 import { usePrunerStatus, useUpdatePrunerSchedule, useRunPrunerNow } from '../../hooks/use-pruner.js';
 import { usePermissions } from '../../hooks/use-permissions.js';
@@ -34,15 +35,20 @@ function isFailed(run: RunResult & { readonly failed?: boolean }): boolean {
   return run.failed === true || run.failedChannelIds.length > 0;
 }
 
+/** What was typed, unless it is what is stored: that is no edit, and saving it would only be refused for its revision. */
+function pending<T>(edit: SettingEdit<T> | null, stored: T): SettingEdit<T> | null {
+  return edit === null || edit.value === stored ? null : edit;
+}
+
 export function PrunerSection(): ReactNode {
   const mayRead = usePermissions().has(PERMISSION.SETTINGS_READ);
   const { data: status, error, refetch } = usePrunerStatus(mayRead);
   const updateMutation = useUpdatePrunerSchedule();
   const runNowMutation = useRunPrunerNow();
 
-  // Null follows the server, also in the save, so that does not undo someone else's change to the field left alone.
-  const [editedEnabled, setEditedEnabled] = useState<boolean | null>(null);
-  const [editedCron, setEditedCron] = useState<string | null>(null);
+  // Null follows the server, and is left out of the save, so that does not undo someone else's change to the field left alone.
+  const [editedEnabled, setEditedEnabled] = useState<SettingEdit<boolean> | null>(null);
+  const [editedCron, setEditedCron] = useState<SettingEdit | null>(null);
 
   const [confirming, setConfirming] = useState(false);
   const handleRunNow = (): void => {
@@ -66,12 +72,16 @@ export function PrunerSection(): ReactNode {
     );
   }
 
-  const enabled = editedEnabled ?? status.enabled;
-  const cronExpression = editedCron ?? status.cronExpression;
+  const newEnabled = pending(editedEnabled, status.enabled);
+  const newCron = pending(editedCron, status.cronExpression);
+  const enabled = newEnabled?.value ?? status.enabled;
+  const cronExpression = newCron?.value ?? status.cronExpression;
+  const outdated = (edit: SettingEdit<unknown> | null, revision: number): boolean => !updateMutation.isPending && edit !== null && edit.revision !== revision;
   const handleSave = (): void => {
     updateMutation.mutate({
-      ...(editedEnabled === null ? {} : { enabled: editedEnabled }),
-      ...(editedCron === null ? {} : { cronExpression: editedCron }),
+      ...(newEnabled === null ? {} : { enabled: newEnabled.value }),
+      ...(newCron === null ? {} : { cronExpression: newCron.value }),
+      revisions: { ...(newEnabled === null ? {} : { enabled: newEnabled.revision }), ...(newCron === null ? {} : { cronExpression: newCron.revision }) },
     }, {
       onSuccess: () => { setEditedEnabled(null); setEditedCron(null); },
     });
@@ -88,7 +98,7 @@ export function PrunerSection(): ReactNode {
           control={(
             <Switch
               checked={enabled}
-              onChange={(_, checked) => { setEditedEnabled(checked === status.enabled ? null : checked); }}
+              onChange={(_, checked) => { setEditedEnabled({ value: checked, revision: newEnabled?.revision ?? status.revisions.enabled }); }}
               disabled={updateMutation.isPending}
             />
           )}
@@ -105,7 +115,7 @@ export function PrunerSection(): ReactNode {
         <TextField
           label="Cron Expression"
           value={cronExpression}
-          onChange={(e) => { setEditedCron(e.target.value === status.cronExpression ? null : e.target.value); }}
+          onChange={(e) => { setEditedCron({ value: e.target.value, revision: newCron?.revision ?? status.revisions.cronExpression }); }}
           disabled={updateMutation.isPending}
           size="small"
           sx={{ width: 300 }}
@@ -114,7 +124,7 @@ export function PrunerSection(): ReactNode {
         <Button
           variant="contained"
           onClick={handleSave}
-          disabled={updateMutation.isPending}
+          disabled={updateMutation.isPending || (newEnabled === null && newCron === null)}
         >
           Save Schedule
         </Button>
@@ -132,6 +142,18 @@ export function PrunerSection(): ReactNode {
         <Alert severity="error" sx={{ mb: 2 }}>
           Failed to update schedule: {updateMutation.error.message}
         </Alert>
+      )}
+
+      {outdated(newEnabled, status.revisions.enabled) && (
+        <Box sx={{ mb: 2 }}>
+          <ChangedMeanwhile label="Auto-prune enabled" stored={status.enabled ? 'on' : 'off'} onUseStored={() => { setEditedEnabled(null); updateMutation.reset(); }} />
+        </Box>
+      )}
+
+      {outdated(newCron, status.revisions.cronExpression) && (
+        <Box sx={{ mb: 2 }}>
+          <ChangedMeanwhile label="Cron Expression" stored={status.cronExpression} onUseStored={() => { setEditedCron(null); updateMutation.reset(); }} />
+        </Box>
       )}
 
       {updateMutation.isSuccess && (

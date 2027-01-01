@@ -12,6 +12,7 @@ import { PERMISSION } from '../lib/permissions.js';
 import { PageHeader } from '../components/common/PageHeader.js';
 import { ConfirmDialog } from '../components/common/ConfirmDialog.js';
 import { UnsavedChangesBar } from '../components/common/UnsavedChangesBar.js';
+import { ChangedMeanwhile, StoredValue, type SettingEdit } from '../components/settings/ChangedMeanwhile.js';
 import { SettingInput } from '../components/settings/SettingInput.js';
 import { SingleSignOnSection } from '../components/settings/SingleSignOnSection.js';
 import { EmptyState } from '../components/common/states/EmptyState.js';
@@ -30,13 +31,16 @@ interface RowProps {
   readonly setting: SettingDetail;
   readonly value: string;
   readonly edited: boolean;
+  /** Somebody else saved it since the edit began. */
+  readonly outdated: boolean;
   readonly error: string | null;
   readonly placeholder: string | undefined;
   readonly canWrite: boolean;
   readonly onChange: (key: string, value: string) => void;
+  readonly onUseStored: (key: string) => void;
 }
 
-function SettingRow({ setting, value, edited, error, placeholder, canWrite, onChange }: RowProps): ReactNode {
+function SettingRow({ setting, value, edited, outdated, error, placeholder, canWrite, onChange, onUseStored }: RowProps): ReactNode {
   const field = fieldFor(setting.key);
   const id = `setting-${setting.key}`;
   const help = field.help || setting.description || '';
@@ -77,19 +81,25 @@ function SettingRow({ setting, value, edited, error, placeholder, canWrite, onCh
           onChange={(v) => { onChange(setting.key, v); }}
         />
       </Box>
+      {outdated ? (
+        <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}>
+          <ChangedMeanwhile label={field.label} stored={<StoredValue setting={setting} />} onUseStored={() => { onUseStored(setting.key); }} />
+        </Box>
+      ) : null}
     </Box>
   );
 }
 
-interface SectionProps extends Omit<RowProps, 'setting' | 'value' | 'edited' | 'error' | 'placeholder'> {
+interface SectionProps extends Omit<RowProps, 'setting' | 'value' | 'edited' | 'outdated' | 'error' | 'placeholder'> {
   readonly group: GroupedSection<SettingDetail>;
   readonly valueOf: (s: SettingDetail) => string;
   readonly isEdited: (s: SettingDetail) => boolean;
+  readonly isOutdated: (s: SettingDetail) => boolean;
   readonly errorOf: (s: SettingDetail) => string | null;
   readonly placeholderOf: (s: SettingDetail) => string | undefined;
 }
 
-function SettingsSection({ group, valueOf, isEdited, errorOf, placeholderOf, canWrite, onChange }: SectionProps): ReactNode {
+function SettingsSection({ group, valueOf, isEdited, isOutdated, errorOf, placeholderOf, canWrite, onChange, onUseStored }: SectionProps): ReactNode {
   const { section, settings } = group;
   return (
     <Paper component="section" id={`settings-${section.id}`} aria-labelledby={`settings-${section.id}-title`} sx={{ mb: 2, scrollMarginTop: 80 }}>
@@ -98,7 +108,7 @@ function SettingsSection({ group, valueOf, isEdited, errorOf, placeholderOf, can
         <Typography variant="body2" sx={{ color: 'text.secondary' }}>{section.intro}</Typography>
       </Box>
       {settings.map((s) => (
-        <SettingRow key={s.key} setting={s} value={valueOf(s)} edited={isEdited(s)} error={errorOf(s)} placeholder={placeholderOf(s)} canWrite={canWrite} onChange={onChange} />
+        <SettingRow key={s.key} setting={s} value={valueOf(s)} edited={isEdited(s)} outdated={isOutdated(s)} error={errorOf(s)} placeholder={placeholderOf(s)} canWrite={canWrite} onChange={onChange} onUseStored={onUseStored} />
       ))}
     </Paper>
   );
@@ -112,12 +122,14 @@ export function SettingsPage(): ReactNode {
   const { notify } = useNotification();
   const canWrite = has(PERMISSION.SETTINGS_WRITE);
 
-  const [edits, setEdits] = useState<Readonly<Record<string, string>>>({});
+  const [edits, setEdits] = useState<Readonly<Record<string, SettingEdit>>>({});
   const [saving, setSaving] = useState(false);
 
   const all = settings ?? [];
-  const valueOf = (s: SettingDetail): string => edits[s.key] ?? savedValue(s);
-  const isEdited = (s: SettingDetail): boolean => s.key in edits && edits[s.key] !== savedValue(s);
+  const valueOf = (s: SettingDetail): string => edits[s.key]?.value ?? savedValue(s);
+  const isEdited = (s: SettingDetail): boolean => s.key in edits && edits[s.key]?.value !== savedValue(s);
+  // Not while a save runs: its own answer raises the revision before the edits are gone.
+  const isOutdated = (s: SettingDetail): boolean => !saving && isEdited(s) && edits[s.key]?.revision !== s.revision;
   const errorOf = (s: SettingDetail): string | null => (isEdited(s) ? validateSetting(s.type, valueOf(s), fieldFor(s.key).check) : null);
 
   const mailServerChanges = all.some((s) => SMTP_SERVER_KEYS.includes(s.key) && isEdited(s));
@@ -133,17 +145,23 @@ export function SettingsPage(): ReactNode {
 
   const handleChange = (key: string, value: string): void => {
     const stored = all.find((s) => s.key === key);
-    setEdits(({ [key]: _before, ...others }) => (
+    if (stored === undefined) return;
+    setEdits(({ [key]: before, ...others }) => {
       // Held as an edit, a value put back would hide a newer one and be saved over it.
-      stored !== undefined && value === savedValue(stored) ? others : { ...others, [key]: value }
-    ));
+      if (value === savedValue(stored)) return others;
+      const { revision } = before !== undefined && before.value !== savedValue(stored) ? before : stored;
+      return { ...others, [key]: { value, revision } };
+    });
   };
+
+  const handleUseStored = (key: string): void => { setEdits(({ [key]: _typed, ...others }) => others); };
 
   const save = async (): Promise<void> => {
     if (!dirty || invalid.length > 0 || saving) return;
     setSaving(true);
     const pruner = changed.filter((s) => s.key === PRUNER_KEYS.enabled || s.key === PRUNER_KEYS.cron);
     const plain = changed.filter((s) => !pruner.includes(s));
+    const revisionOf = (s: SettingDetail): number => edits[s.key]?.revision ?? s.revision;
     let failed = 'Not saved';
     try {
       if (plain.length > 0) {
@@ -154,18 +172,19 @@ export function SettingsPage(): ReactNode {
             type: settingTypeForSave(s.type),
             description: s.description ?? null,
             category: s.category ?? 'general',
+            revision: revisionOf(s),
           })),
         });
         failed = "Settings saved, except the pruner's";
-        setEdits(Object.fromEntries(pruner.map((s) => [s.key, valueOf(s)])));
+        setEdits(Object.fromEntries(pruner.map((s) => [s.key, { value: valueOf(s), revision: revisionOf(s) }])));
       }
       if (pruner.length > 0) {
-        // The one nobody changed here is left out: what this page read can be old, and would turn the pruner on again (#668).
         const enabled = pruner.find((s) => s.key === PRUNER_KEYS.enabled);
         const cron = pruner.find((s) => s.key === PRUNER_KEYS.cron);
         await updateSchedule.mutateAsync({
           ...(enabled ? { enabled: valueOf(enabled) === 'true' } : {}),
           ...(cron ? { cronExpression: valueOf(cron) } : {}),
+          revisions: { ...(enabled ? { enabled: revisionOf(enabled) } : {}), ...(cron ? { cronExpression: revisionOf(cron) } : {}) },
         });
         await refetch();
       }
@@ -221,10 +240,12 @@ export function SettingsPage(): ReactNode {
               group={group}
               valueOf={valueOf}
               isEdited={isEdited}
+              isOutdated={isOutdated}
               errorOf={errorOf}
               placeholderOf={placeholderOf}
               canWrite={canWrite}
               onChange={handleChange}
+              onUseStored={handleUseStored}
             />
           ))}
         </Box>
