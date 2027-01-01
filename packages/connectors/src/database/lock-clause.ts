@@ -17,7 +17,7 @@ export const SELECTS = /^[\s(]*(?:select|with|table|values)\b/i;
 /** MySQL and MariaDB run what is in such a comment. */
 export const RUN_COMMENT = /\/\*M?!/i;
 /** One with a lock alone is not kept, since the lock that a poll adds would be a second one, which MySQL refuses. */
-const RUNS_MORE_THAN_A_LOCK = /^\/\*M?!\d*(?!\d|\s*(?:for|of|nowait|skip|lock)\b)/i;
+const RUNS_MORE_THAN_A_LOCK = /^\/\*M?!\d*(?!\d|\s*(?:for|of|nowait|wait|skip|lock)\b)/i;
 
 /** Where a quoted text ends. One that is never closed ends in its last doubled quote, and without one it has no end. */
 function quoteEnd(sql: string, from: number, quote: string, escapes: boolean): number | null {
@@ -126,8 +126,8 @@ interface Lock {
 }
 
 /** A lock, a word, a quoted text or a sign. */
-const TOKEN = /\bfor\s+(?:(?:no\s+key\s+)?update|share)\b|[\w$]+|"+|[^\s\w$]/gi;
-const LOCK = /^for\s/i;
+const TOKEN = /\bfor\s+(?:(?:no\s+key\s+)?update|share)\b|\block\s+in\s+share\s+mode\b|[\w$]+|"+|[^\s\w$]/gi;
+const LOCK = /^(?:for|lock)\s/i;
 const STARTS_A_QUERY = /^(?:select|with|table|values)$/i;
 
 function parenthesis(open: number, parent: Parenthesis | null, before: string): Parenthesis {
@@ -160,7 +160,7 @@ function structureOf(code: string): { readonly parentheses: readonly Parenthesis
 
 /**
  * The SELECT as a poll sends it, so that two sources cannot take one row. A query with a
- * FOR UPDATE of its own is left as it is. FOR SHARE lets both read the row, so it becomes
+ * FOR UPDATE of its own is left as it is. FOR SHARE, or LOCK IN SHARE MODE, lets both read the row, so it becomes
  * FOR UPDATE, with the tables and the waiting it asks for, unless it is in a subquery of a
  * condition or a column, whose rows are not the query's.
  *
@@ -183,7 +183,7 @@ export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = D
   let locked = '';
   let copied = 0;
   for (const { index, text, within } of structureOf(code).locks) {
-    if (!/share$/i.test(text) || (selects && within?.ofTheQuery === false)) continue;
+    if (!/\bshare\b/i.test(text) || (selects && within?.ofTheQuery === false)) continue;
     claims ||= !selects || within === null || within.open < start;
     locked += `${sql.slice(copied, index)}FOR UPDATE`;
     copied = index + text.length;
@@ -193,7 +193,7 @@ export function appendLockClause(selectQuery: string, vendor: DatabaseVendor = D
 }
 
 /** A name after OF is a run of quotes or of letters, never both: the next word may touch the quote. */
-const LOCK_CLAUSE = /\bfor\s+(?:no\s+key\s+update|key\s+share|update|share)\b(?:\s+of\b\s*(?:"+|[\w$\u0080-\uffff]+)(?:\s*[.,]\s*(?:"+|[\w$\u0080-\uffff]+))*)?(?:\s*\b(?:nowait|skip\s+locked)\b)?/gi;
+const LOCK_CLAUSE = /\b(?:for\s+(?:no\s+key\s+update|key\s+share|update|share)|lock\s+in\s+share\s+mode)\b(?:\s+of\b\s*(?:"+|[\w$\u0080-\uffff]+)(?:\s*[.,]\s*(?:"+|[\w$\u0080-\uffff]+))*)?(?:\s*\b(?:nowait\b|skip\s+locked\b|wait\s+[\w.]+))?/gi;
 
 /** Whether the query leaves out the rows that another transaction holds. */
 export function skipsLockedRows(query: string, vendor: DatabaseVendor): boolean {
