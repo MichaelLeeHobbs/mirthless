@@ -1,6 +1,6 @@
 import libmime from 'libmime';
-import addressparser from 'nodemailer/lib/addressparser';
 import { headerText, readFields } from '../mime-header.js';
+import { firstAddress } from '../smtp/recipients.js';
 
 /** An email may be as large as a string can be, and this runs while the engine waits. */
 const MAX_HEADER_BYTES = 1_048_576;
@@ -14,10 +14,6 @@ export interface Envelope {
   readonly to: string;
   /** ISO 8601, or the header's own text when it is no date. */
   readonly date: string;
-}
-
-function firstAddress(text: string): string {
-  return addressparser(text)[0]?.address ?? '';
 }
 
 function dateText(text: string): string {

@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const CI_JOBS = ['changes', 'build-lint-test', 'connector-integration', 'e2e', 'docs', 'ci-ok'];
+export const CI_JOBS = ['changes', 'build-lint-test', 'audit', 'connector-integration', 'e2e', 'docs', 'ci-ok'];
 
 export const GATE_COMMAND = 'pnpm build && pnpm lint && pnpm test:coverage && pnpm test:ci';
 

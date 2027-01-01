@@ -17,6 +17,9 @@ describe('readRecipients (#822)', () => {
     ['a quoted part before the @', '"john, doe"@x.com', ['"john, doe"@x.com']],
     ['a comment that holds an address', 'lab@x.com (was b@x.com)', ['lab@x.com (was b@x.com)']],
     ['a folded line', 'The Lab\r\n <lab@x.com>', ['The Lab\r\n <lab@x.com>']],
+    ['an address with a dot at its end', 'lab@x.com.', ['lab@x.com.']],
+    ['one in a list with a dot at its end', 'ok@z.com, Lab <lab@x.com.>', ['ok@z.com', 'Lab <lab@x.com.>']],
+    ['an address with an invisible character pasted after it', 'lab@x.com\u200b, Lab <icu@x.com>\u2060', ['lab@x.com\u200b', 'Lab <icu@x.com>\u2060']],
     ['line breaks beside the commas', 'a@x.com,\nb@x.com\n', ['a@x.com', 'b@x.com']],
     ['an address at an IPv6 host', 'lab@[IPv6:::1]', ['lab@[IPv6:::1]']],
     ['characters outside ASCII', 'josé@x.com, a@münchen.de', ['josé@x.com', 'a@münchen.de']],
@@ -46,6 +49,8 @@ describe('readRecipients (#822)', () => {
     '<good@x.com> bob@x.com',
     '<<good@x.com>',
     'lab@x.com:;',
+    'qqqqq@x.com <"abc"@x.com>',
+    'la\u200bb@x.com',
   ])('reads nothing in %j, which may be more than one recipient', (entry) => {
     expect(readRecipients(entry)).toEqual({ readable: [], unread: [entry.replace(/;$/, '')], nobody: [] });
   });
@@ -67,6 +72,7 @@ describe('readRecipients (#822)', () => {
     ['a name with a colon and nobody after it', 'lab:, good@x.com', 'lab:'],
     ['a quote without its end, which holds what follows', 'good@x.com, "lab@x.com, b@x.com', '"lab@x.com, b@x.com'],
     ['a comment without its end, which holds what follows', 'good@x.com, lab@x.com (day, b@x.com', 'lab@x.com (day, b@x.com'],
+    ['an address that a server cannot be told', 'good@x.com, "a<b"@x.com', '"a<b"@x.com'],
     ['a control character', 'good@x.com, \u0001', '\u0001'],
   ])('tells %s from the recipient it can read', (_what, list, unread) => {
     const recipients = readRecipients(list);
@@ -79,16 +85,32 @@ describe('readRecipients (#822)', () => {
 
 describe('readSender (#869)', () => {
   it.each([
-    'lab@x.com', 'root@localhost', 'lab@[IPv6:::1]', 'The Lab <lab@x.com>', '"Lab, night" <lab@x.com>', '"a@b"@x.com',
-    // Mirth sends these, and so did we.
-    'Lab @ Night <lab@x.com>', 'noreply@x.com <lab@x.com>', "'lab@x.com' <lab@x.com>", '<lab@x.com> Lab',
+    'lab@x.com', 'Doe, Jane <jane@x.com>', 'Doe, M.D., Jane <jane@x.com>', 'lab@x.com\u200b', 'lab@x.com.', 'Lab <lab@x.com.>', 'root@localhost', 'lab@[IPv6:::1]', 'The Lab <lab@x.com>', '"Lab, night" <lab@x.com>', '"a@b"@x.com', "'lab@x.com' <lab@x.com>",
   ])('reads %s', (from) => {
     expect(readSender(` ${from} `)).toBe(from);
   });
 
+  // Mirth sends these, and so do we. nodemailer 11 reads no address in them as they are.
+  it.each([
+    ['Lab @ Night <lab@x.com>', '"Lab @ Night" <lab@x.com>'],
+    ['noreply@x.com <lab@x.com>', '"noreply@x.com" <lab@x.com>'],
+    ['<lab@x.com> Lab', '"Lab" <lab@x.com>'],
+    ['"Lab, \\"A\\"" @ Night (day) <lab@x.com>', '"Lab, A @ Night" <lab@x.com>'],
+    ['Lab @\r\n Night <lab@x.com>', '"Lab @ Night" <lab@x.com>'],
+    ['🧪 Lab @ Night <lab@x.com>', '"🧪 Lab @ Night" <lab@x.com>'],
+    ['Doe; Jane @ Lab <jane@x.com>', '"Doe, Jane @ Lab" <jane@x.com>'],
+    ['Doe, Jane @ Lab <jane@x.com>', '"Doe, Jane @ Lab" <jane@x.com>'],
+    ['qqqqq@x.com <"abc"@x.com>', '"qqqqq@x.com" <"abc"@x.com>'],
+  ])('puts the name in %j in quotes', (from, sender) => {
+    expect(readSender(from)).toBe(sender);
+  });
+
   it.each([
     '', '<>', 'lab at x.com', 'lab@x.com, icu@x.com', 'lab@x.com, icu', 'lab@x.com icu@x.com', 'nobody:;', 'nobody:;, lab@x.com', 'Ward: lab@x.com', '<lab@x.com> <icu@x.com>', '"lab@x.com',
-    '@x.com', 'lab@', 'Lab <lab>', '<@x.com>', 'a@b@x.com', 'lab@x.com\nLab',
+    '@x.com', 'lab@', 'Lab <lab>', 'Lab <mailto:lab@x.com>', 'lab@x.com..', '<@x.com>', 'a@b@x.com', 'lab@x.com\nLab', 'Lab @ Night <"v@example.com".attacker.net>',
+    'Doe, Jane', 'Doe, jane@x.com', 'Doe,jane@x.com', 'Doe; jane@x.com', 'lab at x.com; Jane <jane@x.com>', 'Doe, Jane <jane@x.com>, icu@x.com', 'Doe, Jane <jane@x.com>, Lab', 'lab@x.com, Jane <jane@x.com>',
+    'lab at x.com, Jane <jane@x.com>', 'Doe @ Lab, Jane <jane@x.com>', '"a<b"@x.com', 'Lab <"a>b"@x.com>', 'Doe, "Jane <jane@x.com>',
+    '<lab@x.com> icu@x.com', '<lab@x.com>icu@x.com', '<lab@x.com> "icu@x.com"', '<"abc"@x.com> qqqqq@x.com',
   ])('reads no sender in %j', (from) => {
     expect(readSender(from)).toBeNull();
   });

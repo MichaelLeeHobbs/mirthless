@@ -287,6 +287,19 @@ describe('SmtpDispatcher.send', () => {
     });
   });
 
+  // With the real nodemailer, which refuses these before it connects.
+  it.each([
+    ['sender', { from: 'jos\u00e9@xn--.%.com' }],
+    ['only recipient', { to: 'jos\u00e9@xn--.%.com' }],
+  ])('does not try again with a %s that nodemailer never sends with', async (_what, address) => {
+    const dispatcher = new SmtpDispatcher(makeConfig({ host: '127.0.0.1', port: 1, ...address }));
+    await dispatcher.onStart();
+
+    const result = await dispatcher.send(makeMessage(), makeSignal());
+
+    expect(result.ok && result.value).toMatchObject({ status: 'ERROR', errorMessage: expect.stringContaining('nothing was sent'), final: true });
+  });
+
   it('passes on another failure of the mail server as it came', async () => {
     const transport = makeMockTransport({ sendMail: vi.fn(async () => { throw Object.assign(new Error('Greeting never received'), { code: 'ETIMEDOUT' }); }) });
     const dispatcher = new SmtpDispatcher(makeConfig(), makeFactory(transport));
