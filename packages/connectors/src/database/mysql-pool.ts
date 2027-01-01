@@ -106,10 +106,12 @@ function serverKey({ tls, serverPublicKey = '' }: PoolConfig): { readonly server
  * address it connects to, and Node then checks for "localhost", unless the socket under the TLS
  * one has the `_host` that Node gives it for a name.
  */
-function tlsOptions({ host, port }: PoolConfig): mysql.ConnectionOptions {
-  const ssl = { rejectUnauthorized: true, verifyIdentity: true };
-  if (net.isIP(host) === 0) return { ssl };
-  return { ssl, stream: () => Object.assign(net.connect({ host, port, noDelay: true, keepAlive: true }), { _host: host }) };
+function socketOptions({ host, port, tls, lookup }: PoolConfig): mysql.ConnectionOptions {
+  const ssl = tls === true ? { ssl: { rejectUnauthorized: true, verifyIdentity: true } } : {};
+  const named = tls === true && net.isIP(host) !== 0 ? { _host: host } : undefined;
+  if (named === undefined && lookup === undefined) return ssl;
+  const target = { host, port, noDelay: true, keepAlive: true, ...(lookup === undefined ? {} : { lookup }) };
+  return { ...ssl, stream: () => Object.assign(net.connect(target), named) };
 }
 
 /** Undefined when it failed for another reason. */
@@ -157,7 +159,7 @@ export class MysqlPool implements DatabasePool {
         user: config.user,
         password: config.password,
         connectTimeout: config.connectionTimeoutMs,
-        ...(config.tls === true ? tlsOptions(config) : {}),
+        ...socketOptions(config),
         ...serverKey(config),
         // A mode that mysql2 asks for when it connects. A reset takes it back, and then COUNT (*) is a syntax error.
         flags: ['-IGNORE_SPACE'],

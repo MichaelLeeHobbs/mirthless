@@ -1,21 +1,19 @@
 import * as net from 'node:net';
 import { STATUS_CODES } from 'node:http';
 import * as https from 'node:https';
-import * as dns from 'node:dns/promises';
-import { type LookupAddress } from 'node:dns';
 import * as fs from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { createRequire } from 'node:module';
 import { stderr, type Result } from 'stderr-lib';
 import type { z } from 'zod/v4';
 import type { ConnectionTestInput, ConnectionTestResult, DestinationConnectorType, SourceConnectorType } from '@galvanigraph/core-models';
-import { isReservedAddress, isReservedHostname } from '@galvanigraph/engine';
 import {
   testKafkaConnection,
   testAmqpConnection,
   readQueueTls,
   withTimeout,
   askStatus,
+  connectTo,
   asWritten,
   createDestinationConnector,
   createPool,
@@ -37,7 +35,7 @@ import {
   type SftpClientFactory,
   type SftpPathKind,
 } from '@galvanigraph/connectors';
-import { guardedLookup } from '../lib/guarded-lookup.js';
+import { assertDatabaseAllowed, assertHostAllowed, testLookup } from '../lib/test-address.js';
 import { ServiceError, isServiceError } from '../lib/service-error.js';
 import { buildFileRoots } from '../lib/file-roots.js';
 import { config } from '../config/index.js';
@@ -59,6 +57,8 @@ interface SmtpVerifyTransport {
   verify(): Promise<boolean>;
   close(): void;
 }
+
+type GetSocket = (options: unknown, done: (err: Error | null, socket?: { readonly connection: net.Socket }) => void) => void;
 
 type SmtpTransportFactory = (config: Record<string, unknown>) => SmtpVerifyTransport;
 
@@ -96,44 +96,6 @@ export function resetFactories(): void {
   smtpTransportFactory = defaultSmtpTransportFactory;
   sftpClientFactory = createSsh2SftpClient;
 }
-
-/**
- * The ranges are the engine's (`sandbox/ssrf.ts`). Private networks are
- * allowed: the endpoints an administrator tests live there, and a deployed
- * channel reaches them anyway (D-262). An unresolvable host is let through: the
- * connection attempt itself fails loudly, which is not an SSRF exposure.
- */
-async function assertHostAllowed(hostname: string): Promise<void> {
-  // pg reads a host starting with "/" as a Unix socket directory: a local server
-  // that no address check below would see.
-  if (/[/\\]/.test(hostname)) {
-    throw new ServiceError('INVALID_INPUT', `Connection to ${hostname} is blocked (not a hostname or IP address)`);
-  }
-  if (isReservedHostname(hostname)) {
-    throw new ServiceError('INVALID_INPUT', `Connection to ${hostname} is blocked (loopback or reserved address)`);
-  }
-
-  // An IP literal (bracketed IPv6 included) passed the check above; there is nothing to resolve.
-  if (net.isIP(hostname.replace(/^\[(.*)\]$/, '$1')) !== 0) return;
-
-  let addresses: readonly LookupAddress[];
-  try {
-    addresses = await dns.lookup(hostname, { all: true });
-  } catch {
-    return;
-  }
-
-  for (const addr of addresses) {
-    if (isReservedAddress(addr.address)) {
-      throw new ServiceError(
-        'INVALID_INPUT',
-        `Connection to ${hostname} is blocked (resolves to loopback or reserved address ${addr.address})`,
-      );
-    }
-  }
-}
-
-const testLookup = guardedLookup((address) => isReservedAddress(address), (hostname) => new Error(`${hostname} has a loopback or reserved address`));
 
 type Properties = Readonly<Record<string, unknown>>;
 /** `resolved` has the certificates themselves where the properties name them. */
@@ -319,8 +281,7 @@ async function testEmail(server: Server): Promise<ConnectionTestResult> {
 async function testDatabase(settings: z.output<typeof SOURCE_SCHEMAS.DATABASE> | z.output<typeof DEST_SCHEMAS.DATABASE>): Promise<ConnectionTestResult> {
   const { host, database } = settings;
   const { vendor, port } = databaseTarget(settings);
-  // SQL Server's `server\INSTANCE`.
-  await assertHostAllowed(host.split('\\', 1)[0] ?? host);
+  await assertDatabaseAllowed(host);
 
   const start = performance.now();
   const pool = poolFactory(vendor);
@@ -329,6 +290,7 @@ async function testDatabase(settings: z.output<typeof SOURCE_SCHEMAS.DATABASE> |
     maxConnections: 1,
     idleTimeoutMs: TEST_TIMEOUT_MS,
     connectionTimeoutMs: TEST_TIMEOUT_MS,
+    lookup: testLookup,
   });
   await pool.destroy();
   const latency = performance.now() - start;
@@ -343,9 +305,13 @@ async function testSmtp(settings: z.output<typeof DEST_SCHEMAS.SMTP>, resolved: 
 
   const start = performance.now();
 
+  // nodemailer looks names up by itself. It does the TLS on the socket it is given, with the name of the settings.
+  const getSocket: GetSocket = (_options, done) => {
+    connectTo({ host, port }, testLookup, AbortSignal.timeout(TEST_TIMEOUT_MS)).then((connection) => { done(null, { connection }); }, done);
+  };
   // close() leaves the connection that verify() holds open.
   const limits = { connectionTimeout: TEST_TIMEOUT_MS, greetingTimeout: TEST_TIMEOUT_MS, socketTimeout: TEST_TIMEOUT_MS };
-  const transport = smtpTransportFactory({ ...buildNodemailerOptions(smtpDispatcherConfig({ ...settings, tls: resolved['tls'] })), ...limits });
+  const transport = smtpTransportFactory({ ...buildNodemailerOptions(smtpDispatcherConfig({ ...settings, tls: resolved['tls'] })), ...limits, getSocket });
 
   try {
     await withTimeout(transport.verify(), TEST_TIMEOUT_MS, 'SMTP connection test');
@@ -416,7 +382,7 @@ async function testSftp(
   const start = performance.now();
   const target = `${host}:${String(port)}`;
   // The settings as the connector takes them. ssh2 waits 20 s for the handshake by default; give up when the test does.
-  const client = sftpClientFactory({ ...settings, readyTimeoutMs: TEST_TIMEOUT_MS });
+  const client = sftpClientFactory({ ...settings, readyTimeoutMs: TEST_TIMEOUT_MS, lookup: testLookup });
   try {
     const kind = await withTimeout(
       client.connect().then(() => client.pathKind(remoteDirectory)),
@@ -450,7 +416,7 @@ async function testKafka(settings: z.output<typeof SOURCE_SCHEMAS.KAFKA> | z.out
   }
   const tls = readQueueTls(resolved);
   const topic = settings.topic.includes('${') ? undefined : settings.topic;
-  return brokerCheck('Kafka', () => testKafkaConnection({ ...settings, tls }, topic));
+  return brokerCheck('Kafka', () => testKafkaConnection({ ...settings, tls, lookup: testLookup }, topic));
 }
 
 async function testAmqp(
@@ -460,7 +426,7 @@ async function testAmqp(
 ): Promise<ConnectionTestResult> {
   const tls = readQueueTls(resolved);
   await assertHostAllowed(settings.host);
-  return brokerCheck('AMQP', () => testAmqpConnection({ ...settings, tls }, target));
+  return brokerCheck('AMQP', () => testAmqpConnection({ ...settings, tls, lookup: testLookup }, target));
 }
 
 const SOURCE_TESTERS: Readonly<Record<SourceConnectorType, Tester>> = {
@@ -527,6 +493,5 @@ export class ConnectionTestService {
 
 /** Tests only. */
 export const _testing = {
-  assertHostAllowed,
   TEST_TIMEOUT_MS,
 } as const;

@@ -13,6 +13,7 @@ const mockDb = {
   delete: vi.fn(),
 };
 
+vi.mock('node:dns/promises', () => ({ lookup: () => Promise.reject(new Error('ENOTFOUND')) }));
 vi.mock('../../lib/db.js', () => ({ db: mockDb, default: mockDb }));
 vi.mock('drizzle-orm', () => ({
   sql: vi.fn(),

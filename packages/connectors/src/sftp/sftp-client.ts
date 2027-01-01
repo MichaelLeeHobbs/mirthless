@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { connect, type Socket } from 'node:net';
+import { connect, type LookupFunction, type Socket } from 'node:net';
 import type { Writable } from 'node:stream';
 import { settleWithin } from '@galvanigraph/core-util';
 import { HALT_CLOSE_MS } from '../client-lifecycle.js';
@@ -21,6 +21,8 @@ export interface SftpConnectionOptions {
   readonly hostKey?: string | undefined;
   /** ssh2's `readyTimeout` for the SSH handshake; ssh2's default of 20 s when unset. */
   readonly readyTimeoutMs?: number | undefined;
+  /** Gives the addresses of the host, or refuses it. Without it the system's lookup does. */
+  readonly lookup?: LookupFunction;
 }
 
 export interface SftpFileInfo {
@@ -223,7 +225,8 @@ export function wrapSsh2Client(client: Ssh2ClientInstance, options: SftpConnecti
   return {
     ...fileChanges(client),
     async connect(): Promise<void> {
-      socket = connect({ host: options.host, port: options.port });
+      const { host, port, lookup } = options;
+      socket = connect({ host, port, ...(lookup === undefined ? {} : { lookup }) });
       // ssh2 reports its errors; this is for one that comes before or after.
       socket.on('error', () => undefined);
       await client.connect({ ...buildConnectOptions(options), sock: socket });
