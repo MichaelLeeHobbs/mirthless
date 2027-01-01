@@ -163,13 +163,12 @@ router.put('/:id',
 | PUT | `/resources/:id` | Replace resource file | config:write |
 | DELETE | `/resources/:id` | Delete resource | config:delete |
 
-### Extensions (Plugin Management)
+### Extensions (catalog of the built-in connectors and data types, D-692)
 
 | Method | Path | Description | Permissions |
 |---|---|---|---|
-| GET | `/extensions` | List installed plugins | system:read |
-| GET | `/extensions/:id` | Get plugin details and status | system:read |
-| PATCH | `/extensions/:id/enabled` | Enable/disable plugin | system:admin |
+| GET | `/extensions` | List the built-in connectors and data types | settings:read |
+| GET | `/extensions/:id` | Get one of them | settings:read |
 
 ### System
 
