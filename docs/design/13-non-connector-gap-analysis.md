@@ -145,7 +145,7 @@ Feature-parity items are largely covered as **built-in services** (data pruner, 
 
 | Capability | Mirth | GalvaniGraph | Sev |
 |---|---|---|---|
-| **3rd-party plugin/extension system** | Runtime loader, 30 `plugin.xml` descriptors, 8 typed extension points (`ServicePlugin`, `ChannelPlugin`, `DataTypeServerPlugin`, `ResourcePlugin`, `TransmissionModeProvider`, `AuthorizationPlugin`, `MultiFactorAuthenticationPlugin`, …), zip install/uninstall | **None** — static built-in catalog (`extension.service.ts`) with enable/disable only | 🔴 strategic |
+| **3rd-party plugin/extension system** | Runtime loader, 30 `plugin.xml` descriptors, 8 typed extension points (`ServicePlugin`, `ChannelPlugin`, `DataTypeServerPlugin`, `ResourcePlugin`, `TransmissionModeProvider`, `AuthorizationPlugin`, `MultiFactorAuthenticationPlugin`, …), zip install/uninstall | **None** — static built-in catalog (`extension.service.ts`), which is only read (D-692) | 🔴 strategic |
 | Add connectors/datatypes/dashboard panels by 3rd party | Yes (plugin) | No — must fork/PR | 🔴 strategic |
 | Granular RBAC | Operation-based; commercial plugin adds per-channel ACLs | 30 perms but **4 fixed roles**, no custom roles / per-channel grants | 🟡 |
 | Library resources (JAR/classpath injection to channels) | `ResourcePlugin` dynamic classpath | resource.service — metadata only, **likely no runtime classpath/module injection** (verify) | 🟡 |

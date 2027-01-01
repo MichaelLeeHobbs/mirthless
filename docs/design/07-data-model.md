@@ -731,8 +731,6 @@ Audit log. Every significant operation creates an event for HIPAA compliance and
 | `DICOM_IMAGES_REMOVED` | WARN (ERROR when they could not be removed) | Stored images of deleted messages deleted or moved, with the number and the message ids (D-559) |
 | `BACKUP_CREATED` | INFO | Server backup exported |
 | `BACKUP_RESTORED` | WARN | Server backup imported |
-| `EXTENSION_ENABLED` | INFO | Plugin enabled |
-| `EXTENSION_DISABLED` | INFO | Plugin disabled |
 | `RESOURCE_UPLOADED` | INFO | Resource file uploaded |
 | `RESOURCE_DELETED` | INFO | Resource file removed |
 

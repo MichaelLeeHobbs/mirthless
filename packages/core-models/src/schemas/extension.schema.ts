@@ -12,14 +12,7 @@ export const extensionResponseSchema = z.object({
   version: z.string(),
   type: z.enum([EXTENSION_TYPE.CONNECTOR, EXTENSION_TYPE.DATA_TYPE]),
   description: z.string(),
-  enabled: z.boolean(),
   capabilities: z.array(z.string()),
 });
 
 export type ExtensionResponse = z.infer<typeof extensionResponseSchema>;
-
-export const setExtensionEnabledSchema = z.object({
-  enabled: z.boolean(),
-});
-
-export type SetExtensionEnabledInput = z.infer<typeof setExtensionEnabledSchema>;

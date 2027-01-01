@@ -7,14 +7,12 @@ export interface ExtensionInfo {
   readonly version: string;
   readonly type: string;
   readonly description: string;
-  readonly enabled: boolean;
   readonly capabilities: readonly string[];
 }
 
 const EXT_KEYS = {
   all: ['extensions'] as const,
   list: () => [...EXT_KEYS.all, 'list'] as const,
-  detail: (id: string) => [...EXT_KEYS.all, 'detail', id] as const,
 } as const;
 
 export function useExtensions(): ReturnType<typeof useQuery<readonly ExtensionInfo[]>> {
@@ -25,17 +23,5 @@ export function useExtensions(): ReturnType<typeof useQuery<readonly ExtensionIn
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-  });
-}
-
-export function useExtension(id: string): ReturnType<typeof useQuery<ExtensionInfo>> {
-  return useQuery({
-    queryKey: EXT_KEYS.detail(id),
-    queryFn: async () => {
-      const result = await api.get<ExtensionInfo>(`/extensions/${id}`);
-      if (!result.success) throw new Error(result.error.message);
-      return result.data;
-    },
-    enabled: id.length > 0,
   });
 }

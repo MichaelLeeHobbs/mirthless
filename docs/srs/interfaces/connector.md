@@ -282,7 +282,7 @@ interface ConnectorManifest {                             // planned
 | CPI-MAN-02 | `id` shall match `^[A-Z][A-Z0-9_]*$` for a built-in type, and once a released version can store it in a channel shall neither change nor be reused for another connector. | P2 | Test | Proposed |
 | CPI-MAN-03 | Every built-in type shall have exactly one `ConnectorManifest`, from which the server and the editor take its directions, label, property keys and capabilities; a type missing one shall fail the build. | P2 | Test | Proposed |
 
-- CPI-MAN-01: source: AGENTS.md "Adding a connector" (seven places, several keyed by a plain string "so nothing tells you when one is missing"); ROADMAP v2.1 "Plugin manifest". Today there is no manifest; `extension.service.ts` lists nine of the thirteen connectors by hand.
+- CPI-MAN-01: source: AGENTS.md "Adding a connector" (seven places, several keyed by a plain string "so nothing tells you when one is missing"); ROADMAP v2.1 "Plugin manifest". Today there is no manifest; `extension.service.ts` takes the types and directions from `constants.ts`, and holds a name and a description of each (D-692).
 - CPI-MAN-02: source: `SOURCE_CONNECTOR_TYPES` and `DESTINATION_CONNECTOR_TYPES` in `packages/core-models/src/constants.ts` (the type string stored in every channel); D-274 on stored values. The pattern is what the thirteen types already match.
 - CPI-MAN-03: source: srs-debate 2026-11-24, finding C34 (Scope 9). Replaces CPI-MAN-01: when this row is accepted, that row becomes Superseded by CPI-MAN-03.
 
