@@ -1,26 +1,16 @@
-import { errorInfo } from '@galvanigraph/core-util';
 import type { Request, Response } from 'express';
-import type { SetExtensionEnabledInput } from '@galvanigraph/core-models';
 import { ExtensionService } from '../services/extension.service.js';
 import { mapErrorToStatus, errorResponse } from '../lib/controller-helpers.js';
 import logger from '../lib/logger.js';
 
 export class ExtensionController {
-  static async list(_req: Request, res: Response): Promise<void> {
-    const result = await ExtensionService.list();
-
-    if (!result.ok) {
-      logger.error(errorInfo(result.error), 'Failed to list extensions');
-      res.status(500).json({ success: false, error: { code: 'INTERNAL', message: 'Internal server error' } });
-      return;
-    }
-
-    res.json({ success: true, data: result.value });
+  static list(_req: Request, res: Response): void {
+    res.json({ success: true, data: ExtensionService.list() });
   }
 
-  static async getById(req: Request, res: Response): Promise<void> {
+  static getById(req: Request, res: Response): void {
     const id = req.params['id'] as string;
-    const result = await ExtensionService.getById(id);
+    const result = ExtensionService.getById(id);
 
     if (!result.ok) {
       const status = mapErrorToStatus(result.error);
@@ -29,22 +19,6 @@ export class ExtensionController {
       return;
     }
 
-    res.json({ success: true, data: result.value });
-  }
-
-  static async setEnabled(req: Request, res: Response): Promise<void> {
-    const id = req.params['id'] as string;
-    const input = req.body as SetExtensionEnabledInput;
-    const result = await ExtensionService.setEnabled(id, input.enabled);
-
-    if (!result.ok) {
-      const status = mapErrorToStatus(result.error);
-      logger.warn({ errMsg: result.error.message, extensionId: id }, 'Failed to set extension enabled');
-      res.status(status).json({ success: false, error: errorResponse(result.error) });
-      return;
-    }
-
-    logger.info({ extensionId: id, enabled: input.enabled }, 'Extension enabled status updated');
     res.json({ success: true, data: result.value });
   }
 }

@@ -1,7 +1,9 @@
 import { tryCatch, type Result } from 'stderr-lib';
-import { EXTENSION_TYPE, type ExtensionType } from '@galvanigraph/core-models';
-import { ServiceError, foundOrThrow } from '../lib/service-error.js';
-import { SettingsService } from './settings.service.js';
+import {
+  CONNECTOR_TYPES, DATA_TYPE, EXTENSION_TYPE, isDestinationConnectorType, isSourceConnectorType,
+  type ConnectorType, type DataType, type ExtensionType,
+} from '@galvanigraph/core-models';
+import { ServiceError } from '../lib/service-error.js';
 
 export interface ExtensionInfo {
   readonly id: string;
@@ -9,85 +11,79 @@ export interface ExtensionInfo {
   readonly version: string;
   readonly type: ExtensionType;
   readonly description: string;
-  readonly enabled: boolean;
   readonly capabilities: readonly string[];
 }
 
-const BUILTIN_EXTENSIONS: ReadonlyArray<Omit<ExtensionInfo, 'enabled'>> = [
-  { id: 'tcp-mllp', name: 'TCP/MLLP', version: '1.0.0', type: EXTENSION_TYPE.CONNECTOR, description: 'HL7v2 MLLP over TCP connector for sending and receiving HL7 messages', capabilities: ['source', 'destination'] },
-  { id: 'http', name: 'HTTP', version: '1.0.0', type: EXTENSION_TYPE.CONNECTOR, description: 'HTTP/REST connector for web service integration', capabilities: ['source', 'destination'] },
-  { id: 'file', name: 'File', version: '1.0.0', type: EXTENSION_TYPE.CONNECTOR, description: 'File system connector for reading and writing files', capabilities: ['source', 'destination'] },
-  { id: 'database', name: 'Database', version: '1.0.0', type: EXTENSION_TYPE.CONNECTOR, description: 'Database connector for SQL queries and stored procedures', capabilities: ['source', 'destination'] },
-  { id: 'javascript', name: 'JavaScript', version: '1.0.0', type: EXTENSION_TYPE.CONNECTOR, description: 'JavaScript connector for custom logic', capabilities: ['source', 'destination'] },
-  { id: 'channel', name: 'Channel', version: '1.0.0', type: EXTENSION_TYPE.CONNECTOR, description: 'Inter-channel message routing connector', capabilities: ['source', 'destination'] },
-  { id: 'dicom', name: 'DICOM', version: '1.0.0', type: EXTENSION_TYPE.CONNECTOR, description: 'DICOM connector for medical imaging', capabilities: ['source', 'destination'] },
-  { id: 'smtp', name: 'SMTP', version: '1.0.0', type: EXTENSION_TYPE.CONNECTOR, description: 'SMTP connector for sending email', capabilities: ['destination'] },
-  { id: 'fhir', name: 'FHIR', version: '1.0.0', type: EXTENSION_TYPE.CONNECTOR, description: 'FHIR REST connector for modern healthcare APIs', capabilities: ['destination'] },
-  { id: 'dt-raw', name: 'Raw', version: '1.0.0', type: EXTENSION_TYPE.DATA_TYPE, description: 'Raw text data type with no parsing', capabilities: ['inbound', 'outbound'] },
-  { id: 'dt-hl7v2', name: 'HL7 v2.x', version: '1.0.0', type: EXTENSION_TYPE.DATA_TYPE, description: 'HL7 v2.x pipe-delimited message format', capabilities: ['inbound', 'outbound'] },
-  { id: 'dt-hl7v3', name: 'HL7 v3', version: '1.0.0', type: EXTENSION_TYPE.DATA_TYPE, description: 'HL7 v3 CDA/XML message format', capabilities: ['inbound', 'outbound'] },
-  { id: 'dt-xml', name: 'XML', version: '1.0.0', type: EXTENSION_TYPE.DATA_TYPE, description: 'XML data type with XPath support', capabilities: ['inbound', 'outbound'] },
-  { id: 'dt-json', name: 'JSON', version: '1.0.0', type: EXTENSION_TYPE.DATA_TYPE, description: 'JSON data type with JSONPath support', capabilities: ['inbound', 'outbound'] },
-  { id: 'dt-dicom', name: 'DICOM', version: '1.0.0', type: EXTENSION_TYPE.DATA_TYPE, description: 'DICOM medical imaging data type', capabilities: ['inbound', 'outbound'] },
-  { id: 'dt-delimited', name: 'Delimited', version: '1.0.0', type: EXTENSION_TYPE.DATA_TYPE, description: 'Delimited text (CSV, TSV) data type', capabilities: ['inbound', 'outbound'] },
-  { id: 'dt-fhir', name: 'FHIR', version: '1.0.0', type: EXTENSION_TYPE.DATA_TYPE, description: 'FHIR R4 resource data type', capabilities: ['inbound', 'outbound'] },
+type Described = Pick<ExtensionInfo, 'name' | 'description'>;
+
+const CONNECTORS: Readonly<Record<ConnectorType, Described>> = {
+  TCP_MLLP: { name: 'TCP/MLLP', description: 'HL7v2 MLLP over TCP connector for sending and receiving HL7 messages' },
+  HTTP: { name: 'HTTP', description: 'HTTP/REST connector for web service integration' },
+  FILE: { name: 'File', description: 'File system connector for reading and writing files' },
+  DATABASE: { name: 'Database', description: 'Database connector for SQL queries and stored procedures' },
+  JAVASCRIPT: { name: 'JavaScript', description: 'JavaScript connector for custom logic' },
+  CHANNEL: { name: 'Channel', description: 'Inter-channel message routing connector' },
+  DICOM: { name: 'DICOM', description: 'DICOM connector for medical imaging' },
+  EMAIL: { name: 'Email', description: 'Email connector for reading a mailbox over IMAP or POP3' },
+  SFTP: { name: 'SFTP', description: 'SFTP connector for reading and writing files on a remote server' },
+  KAFKA: { name: 'Kafka', description: 'Kafka connector for reading from and writing to topics' },
+  AMQP: { name: 'AMQP (RabbitMQ)', description: 'AMQP 0-9-1 connector for brokers such as RabbitMQ' },
+  SMTP: { name: 'SMTP', description: 'SMTP connector for sending email' },
+  FHIR: { name: 'FHIR', description: 'FHIR REST connector for modern healthcare APIs' },
+};
+
+const DATA_TYPES: Readonly<Record<DataType, Described>> = {
+  RAW: { name: 'Raw', description: 'Raw text data type with no parsing' },
+  HL7V2: { name: 'HL7 v2.x', description: 'HL7 v2.x pipe-delimited message format' },
+  HL7V3: { name: 'HL7 v3', description: 'HL7 v3 CDA/XML message format' },
+  XML: { name: 'XML', description: 'XML data type, which scripts get as an object' },
+  JSON: { name: 'JSON', description: 'JSON data type, which scripts get as an object' },
+  DICOM: { name: 'DICOM', description: 'DICOM medical imaging data type' },
+  DELIMITED: { name: 'Delimited', description: 'Delimited text (CSV, TSV) data type' },
+  FHIR: { name: 'FHIR', description: 'FHIR R4 resource data type' },
+  X12: { name: 'X12', description: 'X12 EDI data type, read and edited by path' },
+};
+
+function connectorEntry(type: ConnectorType): ExtensionInfo {
+  return {
+    id: type.toLowerCase().replaceAll('_', '-'),
+    ...CONNECTORS[type],
+    version: '1.0.0',
+    type: EXTENSION_TYPE.CONNECTOR,
+    capabilities: [
+      ...(isSourceConnectorType(type) ? ['source'] : []),
+      ...(isDestinationConnectorType(type) ? ['destination'] : []),
+    ],
+  };
+}
+
+function dataTypeEntry(type: DataType): ExtensionInfo {
+  return {
+    id: `dt-${type.toLowerCase()}`,
+    ...DATA_TYPES[type],
+    version: '1.0.0',
+    type: EXTENSION_TYPE.DATA_TYPE,
+    capabilities: ['inbound', 'outbound'],
+  };
+}
+
+const BUILTIN_EXTENSIONS: readonly ExtensionInfo[] = [
+  ...CONNECTOR_TYPES.map(connectorEntry),
+  ...Object.values(DATA_TYPE).map(dataTypeEntry),
 ];
 
-function settingsKey(extId: string): string {
-  return `extension.${extId}.enabled`;
-}
-
-async function isEnabled(extId: string): Promise<boolean> {
-  const setting = foundOrThrow(await SettingsService.getByKey(settingsKey(extId)));
-  return setting?.value !== 'false';
-}
-
 export class ExtensionService {
-  static async list(): Promise<Result<readonly ExtensionInfo[]>> {
-    return tryCatch(async () => {
-      // Fetch all extension settings in one query instead of N+1
-      const settingsResult = await SettingsService.list({ category: 'extensions' });
-      const enabledMap = new Map<string, string>();
-      if (!settingsResult.ok) throw settingsResult.error;
-      for (const s of settingsResult.value) {
-        enabledMap.set(s.key, s.value ?? 'true');
-      }
-
-      return BUILTIN_EXTENSIONS.map((ext) => ({
-        ...ext,
-        enabled: enabledMap.get(settingsKey(ext.id)) !== 'false',
-      }));
-    });
+  static list(): readonly ExtensionInfo[] {
+    return BUILTIN_EXTENSIONS;
   }
 
-  static async getById(id: string): Promise<Result<ExtensionInfo>> {
-    return tryCatch(async () => {
+  static getById(id: string): Result<ExtensionInfo> {
+    return tryCatch(() => {
       const ext = BUILTIN_EXTENSIONS.find((e) => e.id === id);
       if (!ext) {
         throw new ServiceError('NOT_FOUND', `Extension "${id}" not found`);
       }
-      const enabled = await isEnabled(ext.id);
-      return { ...ext, enabled };
-    });
-  }
-
-  static async setEnabled(id: string, enabled: boolean): Promise<Result<ExtensionInfo>> {
-    return tryCatch(async () => {
-      const ext = BUILTIN_EXTENSIONS.find((e) => e.id === id);
-      if (!ext) {
-        throw new ServiceError('NOT_FOUND', `Extension "${id}" not found`);
-      }
-
-      const upsert = await SettingsService.upsert({
-        key: settingsKey(ext.id),
-        value: String(enabled),
-        type: 'boolean',
-        description: `Enable/disable ${ext.name} extension`,
-        category: 'extensions',
-      });
-      if (!upsert.ok) throw upsert.error;
-
-      return { ...ext, enabled };
+      return ext;
     });
   }
 }
