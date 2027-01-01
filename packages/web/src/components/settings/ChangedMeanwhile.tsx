@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import type { SettingDetail } from '../../api/client.js';
 import { useCertificates } from '../../hooks/use-certificates.js';
@@ -32,12 +33,11 @@ interface ChangedMeanwhileProps {
 
 export function ChangedMeanwhile({ label, stored, onUseStored }: ChangedMeanwhileProps): ReactNode {
   return (
-    <Alert
-      severity="warning"
-      sx={{ overflowWrap: 'anywhere' }}
-      action={<Button color="inherit" size="small" aria-label={`Use stored value of ${label}`} onClick={onUseStored}>Use stored value</Button>}
-    >
-      {label} has been modified by another user. Stored now: {stored}
+    <Alert severity="warning" sx={{ '& .MuiAlert-message': { flex: 1, minWidth: 0 } }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 2 }}>
+        <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{label} has been modified by another user. Stored now: {stored}</Box>
+        <Button color="inherit" size="small" aria-label={`Use stored value of ${label}`} onClick={onUseStored} sx={{ whiteSpace: 'nowrap' }}>Use stored value</Button>
+      </Box>
     </Alert>
   );
 }

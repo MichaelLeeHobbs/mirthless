@@ -31,7 +31,7 @@ The contract that scripts, other systems and the console itself call: response f
 | API-CHG-05 | Repeating a redeploy, or an overwriting import of an unchanged file, shall leave the same channels, configuration, credentials and running state as doing it once. | P1 | Test | Proposed |
 | API-CHG-06 | The system shall refuse a message sent or reprocessed through the API as not found or as a conflict only when it stored nothing of the new message, and shall answer an internal error that says to look for the message when it failed after it began to store it. | P1 | Test | Proposed |
 
-- API-CHG-01: source: D-146 (channels), D-039 (code templates); docs/design/05-server-api.md "Channels". D-442 (global scripts), D-444 (roles). Built for all of them but settings (#655); extended by the drafter to the other objects two people edit.
+- API-CHG-01: source: D-146 (channels), D-039 (code templates); docs/design/05-server-api.md "Channels". D-442 (global scripts), D-444 (roles), D-697 (settings). Built for all of them; extended by the drafter to the other objects two people edit.
 - API-CHG-02: source: #400; D-294 (the same class of fault for script languages).
 - API-CHG-03: source: #397.
 - API-CHG-04: source: D-146; docs/ops/api-automation.md "Import it on another server" (`errors` per channel). The outcome that is not known: D-459, #683.

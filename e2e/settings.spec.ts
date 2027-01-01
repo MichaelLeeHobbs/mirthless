@@ -41,6 +41,27 @@ test.describe('Settings', () => {
     await expect(page.getByText('Setting saved')).toBeVisible();
   });
 
+  test('refuses a save over what somebody else saved meanwhile, and shows it', async ({ page, context }) => {
+    const original = await field(page, 'Server name').inputValue();
+    await field(page, 'Server name').fill('Typed here');
+
+    const other = await context.newPage();
+    await other.goto('/settings');
+    await field(other, 'Server name').fill('Saved elsewhere');
+    await saveAndWait(other, 'Setting saved');
+    await other.close();
+
+    await saveBar(page).getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Not saved: Setting "general.server_name" has been modified by another user')).toBeVisible();
+    await expect(page.getByText('Server name has been modified by another user. Stored now: Saved elsewhere')).toBeVisible();
+    await expect(field(page, 'Server name')).toHaveValue('Typed here');
+
+    await page.getByRole('button', { name: 'Use stored value of Server name' }).click();
+    await expect(field(page, 'Server name')).toHaveValue('Saved elsewhere');
+    await field(page, 'Server name').fill(original);
+    await saveAndWait(page, 'Setting saved');
+  });
+
   test('blocks saving an invalid port and discards back to the saved value', async ({ page }) => {
     const original = await field(page, 'Port').inputValue();
     await field(page, 'Port').fill('70000');
