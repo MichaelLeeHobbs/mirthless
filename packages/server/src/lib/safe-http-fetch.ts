@@ -9,6 +9,7 @@ import { answerHeadersWithCookies, readAnswer, unreadAnswer } from '@galvanigrap
 import { isAllowedHost, isBlockedAddress, isBlockedHostname, type HttpFetchOptions, type HttpFetchResult } from '@galvanigraph/engine';
 import { guardedLookup } from './guarded-lookup.js';
 import logger from './logger.js';
+import { checkBeforeProxy } from './proxy-check.js';
 
 export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
@@ -61,21 +62,13 @@ async function readBody(bytes: Buffer, res: http.IncomingMessage, host: string):
   return { body: text, ...unreadAnswer(problem) };
 }
 
-/** `allowedHosts`: host names or IP literals from SCRIPT_HTTP_ALLOWED_HOSTS. */
-export function safeHttpFetch(
-  url: string,
-  options: HttpFetchOptions,
-  allowedHosts: ReadonlyArray<string> = [],
-): Promise<HttpFetchResult> {
+function send(parsed: URL, options: HttpFetchOptions, connection: Pick<http.RequestOptions, 'lookup' | 'signal'>): Promise<HttpFetchResult> {
   return new Promise((resolve, reject) => {
-    const parsed = vetUrl(url, allowedHosts);
-    const allowed = isAllowedHost(parsed.hostname, allowedHosts);
     const client = parsed.protocol === 'https:' ? https : http;
     const req = client.request(parsed, {
       method: options.method ?? 'GET',
       headers: { ...(options.headers ?? {}) },
-      ...(allowed ? {} : { lookup: scriptLookup }),
-      signal: AbortSignal.timeout(options.timeout ?? DEFAULT_TIMEOUT_MS),
+      ...connection,
     }, (res) => {
       readCapped(res).then((bytes) => readBody(bytes, res, parsed.host)).then(
         (read) => { resolve({ status: res.statusCode ?? 0, statusText: res.statusMessage ?? '', headers: answerHeadersWithCookies(res), ...read }); },
@@ -85,4 +78,17 @@ export function safeHttpFetch(
     if (options.body !== undefined) req.write(options.body);
     req.end();
   });
+}
+
+/** `allowedHosts`: host names or IP literals from SCRIPT_HTTP_ALLOWED_HOSTS. */
+export async function safeHttpFetch(
+  url: string,
+  options: HttpFetchOptions,
+  allowedHosts: ReadonlyArray<string> = [],
+): Promise<HttpFetchResult> {
+  const parsed = vetUrl(url, allowedHosts);
+  const signal = AbortSignal.timeout(options.timeout ?? DEFAULT_TIMEOUT_MS);
+  if (isAllowedHost(parsed.hostname, allowedHosts)) return send(parsed, options, { signal });
+  await checkBeforeProxy(parsed, scriptLookup, signal);
+  return send(parsed, options, { lookup: scriptLookup, signal });
 }

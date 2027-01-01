@@ -36,6 +36,7 @@ import {
   type SftpPathKind,
 } from '@galvanigraph/connectors';
 import { assertDatabaseAllowed, assertHostAllowed, testLookup } from '../lib/test-address.js';
+import { checkBeforeProxy } from '../lib/proxy-check.js';
 import { ServiceError, isServiceError } from '../lib/service-error.js';
 import { buildFileRoots } from '../lib/file-roots.js';
 import { config } from '../config/index.js';
@@ -178,8 +179,11 @@ function isRedirect(status: number): boolean {
   return status >= 300 && status < 400;
 }
 
-const ask = (question: Omit<OutboundRequest, 'body' | 'lookup'>): ReturnType<typeof askStatus> =>
-  askStatus({ ...question, body: undefined, lookup: testLookup }, AbortSignal.timeout(TEST_TIMEOUT_MS));
+async function ask(question: Omit<OutboundRequest, 'body' | 'lookup'>): ReturnType<typeof askStatus> {
+  const signal = AbortSignal.timeout(TEST_TIMEOUT_MS);
+  await checkBeforeProxy(question.url, testLookup, signal);
+  return askStatus({ ...question, body: undefined, lookup: testLookup }, signal);
+}
 
 /**
  * An HTTPS listener has no outbound URL, so this runs a real loopback TLS

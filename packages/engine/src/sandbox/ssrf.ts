@@ -14,13 +14,14 @@ type Subnets = ReadonlyArray<readonly [string, number]>;
 
 // The blocks that IANA's special-purpose address registries do not call globally reachable, and multicast (D-694):
 // https://www.iana.org/assignments/iana-ipv4-special-registry and https://www.iana.org/assignments/iana-ipv6-special-registry
-// Cloud metadata endpoints that sit inside private ranges are reserved too:
-// Alibaba's 100.100.100.200, and AWS's IPv6 IMDS and EKS pod identity in fd00:ec2::/32.
+// Where a cloud itself answers outside those blocks is reserved too (D-701): Alibaba's 100.100.100.200, and AWS's IPv6 IMDS
+// and EKS pod identity in fd00:ec2::/32, and those with a link below.
 const RESERVED_V4: Subnets = [
   ['0.0.0.0', 8], ['127.0.0.0', 8], ['169.254.0.0', 16], ['192.0.0.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
   ['192.0.2.0', 24], ['198.51.100.0', 24], ['203.0.113.0', 24], // documentation
   ['192.88.99.0', 24], // 6to4 relays
   ['100.100.100.200', 32],
+  ['168.63.129.16', 32], // https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16
 ];
 // Refused whole, whatever IPv4 address is in it: who runs the network decides where one leads.
 const HOLDS_V4: Subnets = [
@@ -36,6 +37,8 @@ const RESERVED_V6: Subnets = [
   ['2001:db8::', 32], ['3fff::', 20], // documentation
   ['5f00::', 16], // segment routing
   ['fe80::', 10], ['ff00::', 8], ['fd00:ec2::254', 128], ['fd00:ec2::23', 128],
+  ['fd20:ce::254', 128], // https://docs.cloud.google.com/compute/docs/metadata/querying-metadata
+  ['fd00:c1::a9fe:a9fe', 128], // https://docs.oracle.com/en-us/iaas/Content/Compute/Tasks/gettingmetadata.htm
 ];
 const PRIVATE_V4: Subnets = [
   ['10.0.0.0', 8], ['100.64.0.0', 10], ['172.16.0.0', 12], ['192.168.0.0', 16], ['198.18.0.0', 15],
