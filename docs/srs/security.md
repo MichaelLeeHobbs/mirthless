@@ -70,7 +70,7 @@ How the product keeps secrets, encrypts traffic, limits what it can reach and wh
 | SEC-NET-04 | The system shall open no network connection that no administrator, operator or channel author configured, and the console shall load nothing from any host but its own server. | P1 | Test | Proposed |
 | SEC-NET-05 | Wherever it limits or records a client address, the system shall take that address only from proxies the operator has declared. | P1 | Test | Proposed |
 
-- SEC-NET-01: source: D-185 and D-235 (script calls); D-262 (Test Connection). Test Connection may reach private networks, because the endpoints an administrator tests are there. So may an alert's web request (D-528). Which addresses are reserved is D-692's.
+- SEC-NET-01: source: D-185 and D-235 (script calls); D-262 (Test Connection). Test Connection may reach private networks, because the endpoints an administrator tests are there. So may an alert's web request (D-528). Which addresses are reserved is D-694's.
 - SEC-NET-02: source: D-185, D-235; docs/user/capabilities.md "Call HTTP, databases, collections and other channels from scripts". D-235 rejects ranges and wildcards.
 - SEC-NET-03: source: SECURITY.md "Security Model Notes"; docs/user/access-control.md "Endpoints any signed-in user, or anyone, can call"; docs/ops/deployment.md "Listener ports"; docs/ops/resource-and-observability.md "Metrics". Permission checks behind sign-in are in Access control.
 - SEC-NET-04: source: D-260 ("no phone-home"); docs/design/18-voice-of-the-user.md LIC5; D-283. Conflict: docs/user/capabilities.md "Write scripts in JavaScript or TypeScript" says the script editor loads from a public CDN; D-283 says it is bundled, and the console's code holds no such address. D-283 kept.

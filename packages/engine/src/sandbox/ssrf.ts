@@ -12,7 +12,7 @@ import * as net from 'node:net';
 
 type Subnets = ReadonlyArray<readonly [string, number]>;
 
-// The blocks that IANA's special-purpose address registries do not call globally reachable, and multicast (D-692):
+// The blocks that IANA's special-purpose address registries do not call globally reachable, and multicast (D-694):
 // https://www.iana.org/assignments/iana-ipv4-special-registry and https://www.iana.org/assignments/iana-ipv6-special-registry
 // Cloud metadata endpoints that sit inside private ranges are reserved too:
 // Alibaba's 100.100.100.200, and AWS's IPv6 IMDS and EKS pod identity in fd00:ec2::/32.
