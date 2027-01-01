@@ -246,6 +246,11 @@ test('lint and unit run what pnpm gate runs, with only the test filter added', (
   assert.ok(commandsOf('unit').includes('pnpm --fail-if-no-match $TEST_FILTER --workspace-concurrency=1 run test:coverage'));
 });
 
+test('only the audit job audits, so that a new advisory fails no other check', () => {
+  const auditing = [...ciJobs()].filter(([, body]) => body.includes('pnpm audit ')).map(([id]) => id);
+  assert.deepEqual(auditing, ['audit']);
+});
+
 test('the shards of the integration suite are all there', () => {
   const shards = /^ {8}shard: \[(.+)\]$/m.exec(ciJobs().get('pg-integration') ?? '')?.[1]?.split(', ').map(Number) ?? [];
   assert.ok(shards.length > 0);

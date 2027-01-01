@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 /** The output that decides whether a job runs, for each job but `changes` and `ci-ok`. */
 export const JOB_OUTPUT = {
   lint: 'gate',
+  audit: 'gate',
   unit: 'gate',
   'pg-integration': 'pg_integration',
   'connector-integration': 'connector_integration',
