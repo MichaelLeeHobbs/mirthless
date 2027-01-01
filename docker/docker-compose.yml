@@ -69,6 +69,7 @@ services:
 
   mariadb-test:
     # The MySQL suite of the Database connector runs against this too (MYSQL_TEST_HOST=localhost MYSQL_TEST_PORT=3308 MYSQL_TEST_SERVER=mariadb).
+    # Its certificate is for "localhost" and made at each start; the suite reads it through SQL.
     image: mariadb:11.4
     container_name: galvanigraph-mariadb-test
     profiles: ["test"]
@@ -77,6 +78,15 @@ services:
       MARIADB_DATABASE: partner
       MARIADB_USER: mirth
       MARIADB_PASSWORD: mirthpw
+    command:
+      - /bin/bash
+      - -ec
+      - |
+        mkdir -p /etc/mysql/tls
+        cd /etc/mysql/tls
+        openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out cert.pem 2>/dev/null
+        chown mysql key.pem cert.pem
+        exec docker-entrypoint.sh mariadbd --ssl-cert="$$PWD/cert.pem" --ssl-key="$$PWD/key.pem"
     ports:
       - "3308:3306"
     healthcheck:

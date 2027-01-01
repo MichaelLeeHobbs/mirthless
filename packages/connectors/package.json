@@ -25,6 +25,7 @@
     "@galvanigraph/core-models": "workspace:*",
     "@galvanigraph/core-util": "workspace:*",
     "@galvanigraph/engine": "workspace:*",
+    "@noble/curves": "2.5.2",
     "@platformatic/kafka": "~2.22.0",
     "amqplib": "^2.4.5",
     "dcmjs-dimse": "^0.4.0",
