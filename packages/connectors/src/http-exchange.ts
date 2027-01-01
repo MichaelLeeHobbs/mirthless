@@ -1,4 +1,4 @@
-// The one way HTTP and FHIR destinations send. Not fetch: it hides that a compressed answer
+// The one way HTTP and FHIR destinations send, and Test Connection asks for them. Not fetch: it hides that a compressed answer
 // ended early, so part of it would be stored as if it were all (#577), it gives up after 5 minutes
 // whatever the timeout of the destination (D-492), and it takes no TLS options.
 
@@ -124,8 +124,13 @@ function agentFor(secure: boolean, fresh: boolean): http.Agent {
   return fresh ? freshHttpAgent : httpAgent;
 }
 
+interface RoundTrip extends Pick<SendContext, 'signal' | 'maxResponseBytes'> {
+  /** Ends the connection once the headers are there. */
+  readonly headersOnly?: boolean;
+}
+
 /** Never follows a redirect: the message would arrive as a GET without a body, or at a sign-in page that answers 200. */
-function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendContext): Promise<RawAnswer> {
+function roundTrip(request: OutboundRequest, { signal, maxResponseBytes, headersOnly = false }: RoundTrip): Promise<RawAnswer> {
   const { url, method, tls, lookup } = request;
   const secure = url.protocol === 'https:';
   return new Promise((resolve, reject) => {
@@ -152,6 +157,11 @@ function roundTrip(request: OutboundRequest, { signal, maxResponseBytes }: SendC
     };
     const req = (secure ? https : http).request(url, options, (res) => {
       answer = res;
+      if (headersOnly) {
+        resolve({ res, bytes: Buffer.alloc(0) });
+        req.destroy();
+        return;
+      }
       const chunks: Buffer[] = [];
       let size = 0;
       res.on('data', (chunk: Buffer) => {
@@ -201,6 +211,15 @@ function notStored(answer: Omit<Answer, 'content'>, why: string, outcome: Outcom
   };
 }
 
+function statusOf(res: http.IncomingMessage): Omit<Answer, 'content'> {
+  return { status: res.statusCode ?? 0, location: res.headers.location ?? null };
+}
+
+/** For Test Connection: sends as `exchange` does, and waits for no body, which can stall or be large. */
+export async function askStatus(request: OutboundRequest, signal: AbortSignal): Promise<Omit<Answer, 'content'>> {
+  return statusOf((await roundTrip(request, { signal, maxResponseBytes: 0, headersOnly: true })).res);
+}
+
 /** Sends the message and gives what `outcome` makes of the answer. Of an answer that is not whole, nothing is stored. */
 export async function exchange(request: OutboundRequest, context: SendContext, outcome: Outcome): Promise<ConnectorResponse> {
   return partnerAnswer(await answerTo(request, context, outcome));
@@ -210,7 +229,7 @@ async function answerTo(request: OutboundRequest, context: SendContext, outcome:
   const { maxResponseBytes, message, logger, binaryTypes, signIn } = context;
   const send: Send = (toSend, limit = maxResponseBytes) => roundTrip(toSend, { ...context, maxResponseBytes: limit });
   const { res, bytes } = await (signIn ? signIn(request, send, context.signal) : send(request));
-  const answer = { status: res.statusCode ?? 0, location: res.headers.location ?? null };
+  const answer = statusOf(res);
   if (typeof bytes === 'string') return notStored(answer, bytes, outcome);
 
   const contentType = res.headers['content-type'] ?? null;
