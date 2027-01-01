@@ -130,6 +130,7 @@ it('keeps what was typed over a change made elsewhere, shows that change, and sa
 
   press('Use stored value of Cron Expression');
   expect(cron().value).toBe('0 9 * * *');
+  expect(document.activeElement).toBe(cron());
   expect(screen.queryByText(/modified by another user/)).toBeNull();
   type('0 1 * * *');
   save();
@@ -147,6 +148,20 @@ it('says so when a colleague turned the pruner on and off again meanwhile', asyn
   expect(await screen.findByText('Auto-prune enabled has been modified by another user. Stored now: on')).toBeTruthy();
   press('Use stored value of Auto-prune enabled');
   expect(enabled().checked).toBe(true);
+  expect(document.activeElement).toBe(enabled());
+});
+
+it.each([
+  ['a schedule', () => { type('0 1 * * *'); type('0 5 * * *'); }, { cronExpression: '0 9 * * *' }],
+  ['the switch', () => { fireEvent.click(enabled()); fireEvent.click(enabled()); }, { enabled: false }],
+])('follows the server again for %s that was put back by hand', async (_what, putBack, change) => {
+  await open();
+  putBack();
+  theirs(change);
+  await readAgain();
+
+  await waitFor(() => { expect({ enabled: enabled().checked, cronExpression: cron().value }).toEqual({ enabled: true, cronExpression: '0 5 * * *', ...change }); });
+  expect(screen.queryByText(/modified by another user/)).toBeNull();
 });
 
 it('has nothing to save until something differs from what is stored', async () => {

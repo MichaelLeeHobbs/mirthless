@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
@@ -35,7 +35,12 @@ function isFailed(run: RunResult & { readonly failed?: boolean }): boolean {
   return run.failed === true || run.failedChannelIds.length > 0;
 }
 
-/** What was typed, unless it is what is stored: that is no edit, and saving it would only be refused for its revision. */
+/** A value put back by hand is no edit: held as one, it would hide a newer value (D-440). */
+function edited<T>(value: T, stored: T, revision: number): SettingEdit<T> | null {
+  return value === stored ? null : { value, revision };
+}
+
+/** What was typed, unless the server has come to store the same: saving that would only be refused for its revision. */
 function pending<T>(edit: SettingEdit<T> | null, stored: T): SettingEdit<T> | null {
   return edit === null || edit.value === stored ? null : edit;
 }
@@ -50,6 +55,8 @@ export function PrunerSection(): ReactNode {
   const [editedEnabled, setEditedEnabled] = useState<SettingEdit<boolean> | null>(null);
   const [editedCron, setEditedCron] = useState<SettingEdit | null>(null);
 
+  const enabledId = useId();
+  const cronId = useId();
   const [confirming, setConfirming] = useState(false);
   const handleRunNow = (): void => {
     setConfirming(false);
@@ -97,8 +104,9 @@ export function PrunerSection(): ReactNode {
         <FormControlLabel
           control={(
             <Switch
+              id={enabledId}
               checked={enabled}
-              onChange={(_, checked) => { setEditedEnabled({ value: checked, revision: newEnabled?.revision ?? status.revisions.enabled }); }}
+              onChange={(_, checked) => { setEditedEnabled(edited(checked, status.enabled, newEnabled?.revision ?? status.revisions.enabled)); }}
               disabled={updateMutation.isPending}
             />
           )}
@@ -113,9 +121,10 @@ export function PrunerSection(): ReactNode {
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
         <TextField
+          id={cronId}
           label="Cron Expression"
           value={cronExpression}
-          onChange={(e) => { setEditedCron({ value: e.target.value, revision: newCron?.revision ?? status.revisions.cronExpression }); }}
+          onChange={(e) => { setEditedCron(edited(e.target.value, status.cronExpression, newCron?.revision ?? status.revisions.cronExpression)); }}
           disabled={updateMutation.isPending}
           size="small"
           sx={{ width: 300 }}
@@ -146,13 +155,13 @@ export function PrunerSection(): ReactNode {
 
       {outdated(newEnabled, status.revisions.enabled) && (
         <Box sx={{ mb: 2 }}>
-          <ChangedMeanwhile label="Auto-prune enabled" stored={status.enabled ? 'on' : 'off'} onUseStored={() => { setEditedEnabled(null); updateMutation.reset(); }} />
+          <ChangedMeanwhile fieldId={enabledId} label="Auto-prune enabled" stored={status.enabled ? 'on' : 'off'} onUseStored={() => { setEditedEnabled(null); updateMutation.reset(); }} />
         </Box>
       )}
 
       {outdated(newCron, status.revisions.cronExpression) && (
         <Box sx={{ mb: 2 }}>
-          <ChangedMeanwhile label="Cron Expression" stored={status.cronExpression} onUseStored={() => { setEditedCron(null); updateMutation.reset(); }} />
+          <ChangedMeanwhile fieldId={cronId} label="Cron Expression" stored={status.cronExpression} onUseStored={() => { setEditedCron(null); updateMutation.reset(); }} />
         </Box>
       )}
 

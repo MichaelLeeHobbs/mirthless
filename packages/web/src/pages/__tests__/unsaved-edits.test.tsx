@@ -829,7 +829,7 @@ describe('the settings', () => {
     ['a secret', setting('smtp.auth_pass', REDACTED, 'password', 2), setting('smtp.auth_pass', '', 'password', 1), 'Password', 'a value that is never shown'],
     ['a secret that is gone', setting('smtp.auth_pass', '', 'password', 2), setting('smtp.auth_pass', REDACTED, 'password', 1), 'Password', 'nothing'],
     ['a CA', setting('smtp.ca_cert_id', A, 'string', 2), setting('smtp.ca_cert_id', '', 'string', 1), 'Trust CA', 'Hospital CA'],
-  ])('show %s that somebody else changed as it is read, not as it is stored', async (_what, theirs, before, label, shown) => {
+  ])('show %s that somebody else changed as it is read, not as it is stored, and go to its field once that is used', async (_what, theirs, before, label, shown) => {
     answers['GET /certificates'] = () => ok([{ id: A, name: 'Hospital CA', type: 'CA' }, { id: 'b', name: 'Lab CA', type: 'CA' }]);
     answers['GET /settings'] = () => ok([before]);
     open('/settings', '/settings', <SettingsPage />);
@@ -844,6 +844,8 @@ describe('the settings', () => {
     await readAgain();
 
     expect(await screen.findByText(`${label} has been modified by another user. Stored now: ${shown}`)).toBeTruthy();
+    press(`Use stored value of ${label}`);
+    expect(document.activeElement).toBe(screen.getByLabelText(label, { selector: 'input' }));
   });
 
   it('keep what was typed when a restore has them read again, and show what it stored once that is discarded (#680)', async () => {

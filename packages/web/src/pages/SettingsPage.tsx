@@ -83,7 +83,7 @@ function SettingRow({ setting, value, edited, outdated, error, placeholder, canW
       </Box>
       {outdated ? (
         <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}>
-          <ChangedMeanwhile label={field.label} stored={<StoredValue setting={setting} />} onUseStored={() => { onUseStored(setting.key); }} />
+          <ChangedMeanwhile fieldId={id} label={field.label} stored={<StoredValue setting={setting} />} onUseStored={() => { onUseStored(setting.key); }} />
         </Box>
       ) : null}
     </Box>

@@ -25,18 +25,24 @@ export function StoredValue({ setting: { key, type, value } }: { readonly settin
 }
 
 interface ChangedMeanwhileProps {
+  /** Of the input, which gets the focus: the button that had it is gone once it is pressed. */
+  readonly fieldId: string;
   readonly label: string;
   readonly stored: ReactNode;
   /** Drops what was typed, so that the next edit is made on what is stored now. */
   readonly onUseStored: () => void;
 }
 
-export function ChangedMeanwhile({ label, stored, onUseStored }: ChangedMeanwhileProps): ReactNode {
+export function ChangedMeanwhile({ fieldId, label, stored, onUseStored }: ChangedMeanwhileProps): ReactNode {
+  const handleClick = (): void => {
+    onUseStored();
+    document.getElementById(fieldId)?.focus();
+  };
   return (
     <Alert severity="warning" sx={{ '& .MuiAlert-message': { flex: 1, minWidth: 0 } }}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 2 }}>
         <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{label} has been modified by another user. Stored now: {stored}</Box>
-        <Button color="inherit" size="small" aria-label={`Use stored value of ${label}`} onClick={onUseStored} sx={{ whiteSpace: 'nowrap' }}>Use stored value</Button>
+        <Button color="inherit" size="small" aria-label={`Use stored value of ${label}`} onClick={handleClick} sx={{ whiteSpace: 'nowrap' }}>Use stored value</Button>
       </Box>
     </Alert>
   );
