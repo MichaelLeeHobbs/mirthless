@@ -227,6 +227,17 @@ describeIntegration('MSG-REP-05: a reprocess job (real Postgres)', () => {
     expect(await look(id, { ...toLab, again: true })).toMatchObject({ items: 2 });
   });
 
+  it.each([false, true])('sends an empty message again to the chosen destination (encrypted: %s)', async (encryptData) => {
+    const id = await channel({ queueMode: 'ON_FAILURE', overrides: { properties: { initialState: 'STARTED', encryptData } } });
+    const empty = await send(id, '');
+    await expect.poll(() => statusesOf(id, LAB)).toEqual(['SENT']);
+    got = [];
+
+    await start(id, { messageIds: [empty], destinations: [LAB], again: true });
+    await ends(id, { state: 'DONE', done: 1, failed: 0 });
+    await expect.poll(() => got).toEqual(['']);
+  });
+
   it('is refused for a destination without a queue, which could not send to it alone', async () => {
     const id = await channel();
     await outage(id, ['a']);

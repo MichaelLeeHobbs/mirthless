@@ -255,7 +255,7 @@ export class MessageReprocessService {
         throw new ServiceError('CONFLICT', `Message ${String(messageId)} is being sent to "${dest.name}" from its queue. Wait until that has ended; if it does not, redeploy the channel.`);
       }
 
-      const [content] = await db
+      const [stored] = await db
         .select({ content: messageContent.content, isEncrypted: messageContent.isEncrypted })
         .from(messageContent)
         .where(and(
@@ -264,10 +264,10 @@ export class MessageReprocessService {
           eq(messageContent.metaDataId, metaDataId),
           eq(messageContent.contentType, CONTENT_TYPE.SENT),
         ));
-      if (!content?.content) {
+      const sent = stored ? storedText(stored) : null;
+      if (sent === null) {
         throw new ServiceError('CONFLICT', `No stored sent content for message ${String(messageId)} destination ${String(metaDataId)}; cannot resend.`);
       }
-      const sent = storedText({ content: content.content, isEncrypted: content.isEncrypted });
       const used = deployed.variablesUsed(metaDataId, messageId, sent);
       if (used.length > 0 && !(await hasStoredVariables(channelId, messageId, dest))) {
         throw new ServiceError('CONFLICT', `Destination ${String(metaDataId)} uses the message's variables (${used.join(', ')}), and none are stored for message ${String(messageId)}; a resend would go without them. Reprocess the whole message instead.`);

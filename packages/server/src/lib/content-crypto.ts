@@ -1,4 +1,4 @@
-// At-rest encryption of message content for channels with `encryptData` (D-143).
+// At-rest encryption of message content for channels with `encryptData` (D-156).
 
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { tryCatch, type Result } from 'stderr-lib';

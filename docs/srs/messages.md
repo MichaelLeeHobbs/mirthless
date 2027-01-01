@@ -26,7 +26,7 @@ A channel has one of five storage modes: DEVELOPMENT, PRODUCTION, RAW, METADATA 
 |---|---|---|---|---|
 | MSG-ENC-01 | On a channel with content encryption on, the system shall store message content and attachments only encrypted: without a usable key the channel does not deploy, and content that cannot be encrypted is not stored and is reported as a failed store. | P1 | Test | Proposed |
 | MSG-ENC-02 | The system shall turn content encryption on by default for each channel a person creates new, not by import, clone or restore, when the server has a content key. | P1 | Test | Proposed |
-| MSG-ENC-03 | The system shall give back stored content as it was given to be stored, whether the channel's encryption was on or off then and whatever it is now, also when the content itself looks encrypted. | P1 | Test | Proposed |
+| MSG-ENC-03 | The system shall give back stored content exactly as it was written to the store, whether the channel's encryption was on or off then and whatever it is now, also when the content itself looks encrypted. | P1 | Test | Proposed |
 | MSG-ENC-04 | If stored content is encrypted and cannot be decrypted, then the system shall fail what asked for it, and shall not show, send or export the stored text in its place. | P1 | Test | Proposed |
 
 - MSG-ENC-01: source: D-156 ("never store PHI as plaintext"; supersedes D-143); docs/user/capabilities.md "Encrypt message content at rest"; docs/ops/hipaa-security-checklist.md "Encryption at rest"; docs/ops/deployment.md; D-648 (attachments).

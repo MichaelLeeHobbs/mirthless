@@ -312,6 +312,15 @@ describe('MessageReprocessService.reprocessMessage, when a destination needs a f
     expect(mockMissingInput).toHaveBeenCalledExactlyOnceWith('/archive/a.dcm');
   });
 
+  it('goes by what an encrypted row says, not by what is stored', async () => {
+    deployed([pacs]);
+    const sent = encryptContent('/archive/a.dcm');
+    mockSelectSequence([{ contentType: 1, content: '/in/a.dcm', isEncrypted: false }], [{ metaDataId: 1, status: 'SENT', content: sent.ok ? sent.value : '', isEncrypted: true }]);
+
+    expect((await MessageReprocessService.reprocessMessage('ch-001', 5)).ok).toBe(true);
+    expect(mockMissingInput).toHaveBeenCalledExactlyOnceWith('/archive/a.dcm');
+  });
+
   it.each<[string, readonly unknown[]]>([
     ['what was sent is not stored', [{ metaDataId: 1, status: 'SENT', content: null }]],
     ['the destination filtered the message', [{ metaDataId: 1, status: 'FILTERED', content: null }]],
@@ -595,6 +604,28 @@ describe('MessageReprocessService.resendDestination', () => {
 
     expect(await MessageReprocessService.resendDestination('ch-001', 5, 1)).toMatchObject({ ok: true, value: { status: 'QUEUED' } });
     expect(mockVariablesUsed).toHaveBeenCalledWith(1, 5, 'enc:v1:a partner wrote this');
+  });
+
+  it.each([false, true])('re-queues a message that is empty, which is not one without content (encrypted: %s)', async (isEncrypted) => {
+    mockGetRuntime.mockReturnValue(deployedWithDests('STARTED', [{ metaDataId: 1, queueMode: 'ALWAYS' }]));
+    const sealed = encryptContent('');
+    mockSelectSequence([{ status: 'ERROR' }], [{ content: isEncrypted && sealed.ok ? sealed.value : '', isEncrypted }]);
+    mockUpdateCapture();
+
+    expect(await MessageReprocessService.resendDestination('ch-001', 5, 1)).toMatchObject({ ok: true, value: { status: 'QUEUED' } });
+    expect(mockVariablesUsed).toHaveBeenCalledWith(1, 5, '');
+  });
+
+  it.each<[string, readonly unknown[]]>([
+    ['no row of it', []],
+    ['a row without content', [{ content: null, isEncrypted: false }]],
+  ])('refuses to resend when what was sent is not stored: %s', async (_case, stored) => {
+    mockGetRuntime.mockReturnValue(deployedWithDests('STARTED', [{ metaDataId: 1, queueMode: 'ALWAYS' }]));
+    mockSelectSequence([{ status: 'ERROR' }], stored);
+    const { set } = mockUpdateCapture();
+
+    expect(await MessageReprocessService.resendDestination('ch-001', 5, 1)).toMatchObject({ ok: false, error: { code: 'CONFLICT', message: expect.stringContaining('No stored sent content') } });
+    expect(set).not.toHaveBeenCalled();
   });
 
   it('refuses to resend content it cannot decrypt', async () => {
