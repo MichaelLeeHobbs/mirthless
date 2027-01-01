@@ -1,9 +1,14 @@
 // What a message fills into a setting that decides where it goes (D-482).
 
-import { hasPlaceholderText, placeholderText, recordLookup, replacePlaceholders } from '@galvanigraph/core-util';
+import { hasPlaceholderText, placeholderNames, placeholderText, recordLookup, replacePlaceholders } from '@galvanigraph/core-util';
 import { UnsendableError, wholeCharacters, type ConnectorMessage } from './base.js';
 
 type Filled = Pick<ConnectorMessage, 'variables'>;
+
+/** Fills each name in these texts with its own placeholder. What it cannot fill, no message can. */
+export function asWritten(texts: readonly string[]): Filled {
+  return { variables: Object.fromEntries(texts.flatMap(placeholderNames).map((name) => [name, `\${${name}}`])) };
+}
 
 function valueOf(name: string, message: Filled): string {
   const value = name === '' ? undefined : recordLookup(message.variables ?? {})(name);

@@ -13,6 +13,7 @@ export type {
 } from './base.js';
 export { DISPATCH_STATUS, INPUT_STATE, isRefused, RefusedError, UnsendableError } from './base.js';
 
+export { asWritten } from './address.js';
 export { readAnswer } from './answer.js';
 export { answerHeadersWithCookies } from './http-headers.js';
 export { exchange, type Answer as HttpAnswer } from './http-exchange.js';
@@ -49,7 +50,7 @@ export {
 } from './http/http-receiver.js';
 export { type HttpAuthConfig } from './http/source-sign-in.js';
 export { replyVariables } from './http/reply.js';
-export { HttpDispatcher, type HttpDispatcherConfig } from './http/http-dispatcher.js';
+export { HttpDispatcher, httpPartner, type HttpDispatcherConfig } from './http/http-dispatcher.js';
 export {
   FileReceiver,
   FileDispatcher,
@@ -141,6 +142,7 @@ export {
   FhirDispatcher,
   buildFhirUrl,
   buildHeaders,
+  fhirAddress,
   extractResourceId,
   FHIR_AUTH_TYPE,
   type FhirDispatcherConfig,
