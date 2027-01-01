@@ -46,6 +46,27 @@ function signInOf({ auth, tls }: HttpDispatcherConfig): SignIn | undefined {
   return auth?.type === 'DIGEST' ? digestSignIn(auth) : undefined;
 }
 
+interface HttpPartner {
+  /** Without the parameters. May hold credentials: never log it. */
+  readonly url: URL;
+  readonly parameters: ReadonlyArray<readonly [string, string]>;
+  readonly tls: TlsClientOptions | undefined;
+}
+
+/** Where a message goes, and the TLS it goes with. Test Connection asks this too, so that it fails where every send does. */
+export function httpPartner(config: Pick<HttpDispatcherConfig, 'url' | 'parameters' | 'scheme' | 'tls' | 'auth'>, message: Pick<ConnectorMessage, 'variables'>): HttpPartner {
+  const { auth, tls } = config;
+  const url = new URL(fillUrl(config.url, message));
+  const parameters = Object.entries(config.parameters ?? {}).map(([name, value]) => [name, fillAddress(value, message)] as const);
+  const isHttps = config.scheme === 'HTTPS';
+  if (isHttps && url.protocol !== 'https:') throw new Error('The mode is HTTPS, so the URL must start with https://');
+  // Node makes a sign-in of a login in the URL.
+  if (auth) url.username = url.password = '';
+  if (isHttps) return { url, parameters, tls: tls ?? {} };
+  // Its CA is for the OAuth2 server alone then.
+  return { url, parameters, tls: tls !== undefined && auth?.type === 'OAUTH2' ? { rejectUnauthorized: tls.rejectUnauthorized } : tls };
+}
+
 export class HttpDispatcher implements DestinationConnectorRuntime {
   private readonly config: HttpDispatcherConfig;
   private readonly logger: ConnectorLogger;
@@ -93,19 +114,13 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
 
   /** Holds the credentials: never log it. */
   private requestFor(message: ConnectorMessage): OutboundRequest {
-    const url = new URL(fillUrl(this.config.url, message));
-    for (const [name, value] of Object.entries(this.config.parameters ?? {})) {
-      url.searchParams.append(name, fillAddress(value, message));
-    }
-    const isHttps = this.config.scheme === 'HTTPS';
-    if (isHttps && url.protocol !== 'https:') throw new Error('The mode is HTTPS, so the URL must start with https://');
+    const { url, parameters, tls } = httpPartner(this.config, message);
+    for (const [name, value] of parameters) url.searchParams.append(name, value);
     const { contentType, body } = this.bodyFor(message);
     const headers: Record<string, string> = { 'Content-Type': contentType };
     for (const [name, value] of Object.entries(this.config.headers)) headers[name] = fillVariables(value, message);
     const { auth } = this.config;
     if (auth) {
-      // Node makes a sign-in of a login in the URL.
-      url.username = url.password = '';
       for (const name of Object.keys(headers)) if (name.toLowerCase() === 'authorization') delete headers[name];
     }
     if (auth?.type === 'BASIC') headers['Authorization'] = `Basic ${Buffer.from(`${auth.username}:${auth.password}`).toString('base64')}`;
@@ -114,15 +129,8 @@ export class HttpDispatcher implements DestinationConnectorRuntime {
       method: this.config.method.toUpperCase(),
       headers,
       body,
-      tls: this.partnerTls(isHttps),
+      tls,
     };
-  }
-
-  private partnerTls(isHttps: boolean): TlsClientOptions | undefined {
-    const { tls, auth } = this.config;
-    if (isHttps) return tls ?? {};
-    // Its CA is for the OAuth2 server alone then.
-    return tls !== undefined && auth?.type === 'OAUTH2' ? { rejectUnauthorized: tls.rejectUnauthorized } : tls;
   }
 
   async send(message: ConnectorMessage, signal: AbortSignal): Promise<Result<ConnectorResponse>> {
