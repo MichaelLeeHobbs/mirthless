@@ -364,7 +364,7 @@ class QueueConsumer {
 
 On channel start, process any messages left in intermediate states from a previous crash:
 
-1. **RECEIVED source messages** — Re-run from the beginning of the pipeline
+1. **RECEIVED source messages** — Re-run from the beginning of the pipeline; one with an error stored had failed, and ends in ERROR instead (D-695)
 2. **RECEIVED destination messages** — Re-run filter/transform/send for that destination
 3. **PENDING messages** — Sent again; the response transformer runs on the new answer (D-494)
 4. **QUEUED messages** — Queue consumers will pick these up automatically

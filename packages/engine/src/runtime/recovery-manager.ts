@@ -29,6 +29,8 @@ export interface RecoveryStore {
   hasSourceError(channelId: string, messageId: number): Promise<Result<boolean>>;
   /** The source's final status, its count and the processed mark: all of them or none. */
   finalizeMessage(channelId: string, messageId: number, status: 'SENT' | 'ERROR'): Promise<Result<void>>;
+  /** The same, as ERROR, for a message that had failed before it was routed: nobody may have been alerted to it yet. */
+  endFailed(channelId: string, messageId: number): Promise<Result<void>>;
   runsOf(channelId: string): RunCounter;
 }
 
@@ -163,7 +165,7 @@ export class RecoveryManager {
       const failed = await this.store.hasSourceError(channelId, messageId);
       if (!failed.ok) return { recovered: 0, errors: 1, skipped: 0, left: true };
       if (failed.value) {
-        const closed = await this.store.finalizeMessage(channelId, messageId, 'ERROR');
+        const closed = await this.store.endFailed(channelId, messageId);
         return { recovered: 0, errors: 1, skipped: 0, left: !closed.ok };
       }
     }

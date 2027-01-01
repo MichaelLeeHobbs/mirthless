@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { CONTENT_TYPE, createChannelSchema } from '@galvanigraph/core-models';
+import type { Result } from 'stderr-lib';
 import { adminActor, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, WAIT, type ServerModules, type TestActor } from './_setup.js';
 import { startAndDie, WAITS_FOR_THE_LOCK, withDeaths } from './support/killed-server.js';
 
@@ -243,14 +244,33 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
       expect(await statuses(other)).toHaveLength(2);
     });
 
-    it.each([['resetToReceived', 'RECEIVED', false], ['failUnrouted', 'ERROR', true]] as const)('%s takes a source that was transformed and had no destinations', async (action, status, processed) => {
+    const WHY = { content: 'stopped too often', isEncrypted: false };
+    const errored = async (): Promise<unknown> =>
+      (await mods.pool.query('SELECT errored::int AS errored FROM message_statistics WHERE channel_id = $1 AND meta_data_id = 0 AND server_id = $2', [channelId, 'itest-gave-up'])).rows;
+
+    it.each<[string, string, boolean, (messageId: number) => Promise<Result<unknown>>]>([
+      ['resetToReceived', 'RECEIVED', false, (id) => mods.MessageService.resetToReceived(channelId, id)],
+      ['failUnrouted', 'ERROR', true, (id) => mods.MessageService.failUnrouted(channelId, id, 'itest', WHY)],
+    ])('%s takes a source that was transformed and had no destinations', async (_action, status, processed, take) => {
       const messageId = await unfinishedMessage(channelId);
       unwrap<unknown>(await mods.MessageService.updateConnectorMessageStatus(channelId, messageId, 0, 'TRANSFORMED'));
 
-      unwrap<unknown>(await mods.MessageService[action](channelId, messageId));
+      unwrap(await take(messageId));
 
       expect(await statuses(messageId)).toEqual([[0, status]]);
       expect((await mods.pool.query('SELECT processed FROM messages WHERE id = $1', [messageId])).rows).toEqual([{ processed }]);
+    });
+
+    it('a message that is given up is counted, and says why in place of what an earlier run left', async () => {
+      const messageId = await recorded();
+
+      unwrap(await mods.MessageService.failUnrouted(channelId, messageId, 'itest-gave-up', WHY));
+
+      expect(await errored()).toEqual([{ errored: 1 }]);
+      expect(unwrap(await mods.MessageService.loadContent(channelId, messageId, 0, PROCESSING_ERROR))).toBe(WHY.content);
+
+      expect((await mods.MessageService.failUnrouted(channelId, messageId, 'itest-gave-up', WHY)).ok).toBe(false);
+      expect(await errored()).toEqual([{ errored: 1 }]);
     });
 
     it.each<[string, (messageId: number) => Promise<unknown>]>([
@@ -266,14 +286,14 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
       const before = { contents: await contentsOf(messageId), statuses: await statuses(messageId) };
 
       const reset = await mods.MessageService.resetToReceived(channelId, messageId);
-      const failed = await mods.MessageService.failUnrouted(channelId, messageId);
+      const failed = await mods.MessageService.failUnrouted(channelId, messageId, 'itest', WHY);
 
       expect([reset.ok, failed.ok]).toEqual([false, false]);
       expect({ contents: await contentsOf(messageId), statuses: await statuses(messageId) }).toEqual(before);
     });
 
     it('is refused for a message that is gone', async () => {
-      expect((await mods.MessageService.failUnrouted(channelId, 9_999_999)).ok).toBe(false);
+      expect((await mods.MessageService.failUnrouted(channelId, 9_999_999, 'itest', WHY)).ok).toBe(false);
       expect((await mods.MessageService.resetToReceived(channelId, 9_999_999)).ok).toBe(false);
     });
   });

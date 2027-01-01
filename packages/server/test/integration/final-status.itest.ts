@@ -81,6 +81,24 @@ describeIntegration('The final status of a message and its processed mark (real 
     return (await waiting())[0]!;
   }
 
+  /** Sends a message whose script waits for the resources table, and ends the connection that gives it its final status. */
+  async function losesItsFinalStatus(id: string): Promise<void> {
+    const scripts = await held.hold('LOCK TABLE resources IN ACCESS EXCLUSIVE MODE');
+    const sent = engineMod.getEngine().sendMessage(id, 'an order');
+    await waitForBlocked(mods.pool, 'select %"resources"');
+    const row = await held.hold('SELECT 1 FROM connector_messages WHERE channel_id = $1 AND meta_data_id = 0 FOR NO KEY UPDATE', [id]);
+    await held.end(scripts, 'ROLLBACK');
+    await mods.pool.query('SELECT pg_terminate_backend($1)', [await blockedBy(row)]);
+    await sent;
+    await held.end(row, 'ROLLBACK');
+  }
+
+  async function restarted(id: string): Promise<void> {
+    await shutdown.undeployAll(engineMod.getEngine(), silent);
+    unwrap(await deployment.autoDeployChannels());
+    await expect.poll(async () => (await stored(id)).processed, WAIT).toBe(true);
+  }
+
   const refuses = `${WAITS_FOR_THE_LOCK} throw new Error('refused');`;
 
   it.each([
@@ -91,24 +109,35 @@ describeIntegration('The final status of a message and its processed mark (real 
     ['all goes well', { scripts: { postprocessor: WAITS_FOR_THE_LOCK } }, 'TRANSFORMED', 'SENT'],
   ])('a message whose final status is lost is not processed, and the next start gives it the status, when %s', async (_when, over, before, final) => {
     const id = await deployed(over);
-    const scripts = await held.hold('LOCK TABLE resources IN ACCESS EXCLUSIVE MODE');
-    const sent = engineMod.getEngine().sendMessage(id, 'an order');
-    await waitForBlocked(mods.pool, 'select %"resources"');
-    const row = await held.hold('SELECT 1 FROM connector_messages WHERE channel_id = $1 AND meta_data_id = 0 FOR NO KEY UPDATE', [id]);
-    await held.end(scripts, 'ROLLBACK');
 
-    await mods.pool.query('SELECT pg_terminate_backend($1)', [await blockedBy(row)]);
-    await sent;
-
+    await losesItsFinalStatus(id);
     expect(await stored(id)).toEqual({ processed: false, status: before });
-
-    await held.end(row, 'ROLLBACK');
-    await shutdown.undeployAll(engineMod.getEngine(), silent);
-    unwrap(await deployment.autoDeployChannels());
-    await expect.poll(async () => (await stored(id)).processed, WAIT).toBe(true);
+    await restarted(id);
 
     expect(await stored(id)).toEqual({ processed: true, status: final });
     expect(await counted(id)).toEqual({ SENT: 0, FILTERED: 0, ERROR: 0, [final]: 1, lifetime: 1 });
+  });
+
+  it('a message that had failed is not run again, though its script would pass now', async () => {
+    const name = `itest-947-${randomUUID()}`;
+    const id = await deployed(transformer(`await getResource('${name}');`));
+    await losesItsFinalStatus(id);
+    expect(await stored(id)).toEqual({ processed: false, status: 'RECEIVED' });
+    const { ResourceService } = await import('../../src/services/resource.service.js');
+    const resource = unwrap(await ResourceService.create({ name, description: '', mimeType: 'text/plain', content: 'x' }, actor));
+
+    try {
+      await restarted(id);
+
+      expect(await stored(id)).toEqual({ processed: true, status: 'ERROR' });
+      expect(await counted(id)).toEqual({ SENT: 0, FILTERED: 0, ERROR: 1, lifetime: 1 });
+      expect((await mods.pool.query('SELECT 1 FROM connector_messages WHERE channel_id = $1 AND meta_data_id > 0', [id])).rows).toEqual([]);
+      // The same script, for a message of now: it passes.
+      unwrap(await engineMod.getEngine().sendMessage(id, 'another order'));
+      expect(await counted(id)).toEqual({ SENT: 1, FILTERED: 0, ERROR: 1, lifetime: 2 });
+    } finally {
+      unwrap(await ResourceService.delete(resource.id));
+    }
   });
 
   it.each(['SENT', 'FILTERED', 'ERROR'] as const)('the status %s, its count and the mark are written together, with a send date only when it was sent', async (status) => {

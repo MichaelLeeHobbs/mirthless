@@ -1071,10 +1071,10 @@ describe('EngineManager recovery', () => {
 
   describe('a message that had failed before the server stopped (#947)', () => {
     it.each([
-      ['not routed', [[0, 'RECEIVED'], [1, 'RECEIVED']]],
-      ['routed', [[0, 'TRANSFORMED'], [1, 'SENT']]],
-    ] as const)('is closed as ERROR in one write, counted once and not run again, though it would go well now: %s', async (_what, connectors) => {
-      const logger = (await import('../../lib/logger.js')).default;
+      // The pipeline raises the alert of a source after the end that is missing here, and that of a postprocessor before it.
+      ['not routed', [[0, 'RECEIVED'], [1, 'RECEIVED']], [['SOURCE_CONNECTOR', expect.stringContaining('message 7')]]],
+      ['routed', [[0, 'TRANSFORMED'], [1, 'SENT']], []],
+    ] as const)('is closed as ERROR in one write, counted once and not run again, though it would go well now: %s', async (_what, connectors, alerted) => {
       const statuses = unfinished(...connectors);
       ms.resetToReceived.mockResolvedValue(ok({ messageId: 7, correlationId: 'corr-7' }));
       ms.loadContent.mockImplementation(stored({ [RAW]: 'payload', [SENT]: 'payload' }));
@@ -1090,7 +1090,7 @@ describe('EngineManager recovery', () => {
       expect([ms.updateConnectorMessageStatus, ms.incrementStats, ms.markProcessed].map((write) => write.mock.calls)).toEqual([[], [], []]);
       expect(outcomes.mock.calls).toEqual([[{ messages: 0, failed: 1 }]]);
       expect(await countedMessages()).toBe(before + 1);
-      expect(logger.info).toHaveBeenCalledWith({ channelId: CHANNEL_ID, messageId: 7 }, expect.stringContaining('ERROR'));
+      expect(alerts.mock.calls).toEqual(alerted);
       await engine.dispose();
     });
   });

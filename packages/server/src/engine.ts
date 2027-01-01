@@ -1546,6 +1546,16 @@ export class EngineManager {
     const notClosed = (messageId: number, error: Error): void => {
       logger.error({ channelId: recovery.channel.id, messageId, ...errorInfo(error) }, 'How an unfinished message ended could not be saved, and it was left as it was');
     };
+    const finalizeMessage: RecoveryStore['finalizeMessage'] = async (channelId, messageId, status) => {
+      const ended = await MessageService.finalizeMessage(channelId, messageId, this.serverId, status);
+      if (!ended.ok) {
+        notClosed(messageId, ended.error);
+        return ended;
+      }
+      messagesProcessedTotal.inc();
+      if (status === 'ERROR') recovery.countLaterFailure();
+      return ended;
+    };
     const recoveryStore: RecoveryStore = {
       getUnprocessedMessages: async (channelId, afterId, limit) => {
         const r = await MessageService.getUnprocessedMessages(channelId, { afterId, maxId }, limit);
@@ -1567,17 +1577,15 @@ export class EngineManager {
         if (!found.ok) logger.error({ channelId, messageId, ...errorInfo(found.error) }, 'Whether an unfinished message had failed could not be read, and it was left as it was');
         return found;
       },
-      finalizeMessage: async (channelId, messageId, status) => {
-        const ended = await MessageService.finalizeMessage(channelId, messageId, this.serverId, status);
-        if (!ended.ok) {
-          notClosed(messageId, ended.error);
-          return ended;
-        }
-        messagesProcessedTotal.inc();
-        if (status === 'ERROR') {
-          recovery.countLaterFailure();
-          logger.info({ channelId, messageId }, 'Crash recovery closed a message that a server stop interrupted as ERROR');
-        }
+      finalizeMessage,
+      endFailed: async (channelId, messageId) => {
+        const ended = await finalizeMessage(channelId, messageId, 'ERROR');
+        if (!ended.ok) return ended;
+        logger.error({ channelId, messageId }, 'Crash recovery closed a message that had failed as ERROR and did not run it again');
+        await recovery.raiseAlert({
+          channelId, errorTypes: ['SOURCE_CONNECTOR'], timestamp: Date.now(),
+          errorMessage: `Crash recovery marked message ${String(messageId)} ERROR: it had failed before the server stopped, and was not run again. The message says why it failed.`,
+        });
         return ended;
       },
       runsOf: (channelId) => this.recoveryRuns(channelId),

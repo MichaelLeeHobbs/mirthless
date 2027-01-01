@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { CONTENT_TYPE, channelExportSchema, createChannelSchema, type MessageStatus } from '@galvanigraph/core-models';
+import type { Result } from 'stderr-lib';
 import {
   adminActor, deleteTestChannel, describeIntegration, heldTransactions, insertTestChannel, loadServerModules, unwrap, waitForBlocked,
   type ServerModules, type TestActor,
@@ -132,10 +133,13 @@ describeIntegration('A new channel and what reads or writes several message tabl
     expect((await mods.pool.query('SELECT sent::int AS sent FROM message_statistics WHERE channel_id = $1 AND meta_data_id = 0', [channelId])).rows).toEqual([{ sent: 1 }]);
   });
 
-  it.each([['resetToReceived', 'RECEIVED', false], ['failUnrouted', 'ERROR', true]] as const)('crash recovery\'s %s takes a message', async (action, status, isProcessed) => {
+  it.each<[string, MessageStatus, boolean, (id: number) => Promise<Result<unknown>>]>([
+    ['resetToReceived', 'RECEIVED', false, (id) => mods.MessageService.resetToReceived(channelId, id)],
+    ['failUnrouted', 'ERROR', true, (id) => mods.MessageService.failUnrouted(channelId, id, 'itest', { content: 'stopped too often', isEncrypted: false })],
+  ])('crash recovery\'s %s takes a message', async (_action, status, isProcessed, take) => {
     const messageId = await message('TRANSFORMED');
 
-    unwrap<unknown>(await duringCreation('messages', async () => mods.MessageService[action](channelId, messageId)));
+    unwrap(await duringCreation('messages', () => take(messageId)));
 
     expect([await statuses(messageId), await processed(messageId)]).toEqual([[status], isProcessed]);
   });
