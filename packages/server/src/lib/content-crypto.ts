@@ -27,7 +27,7 @@ function loadKey(): Buffer {
   return key;
 }
 
-export function isEncryptedEnvelope(value: string): boolean {
+function isEncryptedEnvelope(value: string): boolean {
   return value.startsWith(ENVELOPE_PREFIX);
 }
 
@@ -43,12 +43,15 @@ export function encryptContent(plaintext: string): Result<string> {
   });
 }
 
-/** Plaintext passes through: rows written before encryptData was enabled are not envelopes. */
-export function decryptIfEncrypted(content: string | null): Result<string | null> {
-  if (content === null || !isEncryptedEnvelope(content)) {
-    return { ok: true, value: content, error: null };
-  }
-  return decryptContent(content);
+/**
+ * The text of a stored row, for use inside a `tryCatch`. By the flag, never by how the text begins: a partner's
+ * own text may begin as an encrypted one does (D-696).
+ */
+export function storedText<T extends string | null>(row: { readonly content: T; readonly isEncrypted: boolean }): T | string {
+  if (!row.isEncrypted || row.content === null) return row.content;
+  const decrypted = decryptContent(row.content);
+  if (!decrypted.ok) throw decrypted.error;
+  return decrypted.value;
 }
 
 /** A bad envelope is INTERNAL (500), not bad input: envelopes come from storage. */

@@ -85,7 +85,7 @@ vi.mock('drizzle-orm', () => ({
 
 // Import after mocks. content-crypto is NOT mocked — it uses the mocked config.
 const { createMessageStoreAdapter, EngineManager } = await import('../../engine.js');
-const { decryptContent, isEncryptedEnvelope } = await import('../../lib/content-crypto.js');
+const { decryptContent } = await import('../../lib/content-crypto.js');
 
 function ok<T>(value: T): { ok: true; value: T; error: null } {
   return { ok: true, value, error: null };
@@ -118,7 +118,7 @@ describe('message store adapter — encryptData enabled', () => {
     const storedContent = args[4] as string;
     const encryptedFlag = args[6] as boolean;
 
-    expect(isEncryptedEnvelope(storedContent)).toBe(true);
+    expect(storedContent).toMatch(/^enc:v1:/);
     expect(storedContent).not.toContain('Jane Doe');
     expect(storedContent).not.toBe(PHI);
     expect(encryptedFlag).toBe(true);
@@ -157,7 +157,7 @@ describe('message store adapter — encryptData enabled', () => {
     const call = mockInitializeMessage.mock.calls[0]!;
     const rows = call[3] as { content: string }[];
     expect(call[5]).toEqual({ encrypted: true });
-    expect(isEncryptedEnvelope(rows[0]!.content)).toBe(true);
+    expect(rows[0]!.content).toMatch(/^enc:v1:/);
     expect(rows[0]!.content).not.toContain('Jane Doe');
     const dec = decryptContent(rows[0]!.content);
     expect(dec.ok && dec.value === PHI).toBe(true);
@@ -242,7 +242,7 @@ describe('MSG-ENC-01: message store adapter — attachments', () => {
 
     const [channelId, messageId, id, mimeType, content, size, isEncrypted] = mockStoreAttachment.mock.calls[0]! as [string, number, string, string, string, number, boolean];
     expect([channelId, messageId, id, mimeType, size, isEncrypted]).toEqual(['ch1', 7, 'att-1', 'application/pdf', 53, true]);
-    expect(isEncryptedEnvelope(content)).toBe(true);
+    expect(content).toMatch(/^enc:v1:/);
     expect(decryptContent(content)).toMatchObject({ ok: true, value: PHI });
   });
 
