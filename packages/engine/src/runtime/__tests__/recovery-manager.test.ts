@@ -37,6 +37,7 @@ function makeStore(
       },
     ),
     markProcessed: vi.fn().mockResolvedValue(ok(undefined)),
+    hasSourceError: vi.fn().mockResolvedValue(ok(false)),
     finishSource: vi.fn().mockResolvedValue(ok(undefined)),
   };
 }
@@ -217,6 +218,7 @@ describe('RecoveryManager', () => {
       getUnprocessedMessages: vi.fn().mockResolvedValue(ok(msgs)),
       getConnectorMessages: vi.fn().mockResolvedValue(fail('db error')),
       markProcessed: vi.fn().mockResolvedValue(ok(undefined)),
+      hasSourceError: vi.fn(),
       finishSource: vi.fn().mockResolvedValue(ok(undefined)),
       runsOf: () => ({ count: vi.fn(), end: vi.fn() }),
     };
@@ -264,6 +266,7 @@ describe('RecoveryManager', () => {
       getUnprocessedMessages: vi.fn().mockResolvedValue(fail('db down')),
       getConnectorMessages: vi.fn(),
       markProcessed: vi.fn(),
+      hasSourceError: vi.fn(),
       finishSource: vi.fn(),
       runsOf: () => ({ count: vi.fn(), end: vi.fn() }),
     };
@@ -438,6 +441,26 @@ describe('RecoveryManager', () => {
     await new RecoveryManager(store, vi.fn(), vi.fn()).recover(CHANNEL_ID, RUNNING);
 
     expect(store.finishSource).toHaveBeenCalledWith(CHANNEL_ID, 31, 'ERROR');
+  });
+
+  it('gives a routed source ERROR when it had failed before the stop, though every destination delivered (#947)', async () => {
+    const store = makeStore([{ messageId: 33, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[33, [row(33, 0, 'TRANSFORMED'), row(33, 1, 'SENT')]]]));
+    vi.mocked(store.hasSourceError).mockResolvedValue(ok(true));
+
+    await new RecoveryManager(store, vi.fn(), vi.fn()).recover(CHANNEL_ID, RUNNING);
+
+    expect(store.finishSource).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 33, 'ERROR');
+  });
+
+  it('leaves a message unprocessed when whether it had failed cannot be read (#947)', async () => {
+    const store = makeStore([{ messageId: 34, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[34, [row(34, 0, 'TRANSFORMED'), row(34, 1, 'SENT')]]]));
+    vi.mocked(store.hasSourceError).mockResolvedValue(fail('no database'));
+
+    const result = await new RecoveryManager(store, vi.fn(), vi.fn()).recover(CHANNEL_ID, RUNNING);
+
+    expect(result.ok && result.value.errors).toBe(1);
+    expect(store.finishSource).not.toHaveBeenCalled();
+    expect(store.markProcessed).not.toHaveBeenCalled();
   });
 
   it('does not touch a source that already has its final status', async () => {

@@ -1701,6 +1701,53 @@ describe('MessageProcessor finishes a message that fails unexpectedly', () => {
   });
 });
 
+describe('MessageProcessor gives a message its final status no later than its processed mark (#947)', () => {
+  const throws = { code: 'throw new Error("bad");' };
+  const ends: ReadonlyArray<readonly [string, Parameters<typeof makeConfig>[0], SendToDestination, string, string]> = [
+    ['a source script fails', { scripts: { sourceTransformer: throws } }, makeSendFn(), 'ERROR', 'errored'],
+    ['the source filter refuses it', { scripts: { sourceFilter: { code: 'return false;' } } }, makeSendFn(), 'FILTERED', 'filtered'],
+    ['a destination fails', {}, vi.fn().mockResolvedValue(ok({ status: 'ERROR', content: '', errorMessage: 'refused' })), 'ERROR', 'errored'],
+    ['the postprocessor fails', { scripts: { postprocessor: throws } }, makeSendFn(), 'ERROR', 'errored'],
+    ['all goes well', {}, makeSendFn(), 'SENT', 'sent'],
+  ];
+
+  it.each(ends)('in one write, when the store has it: %s', async (_when, config, sendFn, status) => {
+    const store = { ...makeStore(), finalizeMessage: vi.fn().mockResolvedValue(ok(undefined)) };
+
+    await new MessageProcessor(sandbox, store, sendFn, makeConfig(config), DEFAULT_EXECUTION_OPTIONS).processMessage(makeInput(), noDeadline());
+
+    expect(store.finalizeMessage).toHaveBeenCalledExactlyOnceWith(expect.anything(), 1, expect.anything(), status);
+    expect(statuses(store)).not.toContainEqual([0, status]);
+    expect(store.markProcessed).not.toHaveBeenCalled();
+  });
+
+  it.each(ends)('and the mark last, when the store writes them one by one: %s', async (_when, config, sendFn, status, stat) => {
+    const store = makeStore();
+    const saved: string[] = [];
+    vi.mocked(store.updateConnectorMessageStatus).mockImplementation(async (_channel, _message, metaDataId, to) => {
+      await new Promise((resolve) => { setImmediate(resolve); });
+      if (metaDataId === 0) saved.push(to);
+      return ok(undefined);
+    });
+    vi.mocked(store.markProcessed).mockImplementation(async () => { saved.push('processed'); return ok(undefined); });
+
+    await new MessageProcessor(sandbox, store, sendFn, makeConfig(config), DEFAULT_EXECUTION_OPTIONS).processMessage(makeInput(), noDeadline());
+
+    expect(saved.slice(-2)).toEqual([status, 'processed']);
+    expect(store.incrementStats).toHaveBeenCalledWith(expect.anything(), 0, expect.anything(), stat);
+  });
+
+  it('does not mark a message whose final status was not saved', async () => {
+    const store = makeStore();
+    vi.mocked(store.updateConnectorMessageStatus).mockImplementation(async (_channel, _message, _connector, to) =>
+      (to === 'ERROR' ? { ok: false, value: null, error: new Error('db down') } as unknown as Result<void> : ok(undefined)));
+
+    await new MessageProcessor(sandbox, store, makeSendFn(), makeConfig({ scripts: { sourceTransformer: throws } }), DEFAULT_EXECUTION_OPTIONS).processMessage(makeInput(), noDeadline());
+
+    expect(store.markProcessed).not.toHaveBeenCalled();
+  });
+});
+
 // A message that is marked processed can be deleted, and what is stored after that outlives it (#403).
 describe('MessageProcessor stores nothing once a message is processed', () => {
   it('stores why a message failed before it marks it processed', async () => {

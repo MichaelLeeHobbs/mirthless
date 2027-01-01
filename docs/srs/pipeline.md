@@ -112,6 +112,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 | PIPE-REC-04 | When the same message has been interrupted by a server stop 3 times, the system shall not run it again by itself; it shall show it as error, raise an alert, and leave it for a person to run. | P1 | Test | Proposed |
 | PIPE-REC-05 | A hand-off from one channel to another that a server stop interrupts shall leave exactly one message in the receiving channel after both channels have started again, and the sending channel shall show what the receiving channel answers for that message (CONN-CHN-01), or, when a destination that has no queue or no retries left has waited 5 minutes for that answer, an error that names the message; when the system cannot tell whether the receiving channel holds the message, it shall send it again. | P1 | Test | Proposed |
 | PIPE-REC-06 | The system shall never have two sends of one message to one destination under way at the same time, whether from the channel, its queue, a resend, or recovery while an earlier deployment of the channel is still sending. | P1 | Test | Proposed |
+| PIPE-REC-07 | The system shall show a message as processed only together with its final status, also when the server stops while it records them, and shall show a message that had failed before such a stop as error once the channel has started again. | P1 | Test | Proposed |
 
 - PIPE-REC-01: source: docs/user/capabilities.md "Recover messages after a crash" (Yes); docs/design/02-engine.md "Recovery"; D-133, D-187, D-213, D-233. A message whose content the storage setting did not keep is counted as failed at every start and left unfinished today (D-133, code).
 - PIPE-REC-02: source: #401 (one message became 28 and all 28 were sent). Conflict: D-213 and D-233 run it again as a new message and close the original; #401 and the work it cites keep the same message, kept here as the later intent. D-345 (#408) does this.
@@ -119,6 +120,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 - PIPE-REC-04: source: #401 "A limit on reruns"; the developer's decision of 2026-12-22, D-495. A stop that someone asks for is not counted, and a JavaScript destination's queue counts for itself.
 - PIPE-REC-05: source: #401 "Channel destinations", reproduced in `channel-hand-off.itest.ts`; D-403 does it for a Channel destination, D-480 has it read the receiving channel's response mode, and D-506 has it not send again while the started receiving channel still has the message (#716). Not for `routeMessage` in a script that runs again, which stays at least once by the developer's decision of 2026-12-22 (D-496). Not yet: a receiving channel that splits batches or keeps no raw content, and one that is not started when the sender sends again.
 - PIPE-REC-06: source: D-130, D-233, D-343 (recovery waits for an earlier deployment); #339 (a resend is not checked against a send in progress).
+- PIPE-REC-07: source: #947, D-692; `final-status.itest.ts`. Not yet: with a storage mode that keeps no error text, a message whose postprocessor failed before the stop ends as sent.
 
 ## Batches and attachments (BAT)
 

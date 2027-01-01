@@ -272,6 +272,22 @@ describe('MessageService', () => {
     });
   });
 
+  describe('finalizeMessage', () => {
+    it('returns an error for a message that is no longer stored', async () => {
+      mockExecute.mockResolvedValue({ rows: [] });
+
+      const result = await MessageService.finalizeMessage(CHANNEL_ID, MESSAGE_ID, SERVER_ID, 'ERROR');
+
+      expect(result.ok ? '' : result.error.message).toContain('no longer stored');
+    });
+
+    it('returns error on DB failure', async () => {
+      mockExecute.mockRejectedValue(new Error('DB error'));
+
+      expect((await MessageService.finalizeMessage(CHANNEL_ID, MESSAGE_ID, SERVER_ID, 'SENT')).ok).toBe(false);
+    });
+  });
+
   describe('enqueue', () => {
     it('sets connector message status to QUEUED', async () => {
       const result = await MessageService.enqueue(CHANNEL_ID, MESSAGE_ID, 1);

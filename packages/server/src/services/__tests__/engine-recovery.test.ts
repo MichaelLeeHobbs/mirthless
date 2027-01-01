@@ -56,6 +56,7 @@ const ms = vi.hoisted(() => ({
   countRun: vi.fn(),
   giveBackRuns: vi.fn(),
   finalizeMessage: vi.fn(),
+  hasSourceError: vi.fn(),
   createConnectorMessage: vi.fn(),
   enqueue: vi.fn(),
   removeContent: vi.fn(),
@@ -151,6 +152,7 @@ beforeEach(() => {
   ms.getUnprocessedMessages.mockResolvedValue(ok([]));
   ms.getConnectorMessages.mockResolvedValue(ok([]));
   ms.countRun.mockResolvedValue(ok(1));
+  ms.hasSourceError.mockResolvedValue(ok(false));
   ms.dequeue.mockResolvedValue(ok([]));
   ms.loadContent.mockResolvedValue(ok(null));
   ms.initializeMessage.mockResolvedValue(ok({ messageId: 99, correlationId: '00000000-0000-0000-0000-000000000099' }));
@@ -828,7 +830,7 @@ describe('EngineManager recovery', () => {
       expect(mockSend).toHaveBeenCalledOnce();
       expect(mockSend.mock.calls[0]![0]).toMatchObject({ messageId: 7, metaDataId: 1, content: 'payload', correlationId: '00000000-0000-0000-0000-000000000007' });
       expect(statuses.get(1)).toBe('SENT');
-      expect(ms.finalizeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 7, 'test-server');
+      expect(ms.finalizeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 7, 'test-server', 'SENT');
       // Neither a second message nor a second one received.
       expect(ms.initializeMessage).not.toHaveBeenCalled();
       expect(ms.incrementStats).not.toHaveBeenCalledWith(CHANNEL_ID, 0, 'test-server', expect.anything());
@@ -1051,6 +1053,19 @@ describe('EngineManager recovery', () => {
       expect.objectContaining({ channelId: CHANNEL_ID, messageId: 99, what: 'the final message status', errMsg: 'db down' }),
       expect.stringContaining('could not be saved'),
     );
+    await engine.dispose();
+  });
+
+  it('leaves a message as it was, loudly, when whether it had failed cannot be read (#947)', async () => {
+    const logger = (await import('../../lib/logger.js')).default;
+    const statuses = unfinished([0, 'TRANSFORMED'], [1, 'SENT']);
+    ms.hasSourceError.mockResolvedValue({ ok: false, value: null, error: new Error('db down') });
+
+    const engine = await deployAndRecover();
+
+    expect([...statuses]).toEqual([[0, 'TRANSFORMED'], [1, 'SENT']]);
+    expect(ms.markProcessed).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ channelId: CHANNEL_ID, messageId: 7, errMsg: 'db down' }), expect.stringContaining('left as it was'));
     await engine.dispose();
   });
 

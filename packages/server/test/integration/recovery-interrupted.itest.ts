@@ -139,7 +139,7 @@ describeIntegration('A message interrupted again and again (real Postgres, kille
     const { messageId } = unwrap(await MessageService.initializeMessage(id, 'itest', 'Source', [{ metaDataId: 0, contentType: CONTENT_TYPE.RAW, content: 'order', dataType: 'RAW' }]));
     unwrap(await MessageService.createConnectorMessage(id, messageId, 1, 'Partner', 'QUEUED'));
     unwrap(await MessageService.storeContent(id, messageId, 1, CONTENT_TYPE.SENT, 'order', 'RAW'));
-    unwrap(await MessageService.finalizeMessage(id, messageId, 'itest'));
+    unwrap(await MessageService.finalizeMessage(id, messageId, 'itest', 'SENT'));
     const status = async (): Promise<unknown> => unwrap(await MessageService.getConnectorMessages(id, messageId)).find((c) => c.metaDataId === 1)?.status;
 
     for (let i = 0; i < 3; i += 1) await startAndDie(mods.pool);

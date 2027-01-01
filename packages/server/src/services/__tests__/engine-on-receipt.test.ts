@@ -27,7 +27,7 @@ vi.mock('@galvanigraph/connectors', () => {
 const ms = vi.hoisted(() => ({
   getLatestMessageId: vi.fn(), getConnectorMessages: vi.fn(), loadContent: vi.fn(), unfinishedIds: vi.fn(), receiveMessages: vi.fn(),
   countRun: vi.fn(), giveBackRuns: vi.fn(), resetToReceived: vi.fn(), storeContent: vi.fn(), updateConnectorMessageStatus: vi.fn(),
-  incrementStats: vi.fn(), markProcessed: vi.fn(), resetPending: vi.fn(), waitingByDestination: vi.fn(), finalizeMessage: vi.fn(),
+  incrementStats: vi.fn(), markProcessed: vi.fn(), resetPending: vi.fn(), waitingByDestination: vi.fn(), finalizeMessage: vi.fn(), hasSourceError: vi.fn(),
   createConnectorMessage: vi.fn(), enqueue: vi.fn(), isFullyDelivered: vi.fn(), storeScriptLog: vi.fn(), isForItsNumber: vi.fn(), removeContent: vi.fn(),
 }));
 vi.mock('../message.service.js', () => ({ MessageService: ms }));
@@ -90,6 +90,7 @@ beforeEach(() => {
   ms.loadContent.mockImplementation(async (_id: string, _message: number, _connector: number, type: number) => ok(type === CONTENT_TYPE.SOURCE_MAP ? '{}' : type === CONTENT_TYPE.CHANNEL_MAP ? null : '/in/1.dcm'));
   ms.finalizeMessage.mockImplementation(async (_id: string, messageId: number) => { waiting = waiting.filter((id) => id !== messageId); return ok(undefined); });
   ms.isFullyDelivered.mockResolvedValue(ok(true));
+  ms.hasSourceError.mockResolvedValue(ok(false));
 });
 
 afterEach(async () => {

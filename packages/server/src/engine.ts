@@ -521,8 +521,8 @@ export function createMessageStoreAdapter(config?: StorageConfig): MessageStore 
       if (!messages.ok) return fail<readonly ReceivedMessage[]>(messages.error);
       return MessageService.receiveMessages(channelId, serverId, messages.value, encrypt);
     },
-    finalizeMessage: (channelId, messageId, serverId) =>
-      MessageService.finalizeMessage(channelId, messageId, serverId),
+    finalizeMessage: (channelId, messageId, serverId, status) =>
+      MessageService.finalizeMessage(channelId, messageId, serverId, status),
   };
 }
 
@@ -1543,6 +1543,11 @@ export class EngineManager {
         return connectors;
       },
       markProcessed: (channelId, messageId) => MessageService.markProcessed(channelId, messageId),
+      hasSourceError: async (channelId, messageId) => {
+        const found = await MessageService.hasSourceError(channelId, messageId);
+        if (!found.ok) logger.error({ channelId, messageId, ...errorInfo(found.error) }, 'Whether an unfinished message had failed could not be read, and it was left as it was');
+        return found;
+      },
       finishSource: async (channelId, messageId, status) => {
         const updated = await store.updateConnectorMessageStatus(channelId, messageId, 0, status);
         if (!updated.ok) return updated;

@@ -24,9 +24,11 @@ export interface RecoveryStore {
   getUnprocessedMessages(channelId: string, afterMessageId: number, limit: number): Promise<Result<readonly UnprocessedMessage[]>>;
   getConnectorMessages(channelId: string, messageId: number): Promise<Result<readonly ConnectorMessageRecord[]>>;
   markProcessed(channelId: string, messageId: number): Promise<Result<void>>;
+  /** Why the message failed is stored with its source, as the pipeline does before it gives the source its ERROR. */
+  hasSourceError(channelId: string, messageId: number): Promise<Result<boolean>>;
   /**
-   * Give the source connector its final status, as the pipeline would have at
-   * the end of the message: ERROR when a destination failed, SENT otherwise.
+   * Give the source connector its final status, as the pipeline would have at the end of the message:
+   * ERROR when a destination, a postprocessor or the message itself failed, SENT otherwise.
    */
   finishSource(channelId: string, messageId: number, status: 'SENT' | 'ERROR'): Promise<Result<void>>;
   runsOf(channelId: string): RunCounter;
@@ -206,8 +208,8 @@ export class RecoveryManager {
   /**
    * A source that had routed the message (TRANSFORMED) never reached its final
    * status because the server stopped first; give it one now, from the
-   * destinations as they stand after recovery, so the message does not sit in
-   * the browser looking unfinished. A queued destination is the queue's from
+   * destinations as they stand after recovery and from what had failed before
+   * the stop, so the message does not sit in the browser looking unfinished. A queued destination is the queue's from
    * here on, as it is when the pipeline ends.
    */
   private async closeMessage(
@@ -219,7 +221,9 @@ export class RecoveryManager {
     if (source?.status === 'TRANSFORMED') {
       const now = await this.store.getConnectorMessages(channelId, messageId);
       if (!now.ok) return false;
-      const failed = now.value.some((c) => c.metaDataId > 0 && c.status === 'ERROR');
+      const sourceError = await this.store.hasSourceError(channelId, messageId);
+      if (!sourceError.ok) return false;
+      const failed = sourceError.value || now.value.some((c) => c.metaDataId > 0 && c.status === 'ERROR');
       const finished = await this.store.finishSource(channelId, messageId, failed ? 'ERROR' : 'SENT');
       if (!finished.ok) return false;
     }

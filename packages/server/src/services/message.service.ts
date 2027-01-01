@@ -6,7 +6,7 @@ import { emitToRoomCoalesced } from '../lib/socket.js';
 import { decryptIfEncrypted } from '../lib/content-crypto.js';
 import { ServiceError } from '../lib/service-error.js';
 import type { MessageRun } from '../lib/runs-under-way.js';
-import type { ContentRow, MessageOrigin, NewMessage } from '@galvanigraph/engine';
+import { FINAL_STAT, type ContentRow, type FinalStatus, type MessageOrigin, type NewMessage } from '@galvanigraph/engine';
 import {
   messages,
   connectorMessages,
@@ -604,6 +604,19 @@ export class MessageService {
     });
   }
 
+  /** Why the message failed is stored with its source. */
+  static async hasSourceError(channelId: string, messageId: number): Promise<Result<boolean>> {
+    return tryCatch(async () => {
+      const found = await db.select({ messageId: messageContent.messageId }).from(messageContent).where(and(
+        eq(messageContent.channelId, channelId),
+        eq(messageContent.messageId, messageId),
+        eq(messageContent.metaDataId, 0),
+        eq(messageContent.contentType, CONTENT_TYPE.PROCESSING_ERROR),
+      ));
+      return found.length > 0;
+    });
+  }
+
   /**
    * Finishes as ERROR a message that stopped before it was routed and cannot be run again. Refused once it
    * was routed, and for a message that is finished or gone. Its custom metadata stays: in a storage mode
@@ -902,13 +915,18 @@ export class MessageService {
     return { messageId, correlationId: result.rows[0]!.correlation_id };
   }
 
+  /** One statement, so that no reader and no crash finds the message processed without its final status (#947). */
   static async finalizeMessage(
     channelId: string,
     messageId: number,
     serverId: string,
+    status: FinalStatus,
   ): Promise<Result<void>> {
     return tryCatch(async () => {
-      await db.execute(sql`
+      const stat = sql.raw(FINAL_STAT[status]);
+      const lifetime = sql.raw(`${FINAL_STAT[status]}_lifetime`);
+      const sendDate = status === 'SENT' ? sql`, send_date = NOW()` : sql``;
+      const { rows } = await db.execute(sql`
         WITH update_message AS (
           UPDATE messages
           SET processed = true, processed_at = NOW()
@@ -916,18 +934,23 @@ export class MessageService {
         ),
         update_connector AS (
           UPDATE connector_messages
-          SET status = 'SENT', send_date = NOW()
+          SET status = ${status}${sendDate}
           WHERE channel_id = ${channelId} AND message_id = ${messageId} AND meta_data_id = 0
+          RETURNING message_id
+        ),
+        update_stats AS (
+          INSERT INTO message_statistics (channel_id, meta_data_id, server_id, ${stat}, ${lifetime})
+          VALUES (${channelId}, 0, ${serverId}, 1, 1)
+          ON CONFLICT (channel_id, meta_data_id, server_id)
+          DO UPDATE SET
+            ${stat} = message_statistics.${stat} + 1,
+            ${lifetime} = message_statistics.${lifetime} + 1
         )
-        INSERT INTO message_statistics (channel_id, meta_data_id, server_id, sent, sent_lifetime)
-        VALUES (${channelId}, 0, ${serverId}, 1, 1)
-        ON CONFLICT (channel_id, meta_data_id, server_id)
-        DO UPDATE SET
-          sent = message_statistics.sent + 1,
-          sent_lifetime = message_statistics.sent_lifetime + 1
+        SELECT message_id FROM update_connector
       `);
 
       emitStatsUpdate();
+      mustBeThere(rows, messageId, 0);
     });
   }
 }

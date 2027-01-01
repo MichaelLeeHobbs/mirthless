@@ -160,9 +160,12 @@ export interface MessageStore {
     contentRows: readonly ContentRow[], correlationId?: string, origin?: MessageOrigin,
   ): Promise<Result<{ messageId: number; correlationId: string }>>;
 
-  /** Source status SENT, the sent stat and the processed mark in one round-trip. */
+  /**
+   * The final status of the source, its count and the processed mark: all of them or none, in one round-trip.
+   * Recovery looks at no message that is marked, so a mark without the status would stay so (#947).
+   */
   finalizeMessage?(
-    channelId: string, messageId: number, serverId: string,
+    channelId: string, messageId: number, serverId: string, status: FinalStatus,
   ): Promise<Result<void>>;
 
   /**
@@ -248,10 +251,12 @@ export interface ReceivedMessage {
   readonly correlationId: string;
 }
 
+export type FinalStatus = 'SENT' | 'FILTERED' | 'ERROR';
+
 export interface ProcessedMessage {
   readonly messageId: number;
   readonly correlationId: string;
-  readonly status: 'SENT' | 'FILTERED' | 'ERROR';
+  readonly status: FinalStatus;
   /**
    * Where an ERROR happened. SOURCE: before routing (invalid content, or a
    * preprocessor, source filter or source transformer failed), so nothing was
@@ -379,6 +384,9 @@ const SCRIPT_ERROR_TYPE: Readonly<Partial<Record<string, RaisedErrorType>>> = {
   destinationTransformer: 'DESTINATION_TRANSFORMER',
 };
 
+/** The count of the source that each final status adds to. */
+export const FINAL_STAT = { SENT: 'sent', FILTERED: 'filtered', ERROR: 'errored' } as const satisfies Record<FinalStatus, string>;
+
 /** What the destinations of a chain share. */
 interface ChainMaps {
   readonly channelMap: Record<string, unknown>;
@@ -480,7 +488,7 @@ export class MessageProcessor {
     mapState: PipelineMapState,
   ): Promise<Result<ProcessedMessage>> {
     return tryCatch(async () => {
-      const { channelId, serverId, dataType } = this.config;
+      const { channelId, dataType } = this.config;
       const timing = this.config.onTiming;
 
       const stages: StageTiming[] = [];
@@ -556,11 +564,7 @@ export class MessageProcessor {
         if (!filterResult.ok) return errorOut('sourceFilter', filterResult.error.message);
         mark('sourceFilter');
         if (filterResult.value.returnValue !== true) {
-          await this.saved(messageId, 0, 'the FILTERED status of a message', [
-            this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'FILTERED'),
-            this.store.incrementStats(channelId, 0, serverId, 'filtered'),
-            this.store.markProcessed(channelId, messageId),
-          ]);
+          await this.finish(messageId, 'FILTERED', 'the FILTERED status of a message');
           mark('filterFinalize');
           if (timing) timing(messageId, stages.reduce((s, t) => s + t.durationMs, 0), stages);
           return { messageId, correlationId, status: 'FILTERED' as const, destinationResults: [] } satisfies ProcessedMessage;
@@ -637,22 +641,7 @@ export class MessageProcessor {
       // Never record the source as SENT when a destination or postprocessor
       // failed: that would overcount throughput and hide failures.
       const hasQueued = destResults.some((r) => r.status === 'QUEUED');
-      const finalWhat = 'the final message status';
-      if (hasError) {
-        await this.saved(messageId, 0, finalWhat, [
-          this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'ERROR'),
-          this.store.incrementStats(channelId, 0, serverId, 'errored'),
-          this.store.markProcessed(channelId, messageId),
-        ]);
-      } else if (this.store.finalizeMessage) {
-        await this.saved(messageId, 0, finalWhat, [this.store.finalizeMessage(channelId, messageId, serverId)]);
-      } else {
-        await this.saved(messageId, 0, finalWhat, [
-          this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'SENT'),
-          this.store.incrementStats(channelId, 0, serverId, 'sent'),
-          this.store.markProcessed(channelId, messageId),
-        ]);
-      }
+      await this.finish(messageId, hasError ? 'ERROR' : 'SENT', 'the final message status');
 
       // A queued destination may have delivered while the rest of the pipeline
       // ran. Its consumer then saw the message unfinished and left the
@@ -766,16 +755,29 @@ export class MessageProcessor {
   }
 
   private async recordSourceError(messageId: number, reason: string): Promise<void> {
-    const { channelId, serverId } = this.config;
+    const { channelId } = this.config;
     // First: a message that is marked processed can be deleted, and what is stored after that outlives it.
     await this.saved(messageId, 0, 'why a message failed', [
       this.store.storeContent(channelId, messageId, 0, CONTENT_TYPE.PROCESSING_ERROR, reason, 'TEXT'),
     ]);
-    await this.saved(messageId, 0, 'the ERROR status of a failed message', [
-      this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'ERROR'),
-      this.store.incrementStats(channelId, 0, serverId, 'errored'),
-      this.store.markProcessed(channelId, messageId),
+    await this.finish(messageId, 'ERROR', 'the ERROR status of a failed message');
+  }
+
+  private finish(messageId: number, status: FinalStatus, what: string): Promise<void> {
+    const { channelId, serverId } = this.config;
+    return this.saved(messageId, 0, what, [
+      this.store.finalizeMessage?.(channelId, messageId, serverId, status) ?? this.finishInSteps(messageId, status),
     ]);
+  }
+
+  /** One after the other, and the mark last: none when the status was not saved. */
+  private async finishInSteps(messageId: number, status: FinalStatus): Promise<Result<void>> {
+    const { channelId, serverId } = this.config;
+    const ended = await this.store.updateConnectorMessageStatus(channelId, messageId, 0, status);
+    if (!ended.ok) return ended;
+    const counted = await this.store.incrementStats(channelId, 0, serverId, FINAL_STAT[status]);
+    const marked = await this.store.markProcessed(channelId, messageId);
+    return counted.ok ? marked : counted;
   }
 
   /** The destinations' connector rows must already exist. */

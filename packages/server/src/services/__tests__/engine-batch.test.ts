@@ -120,7 +120,7 @@ describe('a batch dispatched to a channel (#415)', () => {
     expect(result.ok).toBe(false);
     expect(result.error?.message).toContain('Not recorded of the 4 messages in the batch: 3.');
     expect(recorded).toEqual(['1', '2']);
-    expect(ms.updateConnectorMessageStatus.mock.calls.map((call) => call.slice(1, 4))).toContainEqual([2, 0, 'ERROR']);
+    expect(ms.finalizeMessage.mock.calls.map((call) => [call[1], call[3]])).toEqual([[1, 'SENT'], [2, 'ERROR']]);
     const lines = log.error.mock.calls.filter(([, text]) => String(text).includes('batch'));
     expect(lines).toHaveLength(1);
     expect(lines[0]![0]).toMatchObject({ channelId: CHANNEL_ID, errMsg: expect.stringContaining('batch: 3.') as string });
@@ -161,7 +161,7 @@ describe('a batch dispatched to a channel (#415)', () => {
     await dispatch({ content: [part(1), part(2), part(3)].join('\r'), sourceMap: {} });
 
     expect(recorded).toEqual(['1', '2', '3']);
-    const ended = ms.updateConnectorMessageStatus.mock.calls.filter((call) => call[2] === 0 && call[3] === 'ERROR').map((call) => call[1]);
+    const ended = ms.finalizeMessage.mock.calls.filter((call) => call[3] === 'ERROR').map((call) => call[1]);
     expect(ended).toEqual([1, 2, 3]);
   });
 

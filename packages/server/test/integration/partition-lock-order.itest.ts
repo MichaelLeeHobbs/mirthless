@@ -126,7 +126,7 @@ describeIntegration('A new channel and what reads or writes several message tabl
   it('a message is finished, and counted', async () => {
     const messageId = await message('TRANSFORMED');
 
-    unwrap(await duringCreation('messages', () => mods.MessageService.finalizeMessage(channelId, messageId, 'itest')));
+    unwrap(await duringCreation('messages', () => mods.MessageService.finalizeMessage(channelId, messageId, 'itest', 'SENT')));
 
     expect([await statuses(messageId), await processed(messageId)]).toEqual([['SENT'], true]);
     expect((await mods.pool.query('SELECT sent::int AS sent FROM message_statistics WHERE channel_id = $1 AND meta_data_id = 0', [channelId])).rows).toEqual([{ sent: 1 }]);
