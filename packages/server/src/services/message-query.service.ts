@@ -3,7 +3,7 @@ import { eq, and, sql } from 'drizzle-orm';
 import { CONTENT_TYPE, type ContentType, type MessageSearchQuery } from '@galvanigraph/core-models';
 import { db } from '../lib/db.js';
 import { ServiceError } from '../lib/service-error.js';
-import { decryptIfEncrypted } from '../lib/content-crypto.js';
+import { storedText } from '../lib/content-crypto.js';
 import { findFirstLimit, matchedMessages, messageConditions } from '../lib/message-filter.js';
 import { messageLineage, type MessageLineage } from './message-lineage.js';
 import {
@@ -234,9 +234,7 @@ export class MessageQueryService {
       const contentMap = new Map<number, ConnectorContent>();
       for (const row of contentRows) {
         const typeName = CONTENT_TYPE_NAMES[row.contentType] ?? `type_${String(row.contentType)}`;
-        const decrypted = decryptIfEncrypted(row.content ?? null);
-        if (!decrypted.ok) throw decrypted.error;
-        const value = decrypted.value ?? undefined;
+        const value = storedText(row) ?? undefined;
         const existing = contentMap.get(row.metaDataId);
         if (existing) {
           (existing as Record<string, string | undefined>)[typeName] = value;

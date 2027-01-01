@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fillAddress, fillUrl } from '../address.js';
+import { asWritten, fillAddress, fillUrl } from '../address.js';
 import { isUnsendable } from '../base.js';
 
 const variables = {
@@ -15,6 +15,20 @@ function refusal(run: () => string): string {
     return isUnsendable(err) ? err.message : `another error: ${String(err)}`;
   }
 }
+
+describe('asWritten', () => {
+  it.each([
+    ['https://lab:${password}@h.example/${id}', 'https://lab:${password}@h.example/%24%7Bid%7D'],
+    ['https://lab:${lab pw}@h.example/', 'https://lab:${lab_pw}@h.example/'],
+    ['https://h.example/${a b}?q=${#c}', 'https://h.example/%24%7Ba_b%7D?q=%24%7B_c%7D'],
+  ])('fills a URL that some message can fill: %s', (url, filled) => {
+    expect(fillUrl(url, asWritten([url]))).toBe(filled);
+  });
+
+  it.each(['https://h.example/${id', 'https://h.example/${}'])('leaves one that no message can fill refused: %s', (url) => {
+    expect(refusal(() => fillUrl(url, asWritten([url])))).toContain('nothing was sent');
+  });
+});
 
 describe('fillAddress', () => {
   it('fills what the message has, as it is', () => {

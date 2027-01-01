@@ -108,9 +108,6 @@ vi.mock('../../config/index.js', async (importOriginal) => {
   return { ...actual, config: { ...actual.config, FILE_CONNECTOR_ROOTS: ['/data', INSTALL_ROOT] } };
 });
 
-const mockFetch = vi.fn();
-vi.stubGlobal('fetch', mockFetch);
-
 const mockPoolVendor = vi.fn();
 const mockPoolCreate = vi.fn();
 const mockPoolDestroy = vi.fn();
@@ -253,47 +250,6 @@ describe('ConnectionTestService', () => {
   });
 
   describe('HTTP', () => {
-    it('returns success when HTTP HEAD request succeeds', async () => {
-      mockFetch.mockResolvedValueOnce({ status: 200, statusText: 'OK' });
-
-      const result = await ConnectionTestService.testConnection('HTTP', 'DESTINATION', {
-        url: 'https://example.com/api',
-      });
-
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.success).toBe(true);
-      expect(result.value.message).toContain('200');
-      expect(mockFetch).toHaveBeenCalledWith(
-        'https://example.com/api',
-        expect.objectContaining({ method: 'HEAD' }),
-      );
-    });
-
-    it('signs in with the user name and password of the URL, as the destination does', async () => {
-      mockFetch.mockResolvedValueOnce({ status: 200, statusText: 'OK' });
-
-      await ConnectionTestService.testConnection('HTTP', 'DESTINATION', { url: 'https://lab:p%40ss@example.com/api' });
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        'https://example.com/api',
-        expect.objectContaining({ headers: { Authorization: `Basic ${Buffer.from('lab:p@ss').toString('base64')}` } }),
-      );
-    });
-
-    it('returns failure when HTTP request fails', async () => {
-      mockFetch.mockRejectedValueOnce(new Error('fetch failed'));
-
-      const result = await ConnectionTestService.testConnection('HTTP', 'DESTINATION', {
-        url: 'https://example.com/api',
-      });
-
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.success).toBe(false);
-      expect(result.value.message).toContain('fetch failed');
-    });
-
     it('returns error when url property is missing', async () => {
       const result = await ConnectionTestService.testConnection('HTTP', 'DESTINATION', {});
 
@@ -583,71 +539,12 @@ describe('ConnectionTestService', () => {
   });
 
   describe('FHIR', () => {
-    it('returns success when /metadata returns 200', async () => {
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200 });
-
-      const result = await ConnectionTestService.testConnection('FHIR', 'DESTINATION', {
-        baseUrl: 'https://fhir.example.com/r4',
-      });
-
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.success).toBe(true);
-      expect(result.value.message).toContain('200');
-      expect(mockFetch).toHaveBeenCalledWith(
-        'https://fhir.example.com/r4/metadata',
-        expect.objectContaining({
-          method: 'GET',
-          headers: { Accept: 'application/fhir+json' },
-        }),
-      );
-    });
-
-    it('returns failure when /metadata returns non-OK status', async () => {
-      mockFetch.mockResolvedValueOnce({ ok: false, status: 404 });
-
-      const result = await ConnectionTestService.testConnection('FHIR', 'DESTINATION', {
-        baseUrl: 'https://fhir.example.com/r4',
-      });
-
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.success).toBe(false);
-      expect(result.value.message).toContain('404');
-    });
-
-    it('returns failure when FHIR request throws', async () => {
-      mockFetch.mockRejectedValueOnce(new Error('network error'));
-
-      const result = await ConnectionTestService.testConnection('FHIR', 'DESTINATION', {
-        baseUrl: 'https://fhir.example.com/r4',
-      });
-
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.success).toBe(false);
-      expect(result.value.message).toContain('network error');
-    });
-
     it('returns error when baseUrl property is missing', async () => {
       const result = await ConnectionTestService.testConnection('FHIR', 'DESTINATION', {});
 
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.error.message).toContain('baseUrl');
-    });
-
-    it('strips trailing slashes from baseUrl before appending /metadata', async () => {
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200 });
-
-      await ConnectionTestService.testConnection('FHIR', 'DESTINATION', {
-        baseUrl: 'https://fhir.example.com/r4//',
-      });
-
-      expect(mockFetch).toHaveBeenCalledWith(
-        'https://fhir.example.com/r4/metadata',
-        expect.anything(),
-      );
     });
   });
 
@@ -952,14 +849,14 @@ describe('ConnectionTestService', () => {
       expect(result.error?.message).toBe(refused.error?.message);
       expect(result.error?.message).toContain('noSuchSetting');
       expect(result.error).toHaveProperty('code', 'INVALID_INPUT');
-      for (const connect of [mockConnect, mockFetch, mockAccess, mockPoolCreate, mockTransportVerify, mockDnsLookup]) expect(connect).not.toHaveBeenCalled();
+      for (const connect of [mockConnect, mockAccess, mockPoolCreate, mockTransportVerify, mockDnsLookup]) expect(connect).not.toHaveBeenCalled();
     });
 
-    // The brokers' tests are in connection-test-queue.service.test.ts, where their clients are replaced.
-    it.each(cases.filter(([type]) => type !== 'KAFKA' && type !== 'AMQP'))('%s %s: tests settings that deploy', async (type, mode, properties) => {
+    // Those of the brokers are in connection-test-queue.service.test.ts, and of HTTP and FHIR in connection-test-http.service.test.ts.
+    const elsewhere = ['KAFKA SOURCE', 'KAFKA DESTINATION', 'AMQP SOURCE', 'AMQP DESTINATION', 'HTTP DESTINATION', 'FHIR DESTINATION'];
+    it.each(cases.filter(([type, mode]) => !elsewhere.includes(`${type} ${mode}`)))('%s %s: tests settings that deploy', async (type, mode, properties) => {
       setSftpClientFactory(() => ({ connect: async () => undefined, pathKind: async () => 'directory', end: async () => undefined }) as unknown as SftpClient);
       createFakeSocket('connect');
-      mockFetch.mockResolvedValue({ ok: true, status: 200, statusText: 'OK', headers: new Headers() });
       mockTransportVerify.mockResolvedValue(true);
       mockAccess.mockResolvedValue(undefined);
 
@@ -989,7 +886,7 @@ describe('ConnectionTestService', () => {
 
       expect(result.error?.message).toMatch(text);
       expect(result.error).toHaveProperty('code', 'INVALID_INPUT');
-      for (const connect of [mockConnect, mockFetch, mockAccess, mockDnsLookup]) expect(connect).not.toHaveBeenCalled();
+      for (const connect of [mockConnect, mockAccess, mockDnsLookup]) expect(connect).not.toHaveBeenCalled();
     });
 
     it('names every setting that is refused', async () => {
@@ -1010,14 +907,6 @@ describe('ConnectionTestService', () => {
 
       expect(result.ok && result.value.success).toBe(true);
       expect(mockConnect.mock.calls[0]?.[0]).toMatchObject({ port });
-    });
-
-    it('an HTTP path filled per message is tested', async () => {
-      mockFetch.mockResolvedValueOnce({ status: 200, statusText: 'OK' });
-
-      const result = await ConnectionTestService.testConnection('HTTP', 'DESTINATION', { url: 'https://example.com/${patientId}' });
-
-      expect(result.ok && result.value.success).toBe(true);
     });
 
     it('SMTP: signs in on the port a deploy uses', async () => {
@@ -1054,21 +943,7 @@ describe('ConnectionTestService', () => {
 
       expect(result.error?.message).toBe(`${setting}: names no server that can be tested`);
       expect(result.error).toHaveProperty('code', 'INVALID_INPUT');
-      expect(mockFetch).not.toHaveBeenCalled();
       expect(mockDnsLookup).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      ['HTTP', { url: 'https://example.com/api' }],
-      ['FHIR', { baseUrl: 'https://fhir.example.com/r4' }],
-    ])('%s: fails on a redirect, which the destination does not follow', async (type, properties) => {
-      mockFetch.mockResolvedValueOnce({ ok: false, status: 302, statusText: 'Found', headers: new Headers({ location: 'http://169.254.169.254/' }) });
-
-      const result = await ConnectionTestService.testConnection(type, 'DESTINATION', properties);
-
-      expect(result.value).toMatchObject({ success: false });
-      expect(result.value?.message).toContain('HTTP 302: the server redirected');
-      expect(mockFetch).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ redirect: 'manual' }));
     });
 
     it('SMTP: gives up on a server that does not answer, and the connection with it', async () => {

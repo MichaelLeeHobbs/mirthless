@@ -2,6 +2,7 @@ export {
   FhirDispatcher,
   buildFhirUrl,
   buildHeaders,
+  fhirAddress,
   extractResourceId,
   FHIR_AUTH_TYPE,
   type FhirDispatcherConfig,

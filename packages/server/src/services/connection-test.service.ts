@@ -1,4 +1,5 @@
 import * as net from 'node:net';
+import { STATUS_CODES } from 'node:http';
 import * as https from 'node:https';
 import * as dns from 'node:dns/promises';
 import { type LookupAddress } from 'node:dns';
@@ -8,17 +9,21 @@ import { createRequire } from 'node:module';
 import { stderr, type Result } from 'stderr-lib';
 import type { z } from 'zod/v4';
 import type { ConnectionTestInput, ConnectionTestResult, DestinationConnectorType, SourceConnectorType } from '@galvanigraph/core-models';
-import { trimEndOf } from '@galvanigraph/core-util';
 import { isReservedAddress, isReservedHostname } from '@galvanigraph/engine';
 import {
   testKafkaConnection,
   testAmqpConnection,
   readQueueTls,
   withTimeout,
+  askStatus,
+  asWritten,
   createDestinationConnector,
   createPool,
   createSourceConnector,
   databaseTarget,
+  fhirAddress,
+  httpPartner,
+  readTlsClientOptions,
   redirectMessage,
   toPoolConfig,
   createSsh2SftpClient,
@@ -27,10 +32,12 @@ import {
   resolveWithinRoots,
   type DatabasePool,
   type DatabaseVendor,
+  type OutboundRequest,
   type SftpClient,
   type SftpClientFactory,
   type SftpPathKind,
 } from '@galvanigraph/connectors';
+import { guardedLookup } from '../lib/guarded-lookup.js';
 import { ServiceError, isServiceError } from '../lib/service-error.js';
 import { buildFileRoots } from '../lib/file-roots.js';
 import { config } from '../config/index.js';
@@ -126,6 +133,8 @@ async function assertHostAllowed(hostname: string): Promise<void> {
   }
 }
 
+const testLookup = guardedLookup((address) => isReservedAddress(address), (hostname) => new Error(`${hostname} has a loopback or reserved address`));
+
 type Properties = Readonly<Record<string, unknown>>;
 /** `resolved` has the certificates themselves where the properties name them. */
 type Tester = (properties: Properties, resolved: Properties) => Promise<ConnectionTestResult>;
@@ -187,7 +196,7 @@ async function testTcpConnect({ host, port }: Server): Promise<ConnectionTestRes
       resolve(failureResult('Connection timed out', performance.now() - start));
     }, TEST_TIMEOUT_MS);
 
-    const socket = net.connect({ host, port }, () => {
+    const socket = net.connect({ host, port, lookup: testLookup }, () => {
       clearTimeout(timer);
       const latency = performance.now() - start;
       socket.destroy();
@@ -207,41 +216,8 @@ function isRedirect(status: number): boolean {
   return status >= 300 && status < 400;
 }
 
-/**
- * A real TLS (or mTLS) handshake with the resolved certificates, so a passing
- * test reflects the ca/cert/key/rejectUnauthorized the connector will deploy with.
- */
-async function testHttpsWithTls(url: string, resolved: Properties): Promise<ConnectionTestResult> {
-  const tls = (resolved['tls'] as Record<string, unknown> | undefined) ?? {};
-  const start = performance.now();
-
-  return new Promise<ConnectionTestResult>((resolve) => {
-    const req = https.request(
-      url,
-      {
-        method: 'HEAD',
-        timeout: TEST_TIMEOUT_MS,
-        rejectUnauthorized: tls['rejectUnauthorized'] !== false,
-        ...(tls['ca'] ? { ca: tls['ca'] as string } : {}),
-        ...(tls['cert'] ? { cert: tls['cert'] as string } : {}),
-        ...(tls['key'] ? { key: tls['key'] as string } : {}),
-      },
-      (res) => {
-        const latency = performance.now() - start;
-        res.resume();
-        const status = res.statusCode ?? 0;
-        resolve(isRedirect(status)
-          ? failureResult(redirectMessage(status, res.headers.location ?? null), latency)
-          : successResult(`HTTPS ${String(status)} ${res.statusMessage ?? ''}`.trim(), latency));
-      },
-    );
-    req.on('timeout', () => { req.destroy(new Error('Connection timed out')); });
-    req.on('error', (err: Error) => {
-      resolve(failureResult(`HTTPS request failed: ${err.message}`, performance.now() - start));
-    });
-    req.end();
-  });
-}
+const ask = (question: Omit<OutboundRequest, 'body' | 'lookup'>): ReturnType<typeof askStatus> =>
+  askStatus({ ...question, body: undefined, lookup: testLookup }, AbortSignal.timeout(TEST_TIMEOUT_MS));
 
 /**
  * An HTTPS listener has no outbound URL, so this runs a real loopback TLS
@@ -296,45 +272,23 @@ async function testHttpsSourceHandshake(resolved: Properties): Promise<Connectio
   });
 }
 
-/** The destination signs in with the user name and password of its URL; fetch refuses such a URL, and its error quotes it. */
-function withLogin(url: string): { readonly target: string; readonly headers: Record<string, string> } {
-  const target = new URL(url);
-  const { username, password } = target;
-  if (username === '' && password === '') return { target: url, headers: {} };
-  target.username = '';
-  target.password = '';
-  const login = `${decodeURIComponent(username)}:${decodeURIComponent(password)}`;
-  return { target: target.href, headers: { Authorization: `Basic ${Buffer.from(login).toString('base64')}` } };
-}
-
-async function testHttpDestination({ url, scheme }: z.output<typeof DEST_SCHEMAS.HTTP>, resolved: Properties): Promise<ConnectionTestResult> {
+/** With the resolved certificates, so that a test which passes is of what the connector deploys with. */
+async function testHttpDestination(settings: z.output<typeof DEST_SCHEMAS.HTTP>, resolved: Properties): Promise<ConnectionTestResult> {
+  const { url, parameters = {} } = settings;
   await assertHostAllowed(hostnameOf(url, 'url'));
 
-  if (scheme === 'HTTPS') {
-    return testHttpsWithTls(url, resolved);
-  }
-
+  const named = settings.scheme ?? 'HTTP';
   const start = performance.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
-
   try {
-    const { target, headers } = withLogin(url);
-    const response = await fetch(target, {
-      method: 'HEAD',
-      headers,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
+    const partner = httpPartner({ ...settings, tls: readTlsClientOptions(resolved) }, asWritten([url, ...Object.values(parameters)]));
+    const { status, location } = await ask({ url: partner.url, tls: partner.tls, method: 'HEAD', headers: {} });
     const latency = performance.now() - start;
-    if (isRedirect(response.status)) return failureResult(redirectMessage(response.status, response.headers.get('location')), latency);
-    return successResult(`HTTP ${response.status} ${response.statusText}`, latency);
+    if (isRedirect(status)) return failureResult(redirectMessage(status, location), latency);
+    return successResult(`${named} ${String(status)} ${STATUS_CODES[status] ?? ''}`.trim(), latency);
   } catch (err: unknown) {
     const latency = performance.now() - start;
     const msg = err instanceof Error ? err.message : 'Unknown error';
-    return failureResult(`HTTP request failed: ${msg}`, latency);
-  } finally {
-    clearTimeout(timer);
+    return failureResult(`${named} request failed: ${msg}`, latency);
   }
 }
 
@@ -409,30 +363,18 @@ async function testSmtp(settings: z.output<typeof DEST_SCHEMAS.SMTP>, resolved: 
 async function testFhir({ baseUrl }: z.output<typeof DEST_SCHEMAS.FHIR>): Promise<ConnectionTestResult> {
   await assertHostAllowed(hostnameOf(baseUrl, 'baseUrl'));
 
-  const metadataUrl = `${trimEndOf(baseUrl, '/')}/metadata`;
   const start = performance.now();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
-
   try {
-    const response = await fetch(metadataUrl, {
-      method: 'GET',
-      headers: { Accept: 'application/fhir+json' },
-      redirect: 'manual',
-      signal: controller.signal,
-    });
+    const { status, location } = await ask({ url: fhirAddress(baseUrl, asWritten([baseUrl]), 'metadata'), method: 'GET', headers: { Accept: 'application/fhir+json' } });
     const latency = performance.now() - start;
-    if (isRedirect(response.status)) return failureResult(redirectMessage(response.status, response.headers.get('location')), latency);
-    if (response.ok) {
-      return successResult(`FHIR server responded: ${response.status}`, latency);
-    }
-    return failureResult(`FHIR server returned ${response.status}`, latency);
+    if (isRedirect(status)) return failureResult(redirectMessage(status, location), latency);
+    return status >= 200 && status < 300
+      ? successResult(`FHIR server responded: ${String(status)}`, latency)
+      : failureResult(`FHIR server returned ${String(status)}`, latency);
   } catch (err: unknown) {
     const latency = performance.now() - start;
     const msg = err instanceof Error ? err.message : 'Unknown error';
     return failureResult(`FHIR request failed: ${msg}`, latency);
-  } finally {
-    clearTimeout(timer);
   }
 }
 

@@ -10,6 +10,7 @@ const SHARED_HELPERS = [
   { names: 'mapErrorToStatus|errorResponse', home: 'packages/server/src/lib/controller-helpers.ts' },
   { names: 'errorMessage|errorCode', home: 'packages/server/src/lib/controller-helpers.ts (errorResponse(error).message or .code) on the server, packages/web/src/lib/error-message.ts (errorMessage) in web' },
   { names: 'pgCode|uniqueConstraint', home: 'packages/server/src/lib/pg-error.ts' },
+  { names: 'storedText|attachmentText|decryptIfEncrypted', home: 'packages/server/src/lib/content-crypto.ts (storedText, D-696)' },
   { names: 'foundOrThrow', home: 'packages/server/src/lib/service-error.ts' },
   { names: 'plural', home: '@galvanigraph/core-util (plural.ts)' },
   { names: 'escapeCsvField', home: '@galvanigraph/core-util (csv.ts)' },

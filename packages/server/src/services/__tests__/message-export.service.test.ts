@@ -6,10 +6,10 @@ const mockTransaction = vi.fn((run: (tx: unknown) => unknown, _options: unknown)
 const mockDb = { transaction: mockTransaction };
 
 vi.mock('../../lib/db.js', () => ({ db: mockDb, default: mockDb }));
-
-vi.mock('../../lib/content-crypto.js', () => ({
-  decryptIfEncrypted: (v: string | null) => ({ ok: true, value: v, error: null }),
-}));
+vi.mock('../../config/index.js', async (importOriginal) => {
+  const { config } = await importOriginal<typeof import('../../config/index.js')>();
+  return { config: { ...config, CONTENT_ENCRYPTION_KEY: 'a'.repeat(64) } };
+});
 
 const { MessageExportService } = await import('../message-export.service.js');
 
@@ -21,6 +21,7 @@ const CHANNEL = '00000000-0000-0000-0000-000000000001';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockExecute.mockReset();
   mockExecute.mockResolvedValue({ rows: [] });
 });
 
@@ -85,6 +86,35 @@ describe('MessageExportService.collect', () => {
     if (!result.ok) return;
     expect(result.value.rows[0]!.content).toBe('MSH|^~\\&|RAW');
     expect(result.value.rows[0]!.attachments).toEqual([]);
+  });
+
+  const exported = (content: readonly unknown[], attachments: readonly unknown[] = []): ReturnType<typeof MessageExportService.collect> => {
+    mockExecute
+      .mockResolvedValueOnce({ rows: [{ count: '2' }] })
+      .mockResolvedValueOnce({ rows: [7, 8].map((id) => ({ id, correlation_id: 'c', received_at: '2026-01-01T00:00:00.000Z', processed: true })) })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ bytes: '10' }] })
+      .mockResolvedValueOnce({ rows: content })
+      .mockResolvedValueOnce({ rows: attachments });
+    return MessageExportService.collect(CHANNEL, baseQuery({ includeContent: true }));
+  };
+
+  it('MSG-ENC-03: holds a text that begins as an encrypted one does and was stored as it is', async () => {
+    const result = await exported([{ message_id: 7, content: 'enc:v1:a partner wrote this', is_encrypted: false }, { message_id: 8, content: 'MSH|8', is_encrypted: false }]);
+
+    expect(result.ok && result.value.rows.map((r) => r.content)).toEqual(['enc:v1:a partner wrote this', 'MSH|8']);
+  });
+
+  it.each([
+    ['content', [{ message_id: 7, content: 'MSH|7', is_encrypted: false }, { message_id: 8, content: 'enc:v1:AAAA', is_encrypted: true }], []],
+    ['an attachment', [], [{ message_id: 8, id: 'a', mime_type: null, attachment_size: 1, content: 'enc:v1:AAAA', is_encrypted: true }]],
+  ])('MSG-ENC-04: names the message when %s of it cannot be decrypted, and gives no file', async (_what, content, attachments) => {
+    const result = await exported(content, attachments);
+
+    expect(result.error).toMatchObject({
+      code: 'INTERNAL', cause: expect.objectContaining({ message: 'Encrypted envelope is truncated' }) as unknown,
+      message: 'Nothing was exported: what is stored encrypted of message 8 cannot be decrypted. The server may have no CONTENT_ENCRYPTION_KEY, or another one than when it was stored. Narrow the filters to leave this message out, or export without content.',
+    });
   });
 
   it.each([
