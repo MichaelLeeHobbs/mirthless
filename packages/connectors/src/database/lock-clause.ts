@@ -17,7 +17,9 @@ export const SELECTS = /^[\s(]*(?:select|with|table|values)\b/i;
 /** MySQL and MariaDB run what is in such a comment. */
 export const RUN_COMMENT = /\/\*M?!/i;
 /** One with a lock alone is not kept, since the lock that a poll adds would be a second one, which MySQL refuses. */
-const RUNS_MORE_THAN_A_LOCK = /^\/\*M?!\d*(?!\d|\s*(?:for|of|nowait|wait|skip|lock)\b)/i;
+const RUNS_MORE_THAN_A_LOCK = /^\/\*M?!\d*(?!\d|\s*(?:for|lock)\b)/i;
+/** One with the end of the lock before it, such as SKIP LOCKED. It is read as code: the lock skips or waits by it. */
+const ENDS_A_LOCK = /^(\/\*M?!\d*)(\s*(?:of\s[\w$\u0080-\uffff.,\s]*|nowait\s*|skip\s+locked\s*|wait\s+[\w.]+\s*))\*\/$/i;
 
 /** Where a quoted text ends. One that is never closed ends in its last doubled quote, and without one it has no end. */
 function quoteEnd(sql: string, from: number, quote: string, escapes: boolean): number | null {
@@ -67,6 +69,13 @@ function endOf(sql: string, at: number, opener: string, vendor: DatabaseVendor, 
   return quoteEnd(sql, from, quote, opener.length > 1 || (vendor === DATABASE_VENDOR.MYSQL && quote !== '`'));
 }
 
+/** A comment, of the same length: blank, but for the end of a lock in one that MySQL runs. */
+function maskedComment(comment: string, vendor: DatabaseVendor, runComment: ' ' | '"'): string {
+  if (vendor !== DATABASE_VENDOR.MYSQL || !RUNS_MORE_THAN_A_LOCK.test(comment)) return ' '.repeat(comment.length);
+  const [, opener, lockEnd] = (runComment === ' ' ? ENDS_A_LOCK.exec(comment) : null) ?? [];
+  return opener === undefined || lockEnd === undefined ? runComment.repeat(comment.length) : `${' '.repeat(opener.length)}${lockEnd}  `;
+}
+
 /**
  * The query, of the same length, with comments blank and quoted text as `quoted`. What has no end stays as it is, and
  * then nothing after it that starts the same way has one: looking again from each takes the square of the length.
@@ -82,8 +91,8 @@ function masked(sql: string, vendor: DatabaseVendor, quoted: 'x' | '"', runComme
     const end = endless.has(opener) ? null : endOf(sql, found.index, opener, vendor, dollars);
     if (end === null) endless.add(opener);
     else {
-      const comment = vendor === DATABASE_VENDOR.MYSQL && RUNS_MORE_THAN_A_LOCK.test(sql.slice(found.index, end)) ? runComment : ' ';
-      code += sql.slice(copied, found.index) + (/^(?:--|#|\/\*)/.test(opener) ? comment : quoted).repeat(end - found.index);
+      code += sql.slice(copied, found.index);
+      code += /^(?:--|#|\/\*)/.test(opener) ? maskedComment(sql.slice(found.index, end), vendor, runComment) : quoted.repeat(end - found.index);
       copied = end;
     }
     openers.lastIndex = end ?? found.index + 1;
@@ -209,7 +218,10 @@ export function withoutLocks(lockingQuery: string, vendor: DatabaseVendor): stri
   let copied = 0;
   for (const found of code.matchAll(LOCK_CLAUSE)) {
     all += lockingQuery.slice(copied, found.index);
-    copied = found.index + found[0].length;
+    // The lock can end in a comment that MySQL runs.
+    const close = /\s*\*\//y;
+    close.lastIndex = found.index + found[0].length;
+    copied = close.test(lockingQuery) ? close.lastIndex : found.index + found[0].length;
   }
   return all + lockingQuery.slice(copied);
 }

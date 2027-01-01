@@ -283,7 +283,9 @@ describeMysql('DATABASE on a real MySQL', () => {
     'LOCK IN SHARE MODE',
     '/*! LOCK IN SHARE MODE */',
     'FOR UPDATE NOWAIT',
-    ...(isMariaDb ? ['FOR UPDATE WAIT 1', 'FOR UPDATE WAIT 0.5', 'LOCK IN SHARE MODE WAIT 1', 'LOCK IN SHARE MODE NOWAIT', 'LOCK IN SHARE MODE SKIP LOCKED'] : []),
+    'FOR UPDATE /*!80000 SKIP LOCKED */',
+    'FOR UPDATE /*M! WAIT 1 */',
+    ...(isMariaDb ? ['LOCK IN SHARE MODE /*M! WAIT 1 */', 'FOR UPDATE WAIT 1', 'FOR UPDATE WAIT 0.5', 'LOCK IN SHARE MODE WAIT 1', 'LOCK IN SHARE MODE NOWAIT', 'LOCK IN SHARE MODE SKIP LOCKED'] : []),
   ])('claims rows with %s, and also finds those that another transaction holds (#949)', async (lock) => {
     const claim = appendLockClause(`SELECT id FROM ${TABLE} ORDER BY id ${lock}`, DATABASE_VENDOR.MYSQL);
     const all = [{ id: 1 }, { id: 2 }, { id: 3 }];
