@@ -9,8 +9,7 @@ vi.mock('../../config/index.js', () => ({ config: cfg }));
 const {
   encryptContent,
   decryptContent,
-  decryptIfEncrypted,
-  isEncryptedEnvelope,
+  storedText,
   isContentEncryptionConfigured,
 } = await import('../content-crypto.js');
 const { mapErrorToStatus } = await import('../controller-helpers.js');
@@ -26,7 +25,7 @@ describe('content-crypto', () => {
     expect(enc.ok).toBe(true);
     if (!enc.ok) return;
 
-    expect(isEncryptedEnvelope(enc.value)).toBe(true);
+    expect(enc.value).toMatch(/^enc:v1:/);
     expect(enc.value).not.toContain('patient PHI');
 
     const dec = decryptContent(enc.value);
@@ -86,38 +85,42 @@ describe('content-crypto', () => {
     expect(result.ok).toBe(false);
   });
 
-  describe('decryptIfEncrypted', () => {
-    it('decrypts an encrypted envelope back to plaintext', () => {
-      const enc = encryptContent('PHI payload');
-      expect(enc.ok).toBe(true);
-      if (!enc.ok) return;
-      const result = decryptIfEncrypted(enc.value);
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value).toBe('PHI payload');
+  describe('storedText', () => {
+    const encrypted = (text: string): string => {
+      const enc = encryptContent(text);
+      if (!enc.ok) throw enc.error;
+      return enc.value;
+    };
+
+    it('decrypts what is flagged as encrypted', () => {
+      expect(storedText({ content: encrypted('PHI payload'), isEncrypted: true })).toBe('PHI payload');
     });
 
-    it('passes plaintext (non-envelope) through unchanged — mixed legacy rows', () => {
-      const result = decryptIfEncrypted('plain HL7 content');
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value).toBe('plain HL7 content');
+    it.each(['plain HL7 content', 'enc:v1:a partner wrote this', ''])('MSG-ENC-03: gives what is not flagged as it is (%j)', (content) => {
+      expect(storedText({ content, isEncrypted: false })).toBe(content);
     });
 
-    it('passes null through unchanged', () => {
-      const result = decryptIfEncrypted(null);
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value).toBeNull();
+    it('MSG-ENC-03: does not decrypt a real envelope that is the text of a message', () => {
+      const content = encrypted('x');
+      expect(storedText({ content, isEncrypted: false })).toBe(content);
     });
 
-    it('fails loudly when the key is missing but the row is an envelope', () => {
-      const enc = encryptContent('secret');
-      expect(enc.ok).toBe(true);
-      if (!enc.ok) return;
+    it('MSG-ENC-03: gives an encrypted text that itself begins as an encrypted one does, decrypted once', () => {
+      expect(storedText({ content: encrypted('enc:v1:a partner wrote this'), isEncrypted: true })).toBe('enc:v1:a partner wrote this');
+    });
+
+    it('gives null for a row without content', () => {
+      expect(storedText({ content: null, isEncrypted: false })).toBeNull();
+    });
+
+    it.each(['MSH|plain', 'enc:v1:AAAA'])('MSG-ENC-04: throws for a flagged text that is no envelope, without the text (%s)', (content) => {
+      expect(() => storedText({ content, isEncrypted: true })).toThrow(/^(Value is not an encrypted content envelope|Encrypted envelope is truncated)$/);
+    });
+
+    it('MSG-ENC-04: throws when the key is missing', () => {
+      const content = encrypted('secret');
       cfg.CONTENT_ENCRYPTION_KEY = undefined;
-      const result = decryptIfEncrypted(enc.value);
-      expect(result.ok).toBe(false);
+      expect(() => storedText({ content, isEncrypted: true })).toThrow('CONTENT_ENCRYPTION_KEY is not configured');
     });
   });
 });

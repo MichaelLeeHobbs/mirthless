@@ -45,6 +45,16 @@ describeIntegration('Message content search (real Postgres)', () => {
     expect(await search('Source filter')).toEqual([]);
   });
 
+  it('does not look in encrypted content, and does in a text that only begins as it does', async () => {
+    const [encrypted, plain] = await Promise.all([true, false].map(async (isEncrypted) => {
+      const { messageId } = unwrap(await mods.MessageService.createMessage(channelId, 'itest'));
+      unwrap(await mods.MessageService.storeContent(channelId, messageId, 0, 1, 'enc:v1:Zm9vYmFy', 'RAW', isEncrypted));
+      return messageId;
+    }));
+    expect(encrypted).not.toBe(plain);
+    expect(await search('zm9v')).toEqual([plain]);
+  });
+
   it('still matches text anywhere in the content, ignoring case', async () => {
     expect(await search('DOSE')).toEqual([ids['percent'], ids['plain']].sort((a, b) => a! - b!));
   });

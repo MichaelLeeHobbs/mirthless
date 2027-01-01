@@ -327,6 +327,24 @@ describe('MessageQueryService', () => {
       expect(result.value.connectors[1]!.content).toHaveProperty('response', 'MSA|AA');
     });
 
+    const withRaw = (row: { readonly content: string; readonly isEncrypted: boolean }): void => {
+      pushSelectResponse([{ id: MESSAGE_ID, channelId: CHANNEL_ID, receivedAt: NOW, processed: true, serverId: 'server-01' }]);
+      pushSelectResponse([{ metaDataId: 0, connectorName: 'Source', status: 'SENT', sendAttempts: 0 }]);
+      pushSelectResponse([{ metaDataId: 0, contentType: 1, ...row }]);
+    };
+
+    it('MSG-ENC-03: shows a text that begins as an encrypted one does and was stored as it is', async () => {
+      withRaw({ content: 'enc:v1:a partner wrote this', isEncrypted: false });
+
+      expect(await MessageQueryService.getMessageDetail(CHANNEL_ID, MESSAGE_ID)).toMatchObject({ ok: true, value: { connectors: [{ content: { raw: 'enc:v1:a partner wrote this' } }] } });
+    });
+
+    it.each(['enc:v1:AAAA', 'no envelope'])('MSG-ENC-04: shows nothing of a message whose encrypted content cannot be decrypted (%s)', async (content) => {
+      withRaw({ content, isEncrypted: true });
+
+      expect(await MessageQueryService.getMessageDetail(CHANNEL_ID, MESSAGE_ID)).toMatchObject({ ok: false, value: null });
+    });
+
     it('returns NOT_FOUND when message does not exist', async () => {
       pushSelectResponse([]);
 

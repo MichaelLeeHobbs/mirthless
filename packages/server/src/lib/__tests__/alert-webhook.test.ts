@@ -182,7 +182,7 @@ describe('sending a webhook', () => {
     partner = await startPartner();
     const delivery = deliveryOf(inputOf({ url: nameOf(partner.url) }));
     policy.narrow = false;
-    resolved.addresses = ['192.0.2.1', '127.0.0.1'];
+    resolved.addresses = ['93.184.216.34', '127.0.0.1'];
 
     await expect(sendWebhook(delivery, AbortSignal.timeout(10_000))).rejects.toSatisfy((error: Error) => error instanceof UndeliverableError && error.message.includes('hooks.example.org has a loopback or reserved address'));
     expect(partner.requests).toEqual([]);

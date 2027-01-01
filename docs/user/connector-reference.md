@@ -33,13 +33,13 @@ A connector's properties are checked when the channel deploys. Every type reject
 | Connector | What is tested |
 |---|---|
 | TCP_MLLP and DICOM destinations, EMAIL | A TCP connection. No TLS and no sign-in. |
-| HTTP destination | A `HEAD` request. With `scheme` HTTPS it uses the certificates from the store. It is sent without `auth`, the headers and the parameters, so any answer passes, a 401 or another error status too; a redirect does not. |
+| HTTP destination | A `HEAD` request. With `scheme` HTTPS it uses the certificates from the store. It is sent without `auth`, the headers and the parameters, so any answer passes, a 401 or another error status too; a redirect does not. It fails where every send would: a URL that is not `https://` with `scheme` HTTPS, or a `${` without its `}`. |
 | HTTP source with `scheme` HTTPS | A TLS handshake on the server itself, with the certificate and its key. |
 | Other HTTP sources, TCP_MLLP and DICOM sources | The settings only. A listener connects to nothing: its port is opened when the channel starts. |
 | FILE | That the server can read the directory, and for a destination write to it. A directory that a destination would create has to be there. |
 | SFTP | Sign-in, and that the remote directory is there. A destination creates one that is not. |
 | DATABASE, SMTP | Sign-in. |
-| FHIR | `GET <baseUrl>/metadata`, without the credentials. |
+| FHIR | `GET <baseUrl>/metadata`, without the credentials. It fails where every send would, as with a user name or password in `baseUrl`. |
 | KAFKA, AMQP | Sign-in, and that the topic, queue or exchange is there. A topic that holds `${...}` is not checked. |
 | JAVASCRIPT, CHANNEL | The settings only. |
 

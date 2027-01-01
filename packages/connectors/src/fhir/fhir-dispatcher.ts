@@ -97,12 +97,7 @@ export class FhirDispatcher implements DestinationConnectorRuntime {
   }
 
   private request(message: ConnectorMessage, resourceId: string | undefined): { readonly url: URL; readonly headers: Record<string, string> } {
-    const baseUrl = fillUrl(this.config.baseUrl, message);
-    if (/[?#]/.test(baseUrl)) throw new UnsendableError('The base URL holds a ? or #, so the resource type would not be in its path; nothing was sent');
-    const url = new URL(buildFhirUrl(baseUrl, this.config.resourceType, resourceId));
-    if (url.username !== '' || url.password !== '') {
-      throw new Error('The base URL holds a user name or password. Take them out of it and use the destination\'s authentication settings.');
-    }
+    const url = fhirAddress(this.config.baseUrl, message, this.config.resourceType, resourceId);
     const headers = buildHeaders({
       ...this.config,
       headers: Object.fromEntries(Object.entries(this.config.headers).map(([name, value]) => [name, fillVariables(value, message)])),
@@ -218,6 +213,17 @@ function refusedContent(content: string, resourceId: string | undefined, config:
 /** The FHIR spec's logical id grammar, but for `.` and `..`: in a URL those are steps of the path (RFC 3986 5.2.4). */
 function isResourceId(id: string): boolean {
   return /^[A-Za-z0-9\-.]{1,64}$/.test(id) && id !== '.' && id !== '..';
+}
+
+/** What is at `path` under the base URL. Test Connection asks this too, so that it fails where every send does. */
+export function fhirAddress(baseUrl: string, message: Pick<ConnectorMessage, 'variables'>, path: string, resourceId?: string): URL {
+  const base = fillUrl(baseUrl, message);
+  if (/[?#]/.test(base)) throw new UnsendableError('The base URL holds a ? or #, so the resource type would not be in its path; nothing was sent');
+  const url = new URL(buildFhirUrl(base, path, resourceId));
+  if (url.username !== '' || url.password !== '') {
+    throw new Error('The base URL holds a user name or password. Take them out of it and use the destination\'s authentication settings.');
+  }
+  return url;
 }
 
 /** The id comes from message content: validated so that it is one step of the path, whatever the content says. */

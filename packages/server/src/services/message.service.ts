@@ -3,7 +3,7 @@ import { eq, and, sql, getTableColumns, gt, inArray, lte, asc, max, not, notInAr
 import { CONTENT_TYPE, SOCKET_EVENT, type ContentType, type MessageStatus } from '@galvanigraph/core-models';
 import { db, type DbTransaction } from '../lib/db.js';
 import { emitToRoomCoalesced } from '../lib/socket.js';
-import { decryptIfEncrypted } from '../lib/content-crypto.js';
+import { storedText } from '../lib/content-crypto.js';
 import { ServiceError } from '../lib/service-error.js';
 import type { MessageRun } from '../lib/runs-under-way.js';
 import { FINAL_STAT, type ContentRow, type FinalStatus, type MessageOrigin, type NewMessage } from '@galvanigraph/engine';
@@ -465,7 +465,7 @@ export class MessageService {
   ): Promise<Result<string | null>> {
     return tryCatch(async () => {
       const [row] = await db
-        .select({ content: messageContent.content })
+        .select({ content: messageContent.content, isEncrypted: messageContent.isEncrypted })
         .from(messageContent)
         .where(
           and(
@@ -476,10 +476,7 @@ export class MessageService {
           ),
         );
 
-      // Plaintext (older rows, channels without encryption) passes through unchanged.
-      const decrypted = decryptIfEncrypted(row?.content ?? null);
-      if (!decrypted.ok) throw decrypted.error;
-      return decrypted.value;
+      return row ? storedText(row) : null;
     });
   }
 
@@ -898,7 +895,7 @@ export class MessageService {
           SELECT ${handOff.channelId}, ${handOff.messageId}, ${handOff.metaDataId}, ${CONTENT_TYPE.HAND_OFF},
             json_build_object('channelId', ${channelId}::text, 'messageId', new_msg.id)::text, 'JSON', false
           FROM new_msg
-          ON CONFLICT (channel_id, message_id, meta_data_id, content_type) DO UPDATE SET content = EXCLUDED.content
+          ON CONFLICT (channel_id, message_id, meta_data_id, content_type) DO UPDATE SET content = EXCLUDED.content, is_encrypted = EXCLUDED.is_encrypted
         )`
       : sql``;
 

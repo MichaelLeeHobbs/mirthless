@@ -234,6 +234,8 @@ describe('MessageService', () => {
       );
 
       expect(result.ok).toBe(true);
+      expect(mockInsertValues).toHaveBeenLastCalledWith(expect.objectContaining({ content: 'encrypted-data', isEncrypted: true }));
+      expect(mockOnConflict).toHaveBeenLastCalledWith(expect.objectContaining({ set: { content: 'encrypted-data', dataType: 'HL7V2', isEncrypted: true } }));
     });
 
     it('stores RESPONSE content for destination', async () => {
@@ -252,6 +254,25 @@ describe('MessageService', () => {
       );
 
       expect(result.ok).toBe(false);
+    });
+  });
+
+  describe('loadContent', () => {
+    const load = (row: { readonly content: string; readonly isEncrypted: boolean } | undefined): ReturnType<typeof MessageService.loadContent> => {
+      pushSelectResponse(row === undefined ? [] : [row]);
+      return MessageService.loadContent(CHANNEL_ID, MESSAGE_ID, 0, 1);
+    };
+
+    it('MSG-ENC-03: gives a text that begins as an encrypted one does as it was stored', async () => {
+      expect(await load({ content: 'enc:v1:a partner wrote this', isEncrypted: false })).toMatchObject({ ok: true, value: 'enc:v1:a partner wrote this' });
+    });
+
+    it.each(['enc:v1:AAAA', 'no envelope'])('MSG-ENC-04: fails for encrypted content that cannot be decrypted (%s)', async (content) => {
+      expect(await load({ content, isEncrypted: true })).toMatchObject({ ok: false, value: null });
+    });
+
+    it('gives null for what is not stored', async () => {
+      expect(await load(undefined)).toMatchObject({ ok: true, value: null });
     });
   });
 
