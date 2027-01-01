@@ -2,7 +2,7 @@ import addressparser from 'nodemailer/lib/addressparser';
 
 export interface Recipients {
   readonly readable: readonly string[];
-  /** As written. nodemailer leaves the address in one of these out of an email without a word (#822). */
+  /** As written. None of these gets the email, and the send has to say so (#822). */
   readonly unread: readonly string[];
   /** Groups that name nobody on purpose, as `undisclosed-recipients:;` does. Only the header of the email shows them. */
   readonly nobody: readonly string[];
@@ -67,14 +67,14 @@ class EntryScanner {
 }
 
 /** In a mask: `lab@x.com`, `Lab <lab@x.com>`, and either as the first of a group, `Ward: lab@x.com`. */
-const ONE_ADDRESS = /^(?:[^<>@:]*:)?(?:(?<name>[^<>:]*)<\s*(?<bracketed>[^\s<>]+)\s*>|\s*(?<bare>[^\s<>:[]+(?:\[[^\s<>]*\])?))\s*$/d;
+const ONE_ADDRESS = /^(?:[^<>@:]*:)?(?:(?<name>[^<>:]*)<\s*(?<bracketed>[^\s<>@]+@[^\s<>@]+)\s*>|\s*(?<bare>[^\s<>:@[]+@(?:[^\s<>:@[]+|\[[^\s<>@]*\])))\s*$/d;
 /** In a mask. The name may be any text: a sender names one mailbox, so nobody is left out. */
-const ONE_SENDER = /^(?:[^<>:]*<\s*(?<bracketed>[^\s<>]+)\s*>[^<>:]*|\s*(?<bare>[^\s<>,:[]+(?:\[[^\s<>]*\])?)\s*)$/d;
-/** In a mask, `lab@x.com Lab`: no sender of ours, but one that an email may come from. */
-const NAME_AFTER = /^\s*(?<bare>[^\s<>,:@[]+@[^\s<>,:@]+)[\t\n\r ][^<>:@]*$/d;
-/** nodemailer also takes `lab`, `lab@` and `@x.com` in angle brackets or beside a name, and mails to or as those. */
-const WHOLE_ADDRESS = /^[^@]+@[^@]+$/;
-/** What a part before a comma holds when it is more than the start of a name: `lab@x.com`, or `lab at x.com`. */
+const ONE_SENDER = /^(?:[^<>:]*<\s*(?<bracketed>[^\s<>@]+@[^\s<>@]+)\s*>[^<>:]*|\s*(?<bare>[^\s<>,:@[]+@(?:[^\s<>,:@[]+|\[[^\s<>@]*\]))\s*)$/d;
+/** In a mask, who an email that came in may be from: what its one pair of angle brackets holds, or its one word with an `@`. */
+const ONE_MEANT = /^(?:[^<>:]*<\s*(?<bracketed>[^\s<>]+)\s*>[^<>:]*|(?:[^<>,:@]*\s)?(?<bare>[^\s<>,:@]+@[^\s<>,:@]+)(?:\s[^<>:@]*)?)$/d;
+/** What nodemailer reads no address in, and a received email has: `MAILER-DAEMON`, and `mailto:lab@x.com`. */
+const NO_ADDRESS = /^(?:mailto:.*|[^@]+)$/i;
+/** What a part before a comma or semicolon holds when it is more than the start of a name: `lab@x.com`, or `lab at x.com`. */
 const MORE_THAN_A_NAME = /[<>:@]|\.[^\s.]{2}/;
 /** Characters that show nothing and that `\s` leaves out. nodemailer passes over them beside an address. */
 const INVISIBLE = /[\u0080-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069]/;
@@ -101,7 +101,7 @@ function findIn(entry: Entry, pattern: RegExp): Found | null {
   const { mask } = entry;
   const { name = [0, 0], bracketed, bare } = pattern.exec(mask)?.indices?.groups ?? {};
   const range = bracketed ?? bare;
-  if (range === undefined || !WHOLE_ADDRESS.test(mask.slice(...range)) || LINE_END.test(mask.trim())) return null;
+  if (range === undefined || LINE_END.test(mask.trim())) return null;
   const text = withoutComments(entry);
   // An `@` after the address, in quotes too, may be another address.
   if (text.includes('@', range[1])) return null;
@@ -113,13 +113,13 @@ function withoutQuotes(text: string): string {
 }
 
 /**
- * Whether nodemailer mails to or as the address `written` in `text`, and to nobody else. It reads `"a<b"@x.com`, but
- * refuses to send with it.
+ * Whether nodemailer mails to or as the address `written` in `text`, and to nobody else. It leaves out a dot at the end
+ * of an address. It reads `"a<b"@x.com`, but refuses to send with it.
  */
 function isMailedAsWritten(text: string, written: string): boolean {
   if (/[<>]/.test(written)) return false;
   const mailed = addressparser(text, { flatten: true }).map((mailbox) => withoutQuotes(mailbox.address));
-  return mailed.length === 1 && mailed[0] === withoutQuotes(written);
+  return mailed.length === 1 && mailed[0] === withoutQuotes(written).replace(/\.$/, '');
 }
 
 /** The text beside `<address>`, before or after it, without its comments. */
@@ -155,10 +155,10 @@ export function readRecipients(list: string): Recipients {
   return { readable: of('readable'), unread: of('unread'), nobody: of('nobody') };
 }
 
-/** The first mailbox of a list, whole: the comma in `Doe, Jane <jane@x.com>` is part of a name, and parts nothing. */
+/** The first mailbox of a list, whole: the comma or semicolon in `Doe, Jane <jane@x.com>` is part of a name, and parts nothing. */
 function firstMailbox(list: string): { readonly entry: Entry; readonly alone: boolean } | null {
   const entries = new EntryScanner(list).scan();
-  const last = entries.findIndex(({ text, endedBy }) => endedBy !== ',' || MORE_THAN_A_NAME.test(text));
+  const last = entries.findIndex(({ text, endedBy }) => endedBy === '' || MORE_THAN_A_NAME.test(text));
   const entry = entries[last];
   if (entry === undefined || entry.open) return null;
   const parts = entries.slice(0, last + 1);
@@ -180,15 +180,21 @@ export function readSender(from: string): string | null {
   return entry.mask.includes('<') && isMailedAsWritten(quoted, found.address) ? quoted : null;
 }
 
+/** The entry, and when all that it says is in quotes, what it says without them. */
+function outOfQuotes(entry: Entry): Entry {
+  return /[<@]/.test(entry.mask) ? entry : { ...entry, mask: withoutComments(entry).replaceAll('"', ' ') };
+}
+
 /**
- * The address of the first mailbox in the field of an email that came in, or none. nodemailer reads none beside a name
- * that should have quotes, as in `jane@home.org <noreply@x.com>`, which many systems send.
+ * Who the first entry in the field of an email that came in names, or an empty text when that may be more than one. It
+ * need not be an address that we can mail to, because a channel may look for it: bounces come from `<MAILER-DAEMON>`.
  */
 export function firstAddress(field: string): string {
-  const [first] = addressparser(field);
-  if (first === undefined || first.group !== undefined || first.address !== '') return first?.address ?? '';
   const entry = firstMailbox(field)?.entry;
   if (entry === undefined) return '';
-  const address = (findIn(entry, ONE_SENDER) ?? findIn(entry, NAME_AFTER))?.address ?? '';
-  return isMailedAsWritten(address, address) ? address : '';
+  const [read] = addressparser(entry.text);
+  if (read?.group !== undefined) return '';
+  const written = read?.address || (findIn(outOfQuotes(entry), ONE_MEANT)?.address ?? '');
+  const meant = NO_ADDRESS.test(written) ? written : addressparser(written)[0]?.address ?? '';
+  return meant.replace(/^'(.*)'$/, '$1');
 }

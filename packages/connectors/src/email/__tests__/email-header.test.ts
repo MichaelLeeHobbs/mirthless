@@ -43,16 +43,38 @@ describe('the envelope of an email', () => {
     ['lab@hospital.org Lab', 'lab@hospital.org'],
     ['jane@home.org <noreply@hospital.org>, other@clinic.org', 'noreply@hospital.org'],
     ['Doe, Jane @ Lab <jane@hospital.org>', 'jane@hospital.org'],
+    ['Lab; Night <lab@hospital.org>', 'lab@hospital.org'],
+    ['Lab; Jane @ Night <lab@hospital.org>', 'lab@hospital.org'],
     ['Doe, M.D., Jane @ Lab <jane@hospital.org>, other@clinic.org', 'jane@hospital.org'],
-    ['qqqqq@home.org <"abc"@hospital.org>', '"abc"@hospital.org'],
+    ['qqqqq@home.org <"abc"@hospital.org>', 'abc@hospital.org'],
   ])('has the address of %j, whose name should have quotes', (from, address) => {
     expect(envelopeOf(email(`From: ${from}`)).from).toBe(address);
   });
 
+  // A channel may filter on these, as it does to tell a bounce.
   it.each([
-    'lab at hospital.org', '<lab@hospital.org> <icu@hospital.org>', 'lab@hospital.org icu@hospital.org', 'Lab (night <lab@hospital.org>', '"lab@hospital.org" Lab',
+    ['<MAILER-DAEMON>', 'MAILER-DAEMON'],
+    ['Mail Delivery System <MAILER-DAEMON>', 'MAILER-DAEMON'],
+    ['"(Cron Daemon)" <root>', 'root'],
+    ['<mailto:lab@hospital.org>', 'mailto:lab@hospital.org'],
+    ["'lab@hospital.org'", 'lab@hospital.org'],
+    ["Lab 'lab@hospital.org'", 'lab@hospital.org'],
+    ["'lab@hospital.org' Lab", 'lab@hospital.org'],
+    ['Lab lab@hospital.org Night', 'lab@hospital.org'],
+    ['Lab\u00a0lab@hospital.org', 'lab@hospital.org'],
+    ['lab@hospital.org\u00a0Lab', 'lab@hospital.org'],
+    ['"lab@hospital.org" Lab', 'lab@hospital.org'],
+    ['"lab@hospital.org"', 'lab@hospital.org'],
+    ['"Lab <lab@hospital.org>"', 'lab@hospital.org'],
+  ])('has the one thing that %j can mean', (from, sender) => {
+    expect(envelopeOf(email(`From: ${from}`)).from).toBe(sender);
+  });
+
+  it.each([
+    'lab at hospital.org', '<lab@hospital.org> <icu@hospital.org>', 'lab@hospital.org icu@hospital.org', 'Lab (night <lab@hospital.org>', 'MAILER-DAEMON', '"lab@hospital.org icu@hospital.org"', '<root> <lab>',
+    'lab at hospital.org, Jane <jane@hospital.org>', 'lab at hospital.org; Jane <jane@hospital.org>', 'Doe, jane@hospital.org', 'Lab <"icu@hospital.org".example.net>',
     'lab at hospital.org, icu@hospital.org', 'lab at hospital.org, Jane @ Lab <jane@hospital.org>',
-    'Doe, Jane @ Lab', '<lab@hospital.org> icu@hospital.org', '<lab@hospital.org> "icu@hospital.org"', 'lab@hospital.org "icu@hospital.org"', 'lab@hospital.org\u200bLab', '<"abc"@hospital.org> qqqqq@hospital.org',
+    'Doe, Jane @ Lab', '<lab@hospital.org> icu@hospital.org', '<lab@hospital.org> "icu@hospital.org"', 'lab@hospital.org "icu@hospital.org"', 'lab@hospital.org <root> icu@hospital.org', '<"abc"@hospital.org> qqqqq@hospital.org',
   ])('has no address for %j, where none stands by itself', (from) => {
     expect(envelopeOf(email(`From: ${from}`)).from).toBe('');
   });
