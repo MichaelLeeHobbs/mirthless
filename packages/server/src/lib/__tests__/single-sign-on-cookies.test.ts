@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CookieOptions, Request, Response } from 'express';
 import { config } from '../../config/index.js';
+import { signValue } from '../signed-value.js';
 import { clearSignInChecks, readSignInChecks, readUnknownIdentity, setSignInChecks, setUnknownIdentity } from '../single-sign-on-cookies.js';
 
-const CHECKS = { state: 's', nonce: 'n', verifier: 'v', issuer: 'https://login.hospital.example', session: null };
+const CHECKS = { state: 's', nonce: 'n', verifier: 'v', issuer: 'https://login.hospital.example', mark: 7, session: null };
 
 const MODE = config.NODE_ENV;
 function runIn(mode: typeof MODE): void {
@@ -48,6 +49,13 @@ describe('the cookies of a single sign-on', () => {
     const { res, set } = browser();
     setSignInChecks(res, CHECKS);
     expect([...set]).toEqual([['__Host-sso-checks', expect.objectContaining({ httpOnly: true, secure: true, sameSite: 'lax', path: '/' })]]);
+  });
+
+  it('bring nothing back of a sign-in from before its mark was kept (D-704)', () => {
+    const { res, req } = browser();
+    const { mark: _mark, ...before } = CHECKS;
+    res.cookie('sso-checks', signValue('sso-checks', before, 60_000), {});
+    expect(readSignInChecks(req)).toBeNull();
   });
 
   it('are not taken for one another', () => {

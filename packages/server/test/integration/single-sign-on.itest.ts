@@ -6,7 +6,7 @@ import type { Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { LinkedIdentities, SingleSignOnView, UpdateSingleSignOnInput } from '@galvanigraph/core-models';
 import { startProvider, type ProviderPerson, type TestProvider } from '../oidc-provider.js';
-import { apiCall, closeServer, describeIntegration, heldTransactions, issueKey, listen, loadServerModules, userWithRole, waitForBlocked, type ApiAnswer, type ServerModules, type TestUser } from './_setup.js';
+import { apiCall, closeServer, describeIntegration, heldTransactions, issueKey, listen, loadServerModules, signInByPassword, userWithRole, waitForBlocked, type ApiAnswer, type ServerModules, type TestUser } from './_setup.js';
 
 interface Finished {
   readonly location: string;
@@ -250,11 +250,68 @@ describeIntegration('single sign-on (real Postgres, a provider in the test)', ()
     await removing.query('DELETE FROM user_identities WHERE user_id = $1', [user.id]);
 
     const signingIn = signIn({ sub: user.sub });
-    await waitForBlocked(mods.pool, 'select "id", "enabled" from "users"');
+    await waitForBlocked(mods.pool, 'select "id", "enabled"');
     await held.end(removing, 'COMMIT');
 
     expect((await signingIn).location).toBe(refusedAs('unknown'));
     expect(await sessionsOf(user.id)).toEqual([]);
+  });
+
+  const PASSWORD = 'Correct-horse-1';
+
+  const resetPassword = async (id: string): Promise<void> => { expect((await call(admin, 'POST', `/users/${id}/password`, { newPassword: 'Reset-horse-2' })).status).toBe(204); };
+
+  it.each([
+    ['their password was reset', ({ id }: TestUser) => resetPassword(id), 0],
+    ['they changed their password in another session, which stays', async ({ id }: TestUser) => {
+      const answer = await call(await signInByPassword(mods.pool, base, id, PASSWORD), 'POST', '/users/me/password', { currentPassword: PASSWORD, newPassword: 'Another-horse-3' });
+      expect(answer.json.error).toBeUndefined();
+    }, 1],
+    ['their account was disabled and enabled again', async ({ id }: TestUser) => {
+      for (const enabled of [false, true]) expect((await call(admin, 'PUT', `/users/${id}`, { enabled })).status).toBe(200);
+    }, 0],
+    ['their link was removed and made again', async ({ id, sub }: TestUser & { readonly sub: string }) => {
+      const { rows } = await mods.pool.query<{ id: string }>('SELECT id FROM user_identities WHERE user_id = $1', [id]);
+      expect((await call(admin, 'DELETE', `/users/${id}/identities/${rows[0]!.id}`)).status).toBe(204);
+      expect((await call(admin, 'POST', `/users/${id}/identities`, { issuer: provider.issuer, subject: sub })).status).toBe(204);
+    }, 0],
+  ])('AUTH-CUT-12: refuses a sign-in that began before %s, and takes one that begins right after', async (_what, endSessions, kept) => {
+    const user = await linked();
+    const { url, checks } = await start();
+
+    await endSessions(user);
+    const after = await start();
+
+    expect((await comeBack(provider.signIn(url, { sub: user.sub }), checks)).location).toBe(refusedAs('ended'));
+    expect(await sessionsOf(user.id)).toHaveLength(kept);
+    expect(await recorded(user.sub)).toEqual({ action: 'USER_LOGIN_FAILED', user_id: user.id, reason: 'sessions_ended' });
+    expect((await comeBack(provider.signIn(after.url, { sub: user.sub }), after.checks)).location).toBe(SIGNED_IN);
+    expect(await sessionsOf(user.id)).toHaveLength(kept + 1);
+  });
+
+  it('AUTH-CUT-12: refuses a sign-in that is being finished while their sessions are ended', async () => {
+    const user = await linked();
+    const { url, checks } = await start();
+    const ending = await held.hold('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [user.id]);
+    await ending.query(`UPDATE users SET sessions_ended_mark = nextval('sign_in_marks') WHERE id = $1`, [user.id]);
+
+    const signingIn = comeBack(provider.signIn(url, { sub: user.sub }), checks);
+    await waitForBlocked(mods.pool, 'select "id", "enabled"');
+    await held.end(ending, 'COMMIT');
+
+    expect((await signingIn).location).toBe(refusedAs('ended'));
+    expect(await sessionsOf(user.id)).toEqual([]);
+  });
+
+  it('goes on with a sign-in when the person signs out elsewhere, or someone else\'s sessions are ended', async () => {
+    const user = await linked();
+    const elsewhere = await signInByPassword(mods.pool, base, user.id, PASSWORD);
+    const { url, checks } = await start();
+
+    expect((await call(elsewhere, 'POST', '/auth/logout')).status).toBe(200);
+    await resetPassword((await person()).id);
+
+    expect((await comeBack(provider.signIn(url, { sub: user.sub }), checks)).location).toBe(SIGNED_IN);
   });
 
   it('says so when the provider is away, and when single sign-on is off', async () => {
