@@ -69,7 +69,7 @@ async function createDbStore() {
   const { MessageService: MS } = await import(url.href);
   return {
     initializeMessage: (c, s, n, rows, corr) => MS.initializeMessage(c, s, n, rows, corr),
-    finalizeMessage: (c, m, s) => MS.finalizeMessage(c, m, s),
+    finalizeMessage: (c, m, s, st) => MS.finalizeMessage(c, m, s, st),
     createMessage: (c, s, corr) => MS.createMessage(c, s, corr),
     createConnectorMessage: (c, m, md, n, st) => MS.createConnectorMessage(c, m, md, n, st),
     updateConnectorMessageStatus: (c, m, md, st, ec) =>
