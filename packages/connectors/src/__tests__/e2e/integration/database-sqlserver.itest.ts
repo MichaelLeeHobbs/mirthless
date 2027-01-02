@@ -2,12 +2,19 @@ import * as tls from 'node:tls';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { DatabaseDispatcher, DATABASE_VENDOR, SqlServerPool, type DatabaseDispatcherConfig, type PoolConfig } from '../../../index.js';
 import { appendLockClause, unheldRowsReason, withoutLocks } from '../../../database/lock-clause.js';
+import { startRelay } from '../../../__fixtures__/relay.js';
 import { gate, losingOneAnswer, openGates, pollAfterLoss, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeSqlServer, requireSqlServer } from './gates.js';
 
 const DATABASE = 'itest_db_connector';
 const STATEMENT_TIMEOUT_MS = 1_500;
 const vendor = DATABASE_VENDOR.SQLSERVER;
+
+const STOPPED = 'The statement was stopped after 1.5 seconds, perhaps while it waited for a lock. What it had finished by then stays, unless it ran in a transaction';
+const NOT_CONFIRMED = 'Failed to cancel request in 5000ms; the server gave no answer, so the statement may still take effect';
+const WITHOUT_END = 'SELECT a.name, b.name AS other FROM sys.all_columns a CROSS JOIN sys.all_columns b';
+/** Also without an end, but slow: each row fills a packet of its own, so the server sends it at once. */
+const TRICKLE = "WHILE 1 = 1 BEGIN SELECT REPLICATE('x', 8000) AS filler; WAITFOR DELAY '00:00:00.050' END";
 
 describeSqlServer('DATABASE on a real SQL Server', () => {
   const master = new SqlServerPool();
@@ -213,9 +220,40 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
     });
 
-    it.each(['query', 'queryReadOnly'] as const)('stops a result of %s that keeps coming', async (method) => {
-      const result = await limited[method]('SELECT a.name, b.name AS other FROM sys.all_columns a CROSS JOIN sys.all_columns b', []);
-      expect(!result.ok && result.error.message).toContain('stopped after');
+    // The confirmation comes after the rows that are on their way (some MB), so on a busy machine it can take over 5 seconds (#935).
+    it.each(['query', 'queryReadOnly'] as const)('stops a result of %s that keeps coming, and says so if the server did not confirm it', async (method) => {
+      const result = await limited[method](WITHOUT_END, []);
+      expect([STOPPED, NOT_CONFIRMED]).toContain(!result.ok && result.error.message);
+      expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
+    });
+
+    it('has the stop of a result confirmed while its rows still come', async () => {
+      const relay = await startRelay(config());
+      const pool = new SqlServerPool();
+      try {
+        await open(pool, { ...config(), host: 'localhost', port: relay.port, maxConnections: 1, statementTimeoutMs: STATEMENT_TIMEOUT_MS });
+        const before = relay.answeredBytes();
+        const result = await pool.query(TRICKLE, []);
+        expect(!result.ok && result.error.message).toBe(STOPPED);
+        expect(relay.answeredBytes() - before, 'rows had come').toBeGreaterThan(8_000);
+      } finally {
+        await pool.destroy();
+        relay.close();
+      }
+    });
+
+    it('says that a statement may still take effect when the server does not confirm the stop, and goes on with another connection', async () => {
+      const relay = await startRelay(config(), 100_000);
+      const pool = new SqlServerPool();
+      try {
+        await open(pool, { ...config(), host: 'localhost', port: relay.port, maxConnections: 1, statementTimeoutMs: STATEMENT_TIMEOUT_MS });
+        const result = await pool.query(WITHOUT_END, []);
+        expect(!result.ok && result.error.message).toBe(NOT_CONFIRMED);
+        expect(await sql('SELECT 1 AS one', [], pool)).toEqual([{ one: 1 }]);
+      } finally {
+        await pool.destroy();
+        relay.close();
+      }
     });
 
     it('stops a statement that waits for a row, and rolls its transaction back', async () => {

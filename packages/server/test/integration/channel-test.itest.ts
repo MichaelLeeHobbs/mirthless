@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import type { Server } from 'node:http';
 import { CONTENT_TYPE, channelTestCaseSchema, createChannelSchema, updateChannelSchema, type ChannelReplay, type ChannelTestCaseInput, type ChannelTestResult, type ReplayedMessage, type ReplayedMessageDetail, type TriedTestCase } from '@galvanigraph/core-models';
 import {
-  adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, unwrap, userWithRole, WAIT,
+  adminActor, apiCall, closeServer, deleteTestChannel, describeIntegration, listen, loadServerModules, trackRecords, unwrap, userWithRole, WAIT,
   type ServerModules, type TestActor,
 } from './_setup.js';
 import { databaseDestination } from './_database-destination.js';
@@ -18,6 +18,7 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
   const RESOURCE = 'itest-345-codes';
   const COLLECTION = 'itest-345-orders';
   let mods: ServerModules;
+  let recorded: () => Promise<void>;
   let actor: TestActor;
   let deployment: typeof import('../../src/services/deployment.service.js').DeploymentService;
   let tests: typeof import('../../src/services/channel-test.service.js').ChannelTestService;
@@ -35,6 +36,7 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
     folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'itest-345-')));
     vi.stubEnv('FILE_CONNECTOR_ROOTS', folder);
     mods = await loadServerModules();
+    recorded = await trackRecords();
     actor = await adminActor(mods.pool);
     ({ DeploymentService: deployment } = await import('../../src/services/deployment.service.js'));
     ({ ChannelTestService: tests } = await import('../../src/services/channel-test.service.js'));
@@ -296,6 +298,7 @@ describeIntegration('A test of a channel, beside the same channel deployed (real
 
   /** The rows of each table there is, those of its partitions counted in it. */
   async function rows(): Promise<ReadonlyMap<string, number>> {
+    await recorded();
     const { rows: tables } = await mods.pool.query<{ name: string }>(
       "SELECT relname AS name FROM pg_class WHERE relkind IN ('r', 'p') AND NOT relispartition AND relnamespace = 'public'::regnamespace",
     );
