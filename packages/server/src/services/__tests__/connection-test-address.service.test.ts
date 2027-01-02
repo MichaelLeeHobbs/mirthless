@@ -8,6 +8,7 @@ import { CA_PEM, CERT_FOR, SERVER_KEY_PEM } from '../../../../connectors/src/__f
 
 const HOST = 'partner.example.test';
 const LOCAL = { address: '127.0.0.1', family: 4 };
+const LOCAL_V6 = { address: '::1', family: 6 };
 const REFUSED = { address: '10.0.0.1', family: 4 };
 
 /** What a name leads to when it is first asked, and what it leads to after that. */
@@ -90,11 +91,21 @@ describe.each(TYPES)('a connection test of %s', (_what, tested) => {
   }, 15_000);
 
   it('goes on to the next address of the name when the first does not answer', async () => {
-    names.later = [{ address: '::1', family: 6 }, LOCAL];
+    names.later = [LOCAL_V6, LOCAL];
 
     await test(tested);
 
     expect(met).toBeGreaterThan(0);
+  }, 15_000);
+});
+
+describe.each(TYPES)('a connection test of %s with a name of which every address refuses', (_what, tested) => {
+  it('says so', async () => {
+    const settings = tested.settings(HOST);
+    await new Promise<void>((resolve) => { partner.close(() => { resolve(); }); });
+    Object.assign(names, { first: [LOCAL_V6, LOCAL], later: [LOCAL_V6, LOCAL] });
+
+    expect(await test({ ...tested, settings: () => settings })).toContain('ECONNREFUSED');
   }, 15_000);
 });
 

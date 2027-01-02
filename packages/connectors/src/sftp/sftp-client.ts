@@ -3,6 +3,7 @@ import { connect, type LookupFunction, type Socket } from 'node:net';
 import type { Writable } from 'node:stream';
 import { settleWithin } from '@galvanigraph/core-util';
 import { HALT_CLOSE_MS } from '../client-lifecycle.js';
+import { withReason } from '../nested-errors.js';
 import type { FileVersion } from '../quarantine-ledger.js';
 
 // The package is ESM, so a bare `require` is undefined at runtime (vitest
@@ -227,9 +228,11 @@ export function wrapSsh2Client(client: Ssh2ClientInstance, options: SftpConnecti
     async connect(): Promise<void> {
       const { host, port, lookup } = options;
       socket = connect({ host, port, ...(lookup === undefined ? {} : { lookup }) });
-      // ssh2 reports its errors; this is for one that comes before or after.
-      socket.on('error', () => undefined);
-      await client.connect({ ...buildConnectOptions(options), sock: socket });
+      let failed: Error | undefined;
+      // Also for an error that comes before or after ssh2 listens.
+      socket.on('error', (err) => { failed ??= err; });
+      // The library gives only the message of an error, which one for several addresses has not got.
+      await client.connect({ ...buildConnectOptions(options), sock: socket }).catch((err: unknown) => { throw failed?.message === '' ? withReason(failed) : err; });
     },
     async list(remoteDirectory: string): Promise<readonly SftpFileInfo[]> {
       const entries = await client.list(remoteDirectory);

@@ -92,7 +92,12 @@ export function isReservedHostname(hostname: string): boolean {
 }
 
 function bareHost(hostname: string): string {
-  return hostname.replace(/^\[(.*)\]$/, '$1').replace(/\.$/, '').toLowerCase();
+  return withoutBrackets(hostname).replace(/\.$/, '').toLowerCase();
+}
+
+/** An IPv6 address as `URL.hostname` writes it, `[::1]`, without its brackets. Any other host as it is. */
+export function withoutBrackets(hostname: string): string {
+  return hostname.replace(/^\[(.*)\]$/, '$1');
 }
 
 /**

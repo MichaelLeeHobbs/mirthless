@@ -5,6 +5,7 @@ import * as net from 'node:net';
 import { checkServerIdentity, type PeerCertificate } from 'node:tls';
 import mysql from 'mysql2/promise';
 import { plural, settleWithin, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
+import { withReason } from '../nested-errors.js';
 import { TimeoutError, withTimeout } from '../timeout.js';
 import { STOPPED_STATEMENT_TIMEOUT_MS, leftOpen, type DatabasePool, type PoolConfig, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
 import { DATABASE_VENDOR } from './database-vendor.js';
@@ -198,7 +199,7 @@ export class MysqlPool implements DatabasePool {
     if (!this.pool) throw new Error('Pool not initialized — call create() first');
     const connection = await this.acquire(this.pool).catch((err: unknown) => {
       const text = (err as { code?: unknown } | null)?.code === KEY_NEEDED ? KEY_NEEDED_TEXT : wrongNameText(err, String(this.options.host));
-      throw text === undefined ? err : new Error(text, { cause: err });
+      throw text === undefined ? withReason(err) : new Error(text, { cause: err });
     });
     const underlying = underlyingOf(connection);
     clearTimeout(this.idle.get(underlying));

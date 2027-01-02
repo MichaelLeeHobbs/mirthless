@@ -1,9 +1,11 @@
 // A client that is given a lookup connects only to what it gives, and still checks the certificate against the host (D-701).
 
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import * as net from 'node:net';
 import * as tls from 'node:tls';
 import { Admin } from '@platformatic/kafka';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { freePort } from '../__fixtures__/free-port.js';
 import { CA_PEM, CERT_FOR, SERVER_KEY_PEM } from '../__fixtures__/named-certs.js';
 import { startSftpServer } from '../__fixtures__/sftp-server.js';
 import { startSqlServerPartner } from '../__fixtures__/sqlserver-partner.js';
@@ -130,6 +132,25 @@ describe('a database client with a lookup of its own', () => {
   });
 });
 
+describe('a host of which every address refuses', () => {
+  it.each(['postgresql', 'mysql', 'sqlserver'] as const)('is named with the reason of each by %s', async (vendor) => {
+    const port = await freePort();
+
+    const said = await login(vendor, { port, lookup: lookupBut() });
+
+    expect(said).toContain(`ECONNREFUSED ::1:${String(port)}`);
+    expect(said).toContain(`ECONNREFUSED 127.0.0.1:${String(port)}`);
+  });
+
+  it.each([undefined, { ca: CA_PEM }])('is named with the reason of each by RabbitMQ with TLS %o', async (tlsOptions) => {
+    const port = await freePort();
+
+    const said = await textOf(testAmqpConnection({ host: HOST, port, vhost: '/', username: 'u', password: 'p', tls: tlsOptions, lookup: lookupBut() }, { queue: 'adt' }));
+
+    expect(said).toBe(`connect ECONNREFUSED ::1:${String(port)}; connect ECONNREFUSED 127.0.0.1:${String(port)}`);
+  });
+});
+
 describe('a SQL Server that sends the client on to another', () => {
   it.each(['replica.example.test', '127.0.0.1'])('is followed to %s', async (host) => {
     const second = closedAfter(await startSqlServerPartner());
@@ -209,6 +230,14 @@ describe('a Kafka client with a lookup of its own', () => {
 });
 
 describe('an SFTP client with a lookup of its own', () => {
+  it('says why of each address when all refuse', async () => {
+    const port = await freePort();
+    const client = createSsh2SftpClient({ host: HOST, port, username: 'u', password: 'p', strictHostKey: false, lookup: lookupBut() });
+
+    expect(await textOf(client.connect())).toBe(`connect ECONNREFUSED ::1:${String(port)}; connect ECONNREFUSED 127.0.0.1:${String(port)}`);
+    await client.end();
+  });
+
   it('opens a session at an address of the host', async () => {
     const { options, close } = await startSftpServer('/in');
     closes.push(close);
@@ -223,20 +252,43 @@ describe('a socket for a library that connects where a server sends it', () => {
   it('asks the lookup about an address too', async () => {
     const { port, met } = await listen(net.createServer());
 
-    expect(await textOf(connectTo({ host: '127.0.0.1', port }, lookupBut('127.0.0.1'), new AbortController().signal))).toBe(`127.0.0.1 ${REFUSAL}`);
+    expect(await textOf(connectTo({ host: '127.0.0.1', port }, lookupBut('127.0.0.1'), { signal: new AbortController().signal }))).toBe(`127.0.0.1 ${REFUSAL}`);
     expect(met()).toBe(0);
+  });
+
+  it('says why of each address when all refuse, and keeps the code', async () => {
+    const port = await freePort();
+
+    await expect(connectTo({ host: HOST, port }, lookupBut(), { signal: new AbortController().signal })).rejects.toMatchObject({
+      message: `connect ECONNREFUSED ::1:${String(port)}; connect ECONNREFUSED 127.0.0.1:${String(port)}`,
+      code: 'ECONNREFUSED',
+    });
+  });
+
+  it('waits for an address that is slower than Node would, when the next one refuses', async () => {
+    const { port } = await listen(net.createServer());
+    const slowFirst: net.LookupFunction = (_host, _options, done) => { done(null, [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }]); };
+    // Node sees that the time of an attempt is up before it sees that the attempt has succeeded.
+    const wait = (): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 * net.getDefaultAutoSelectFamilyAttemptTimeout()); };
+    const slowDown = (made: unknown): void => { (made as { readonly socket: net.Socket }).socket.once('connectionAttempt', () => { process.nextTick(wait); }); };
+    subscribe('net.client.socket', slowDown);
+    try {
+      expect(await textOf(connectTo({ host: HOST, port }, slowFirst, { signal: new AbortController().signal, timeoutMs: 10_000 }).then((socket) => { socket.destroy(); }))).toBe('connected');
+    } finally {
+      unsubscribe('net.client.socket', slowDown);
+    }
   });
 
   it('is given up when nobody waits for it any more', async () => {
     const never: net.LookupFunction = () => undefined;
 
-    expect(await textOf(connectTo({ host: HOST, port: 9 }, never, AbortSignal.timeout(20)))).toContain('timeout');
+    expect(await textOf(connectTo({ host: HOST, port: 9 }, never, { signal: AbortSignal.timeout(20) }))).toContain('timeout');
   });
 
   it('is not made when it was given up before', async () => {
     const { port, met } = await listen(net.createServer());
 
-    expect(await textOf(connectTo({ host: HOST, port }, lookupBut(), AbortSignal.abort(new Error('left'))))).toBe('left');
+    expect(await textOf(connectTo({ host: HOST, port }, lookupBut(), { signal: AbortSignal.abort(new Error('left')) }))).toBe('left');
     expect(met()).toBe(0);
   });
 });

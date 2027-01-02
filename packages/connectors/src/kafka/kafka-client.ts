@@ -66,7 +66,7 @@ export function clientOptions(config: KafkaConnectionConfig): {
     clientId: config.clientId,
     bootstrapBrokers,
     timeout: KAFKA_REQUEST_TIMEOUT_MS,
-    ...(lookup === undefined ? {} : { socketFactory: ({ host, port, signal }) => connectTo({ host, port }, lookup, signal) }),
+    ...(lookup === undefined ? {} : { socketFactory: ({ host, port, signal }) => connectTo({ host, port }, lookup, { signal }) }),
     ...(config.tls ? { tls: toNodeTls(config.tls), ...(canNameAll(bootstrapBrokers) ? {} : { tlsServerName: false }) } : {}),
     ...(config.saslMechanism === KAFKA_SASL_MECHANISM.NONE
       ? {}

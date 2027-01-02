@@ -5,6 +5,7 @@ import https from 'node:https';
 import type { LookupFunction } from 'node:net';
 import { addressesOf } from '@galvanigraph/connectors';
 import { settleUnlessAborted } from '@galvanigraph/core-util';
+import { withoutBrackets } from '@galvanigraph/engine';
 import { config } from '../config/index.js';
 
 /** With NODE_USE_ENV_PROXY. Its types leave it out for http. Node prefers the names in lower case. */
@@ -26,7 +27,7 @@ function isUnresolved(err: unknown): err is Error {
 export async function checkBeforeProxy(url: URL, lookup: LookupFunction, signal: AbortSignal): Promise<void> {
   if (!hasProxy(url.protocol)) return;
   signal.throwIfAborted();
-  const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  const host = withoutBrackets(url.hostname);
   const found = addressesOf(host, lookup);
   if (!await settleUnlessAborted(found, signal)) signal.throwIfAborted();
   try {

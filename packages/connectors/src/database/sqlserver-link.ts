@@ -119,8 +119,8 @@ class Answer {
 }
 
 /** tedious calls it for the server and for one that the server sends it on to, with arguments that its types leave out. */
-function connector(lookup: LookupFunction): NonNullable<ConnectionOptions['connector']> {
-  const connect = (target: SocketTarget, _lookup: unknown, signal: AbortSignal): Promise<Socket> => connectTo(target, lookup, signal);
+function connector(lookup: LookupFunction, timeoutMs: number): NonNullable<ConnectionOptions['connector']> {
+  const connect = (target: SocketTarget, _lookup: unknown, signal: AbortSignal): Promise<Socket> => connectTo(target, lookup, { signal, timeoutMs });
   return connect as unknown as NonNullable<ConnectionOptions['connector']>;
 }
 
@@ -136,7 +136,7 @@ function connectionConfig({ host, port, database, user, password, tls, connectio
       encrypt: tls === true,
       trustServerCertificate: false,
       connectTimeout: connectionTimeoutMs,
-      ...(lookup === undefined ? {} : { connector: connector(lookup) }),
+      ...(lookup === undefined ? {} : { connector: connector(lookup, connectionTimeoutMs) }),
       // It would end with the first rows; `send` has a limit of its own.
       requestTimeout: 0,
       cancelTimeout: STOP_MS,

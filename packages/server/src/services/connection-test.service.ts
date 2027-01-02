@@ -13,6 +13,7 @@ import {
   readQueueTls,
   withTimeout,
   askStatus,
+  connectFailureText,
   connectTo,
   asWritten,
   createDestinationConnector,
@@ -169,7 +170,7 @@ async function testTcpConnect({ host, port }: Server): Promise<ConnectionTestRes
     socket.on('error', (err: Error) => {
       clearTimeout(timer);
       const latency = performance.now() - start;
-      resolve(failureResult(`Connection failed: ${err.message}`, latency));
+      resolve(failureResult(`Connection failed: ${connectFailureText(err)}`, latency));
     });
   });
 }
@@ -311,7 +312,7 @@ async function testSmtp(settings: z.output<typeof DEST_SCHEMAS.SMTP>, resolved: 
 
   // nodemailer looks names up by itself. It does the TLS on the socket it is given, with the name of the settings.
   const getSocket: GetSocket = (_options, done) => {
-    connectTo({ host, port }, testLookup, AbortSignal.timeout(TEST_TIMEOUT_MS)).then((connection) => { done(null, { connection }); }, done);
+    connectTo({ host, port }, testLookup, { signal: AbortSignal.timeout(TEST_TIMEOUT_MS), timeoutMs: TEST_TIMEOUT_MS }).then((connection) => { done(null, { connection }); }, done);
   };
   // close() leaves the connection that verify() holds open.
   const limits = { connectionTimeout: TEST_TIMEOUT_MS, greetingTimeout: TEST_TIMEOUT_MS, socketTimeout: TEST_TIMEOUT_MS };

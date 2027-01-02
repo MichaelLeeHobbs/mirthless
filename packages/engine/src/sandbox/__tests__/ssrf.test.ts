@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isBlockedAddress, isBlockedHostname, isAllowedHost, isReservedAddress, isReservedHostname } from '../ssrf.js';
+import { isBlockedAddress, isBlockedHostname, isAllowedHost, isReservedAddress, isReservedHostname, withoutBrackets } from '../ssrf.js';
 
 // Test Connection may reach private networks (integration endpoints live there) but not loopback or cloud metadata.
 describe('isReservedAddress', () => {
@@ -117,6 +117,12 @@ describe('the special-purpose registries', () => {
   ])('allows the public address %s', (address) => {
     expect(isReservedAddress(address)).toBe(false);
     expect(isBlockedAddress(address)).toBe(false);
+  });
+});
+
+describe('withoutBrackets', () => {
+  it.each([['[::1]', '::1'], ['::1', '::1'], ['Lab.example.test.', 'Lab.example.test.']])('gives for %s the host %s', (hostname, host) => {
+    expect(withoutBrackets(hostname)).toBe(host);
   });
 });
 

@@ -3,7 +3,7 @@
 import type { LookupAddress } from 'node:dns';
 import * as dns from 'node:dns/promises';
 import * as net from 'node:net';
-import { isReservedAddress, isReservedHostname } from '@galvanigraph/engine';
+import { isReservedAddress, isReservedHostname, withoutBrackets } from '@galvanigraph/engine';
 import { guardedLookup } from './guarded-lookup.js';
 import { ServiceError } from './service-error.js';
 
@@ -24,7 +24,7 @@ export async function assertHostAllowed(hostname: string): Promise<void> {
   }
 
   // An IP literal (bracketed IPv6 included) passed the check above; there is nothing to resolve.
-  if (net.isIP(hostname.replace(/^\[(.*)\]$/, '$1')) !== 0) return;
+  if (net.isIP(withoutBrackets(hostname)) !== 0) return;
 
   let addresses: readonly LookupAddress[];
   try {

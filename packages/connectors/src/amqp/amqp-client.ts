@@ -7,6 +7,7 @@ import { connect, type Channel, type ChannelModel, type ConfirmChannel, type Con
 import { isPlainObject, settleWithin } from '@galvanigraph/core-util';
 import { RefusedError } from '../base.js';
 import { STOP_CLOSE_MS } from '../client-lifecycle.js';
+import { withReason } from '../nested-errors.js';
 import { TimeoutError } from '../timeout.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
 
@@ -58,6 +59,10 @@ export function socketOptions(config: AmqpConnectionConfig): SocketOptions {
 }
 
 async function open(config: AmqpConnectionConfig): Promise<ChannelModel> {
+  return connectAs(config).catch((err: unknown) => { throw withReason(err); });
+}
+
+async function connectAs(config: AmqpConnectionConfig): Promise<ChannelModel> {
   const { host, lookup = dns.lookup } = config;
   const options = socketOptions(config);
   if (!config.tls || isIP(host) !== 0 || options.servername !== undefined) return connect(connectOptions(config), options);

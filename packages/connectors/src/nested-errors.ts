@@ -18,3 +18,10 @@ export function connectFailureText(err: unknown): string {
   if (!(err instanceof Error)) return String(err);
   return err.message || nestedErrorMessages(err).join('; ');
 }
+
+/** The error as it is, or one that says why in place of an AggregateError without a message. */
+export function withReason(err: unknown): unknown {
+  if (!(err instanceof Error) || err.message !== '') return err;
+  const { code } = err as NodeJS.ErrnoException;
+  return Object.assign(new Error(connectFailureText(err), { cause: err }), code === undefined ? {} : { code });
+}

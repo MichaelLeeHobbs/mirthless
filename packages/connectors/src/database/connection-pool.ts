@@ -2,6 +2,7 @@ import { Socket, type LookupFunction } from 'node:net';
 import pg from 'pg';
 import { surviveConnectionLoss, tryCatch, type Result } from '@galvanigraph/core-util';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
+import { withReason } from '../nested-errors.js';
 import { DATABASE_VENDOR } from './database-vendor.js';
 import { POSTGRES_TYPES } from './postgres-values.js';
 import { mayLeaveSomething } from './reads-only.js';
@@ -195,7 +196,7 @@ export class ConnectionPool implements DatabasePool {
       });
       surviveConnectionLoss(this.pool, this.logger, { host: config.host, database: config.database });
 
-      const client = await this.pool.connect();
+      const client = await this.connection();
       client.release();
     });
   }
@@ -226,7 +227,7 @@ export class ConnectionPool implements DatabasePool {
     if (!this.pool) {
       throw new Error('Pool not initialized — call create() first');
     }
-    return this.pool.connect();
+    return this.pool.connect().catch((err: unknown) => { throw withReason(err); });
   }
 
   private async runInTransaction<T>(begin: readonly string[], extended: boolean, fn: (tx: CursorTx) => Promise<T>): Promise<Result<T>> {
