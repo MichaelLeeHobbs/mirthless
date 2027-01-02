@@ -70,7 +70,7 @@ const mailTo = (to: string, bcc = '', from = 'engine@example.com'): SmtpDispatch
   subject: 'Result', bodyTemplate: '${msg}', contentType: 'text/plain', attachContent: false,
 });
 
-async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILURE' | 'ALWAYS', bcc?: string, from?: string): Promise<DeployedChannel> {
+async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILURE' | 'ALWAYS', bcc?: string, from?: string, content = 'K+ 4.1'): Promise<DeployedChannel> {
   const CH = `00000000-0000-0000-0000-${id}`;
   const channel = await deployChannel({
     channelId: CH,
@@ -82,7 +82,7 @@ async function deployMail(id: string, to: string, queueMode: 'NEVER' | 'ON_FAILU
     }],
   });
   deployed.push(channel);
-  await getChannelDispatcher(CH)?.({ content: 'K+ 4.1', sourceMap: {} });
+  await getChannelDispatcher(CH)?.({ content, sourceMap: {} });
   return channel;
 }
 
@@ -228,6 +228,31 @@ describe('CPI-DST-22: an SMTP destination whose mail server refuses the email it
   it('gives the refusal of the content as its answer', async () => {
     mailServer = await startRefusingSmtpServer();
     expect((await send('REFUSE')).value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining('554 5.7.1 content refused') as string });
+  });
+
+  it.each([
+    ['ward@example.com, gone@example.com', 'rejected=gone@example.com', 'The mail server refused 1 of 2 recipients'],
+    [
+      'ward@example.com, gone@example.com, gone2@example.com, not-an-address', 'rejected=gone@example.com, gone2@example.com, unread=not-an-address',
+      '1 of 4 recipients cannot be read as an address, and the mail server refused 2',
+    ],
+  ])('says how many recipients it refused before the email, and names them only in the response (%s) (#978)', async (to, named, counted) => {
+    mailServer = await startRefusingSmtpServer();
+    const dispatcher = mailTo(to);
+    await dispatcher.onStart();
+    const sent = await dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content: 'REFUSE', dataType: 'RAW' }, AbortSignal.timeout(10_000));
+    expect(sent.value).toEqual({
+      status: 'ERROR',
+      content: `accepted=, ${named}, reply=554 5.7.1 content refused`,
+      errorMessage: `${counted}. The server then refused the email itself (554), so nobody got it; the response names each`,
+    });
+    expect(mailServer.taken).toEqual([]);
+  });
+
+  it('is sent again from a queue after such a refusal, as after that of the email alone', async () => {
+    mailServer = await startRefusingSmtpServer();
+    const channel = await deployMail('smtprefuse01', 'ward@example.com, gone@example.com', 'ON_FAILURE', '', 'engine@example.com', 'REFUSE');
+    expect(statusOf(channel)).toBe('QUEUED');
   });
 
   it('does not take a server that is not there for one that answered', async () => {

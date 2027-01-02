@@ -8,11 +8,13 @@ const OK_RESULT = { ok: true, value: undefined, error: null };
 const source = vi.hoisted(() => ({
   fatal: null as ((error: Error) => void) | null,
   health: null as ((failure: Error | null) => void) | null,
+  loss: null as ((loss: Error) => void) | null,
 }));
 const sourceMock = vi.hoisted(() => ({
   setDispatcher: vi.fn(),
   setFatalHandler: vi.fn(),
   setHealthHandler: vi.fn(),
+  setLossHandler: vi.fn(),
   onDeploy: vi.fn(),
   onStart: vi.fn(),
   onStop: vi.fn(),
@@ -104,6 +106,7 @@ beforeEach(() => {
   }
   sourceMock.setFatalHandler.mockImplementation((handler: (error: Error) => void) => { source.fatal = handler; });
   sourceMock.setHealthHandler.mockImplementation((handler: (failure: Error | null) => void) => { source.health = handler; });
+  sourceMock.setLossHandler.mockImplementation((handler: (loss: Error) => void) => { source.loss = handler; });
   ms.getLatestMessageId.mockResolvedValue(ok(0));
   ms.resetPending.mockResolvedValue(OK_RESULT);
   ms.waitingByDestination.mockResolvedValue(ok([]));
@@ -189,6 +192,26 @@ describe('a source that cannot poll, or has lost its partner (#417)', () => {
     await polls(DOWN);
 
     expect(alerts.sendMail).not.toHaveBeenCalled();
+  });
+});
+
+describe('messages that a source loses as its channel goes (#978)', () => {
+  const LOST = new Error('2 messages were not sent');
+
+  it.each([
+    ['stops', 'onStop'],
+    ['is undeployed', 'onUndeploy'],
+  ] as const)('raise an alert when the channel %s', async (_when, hook) => {
+    const engine = new EngineManager('test-server');
+    await engine.deploy(BUNDLE);
+    await engine.getRuntime(CHANNEL_ID)!.runtime.start();
+    sourceMock[hook].mockImplementation(async () => { source.loss?.(LOST); return OK_RESULT; });
+
+    await engine.undeploy(CHANNEL_ID);
+
+    await vi.waitFor(() => { expect(alerts.sendMail).toHaveBeenCalledTimes(1); }, WAIT);
+    expect(alerts.sendMail.mock.calls[0]?.[2]).toBe('ALERT The source lost messages: 2 messages were not sent');
+    await engine.dispose();
   });
 });
 

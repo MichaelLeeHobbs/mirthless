@@ -379,20 +379,26 @@ describe('FileDispatcher', () => {
       expect(warnings.map((w) => w.obj['file'])).toEqual(count === 1 ? [mockWriteFile.mock.calls[0]![0]] : []);
     });
 
-    it.each([
-      ['append', { appendMode: true }],
-      ['direct write', { tempFileEnabled: false }],
-    ])('names the file that may hold part of the message when a %s is cut off', async (_label, overrides) => {
-      const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', syscall: 'write' });
-      mockAppendFile.mockRejectedValue(full);
-      mockWriteFile.mockRejectedValue(full);
-      dispatcher = new FileDispatcher(makeConfig(overrides));
+    const PARTLY_WRITTEN = `ENOSPC: no space left on device, write; ${path.join(path.resolve('/data/outbound'), '42.txt')} may hold part of this message`;
+    const fullDisk = (): Error => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', syscall: 'write' });
+
+    it('does not append again when an append is cut off, and names the file that may hold part of the message (#978)', async () => {
+      mockAppendFile.mockRejectedValue(fullDisk());
+      dispatcher = new FileDispatcher(makeConfig({ appendMode: true }));
       await dispatcher.onStart();
       const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
-      expect(result.error?.message).toBe(`ENOSPC: no space left on device, write; ${path.join(path.resolve('/data/outbound'), '42.txt')} may hold part of this message`);
+      expect(result.value).toEqual({ status: 'ERROR', content: '', final: true, errorMessage: `${PARTLY_WRITTEN}, so it is not appended again` });
     });
 
-    it('says nothing of a partial file when the file could not be opened', async () => {
+    it('may write again when a direct write is cut off, and names the file', async () => {
+      mockWriteFile.mockRejectedValue(fullDisk());
+      dispatcher = new FileDispatcher(makeConfig({ tempFileEnabled: false }));
+      await dispatcher.onStart();
+      const result = await dispatcher.send(makeMessage(), AbortSignal.timeout(5_000));
+      expect(result.error?.message).toBe(PARTLY_WRITTEN);
+    });
+
+    it('may append again when the file could not be opened, and names no partial file', async () => {
       mockOpen.mockRejectedValue(Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES', syscall: 'open' }));
       dispatcher = new FileDispatcher(makeConfig({ appendMode: true }));
       await dispatcher.onStart();
