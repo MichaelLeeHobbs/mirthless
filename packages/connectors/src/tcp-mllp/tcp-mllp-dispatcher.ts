@@ -7,7 +7,7 @@ import { attemptSend, partnerAnswer, type DestinationConnectorRuntime, type Conn
 import { MllpParser, wrapMllp, type Framing } from '../transmission/mllp-mode.js';
 import { connectFailureText } from '../nested-errors.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
-import { classifyAckResponse, controlIdOf, type SentControlId } from './ack-builder.js';
+import { classifyAckResponse, controlIdOf, namesAnother, namesMessage, type AckClassification, type SentControlId } from './ack-builder.js';
 import { unreadAnswer, warnOfCharset, type DecodedPayload } from '../encoding.js';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
 
@@ -23,6 +23,14 @@ interface OutgoingFrame {
   readonly controlId: SentControlId | undefined;
 }
 
+interface Answer {
+  readonly payload: DecodedPayload;
+  readonly read: AckClassification;
+}
+
+/** How many of the messages sent last over a connection a late answer is looked for in. */
+const REMEMBERED_MESSAGES = 100;
+
 /** Longest wait after a failed connect, so a remote that is down is not hammered. */
 const MAX_CONNECT_PAUSE_MS = 1_000;
 
@@ -34,6 +42,8 @@ export interface TcpMllpDispatcherConfig {
   readonly acquireTimeoutMs: number;
   readonly charset: BufferEncoding;
   readonly tls?: TlsClientOptions | undefined;
+  /** A queue sends a message again that the partner refused. Off when unset (CONN-DST-08). */
+  readonly retryRefusals?: boolean | undefined;
   /** MLLP when unset. */
   readonly framing?: Framing | undefined;
 }
@@ -45,6 +55,8 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
   /** Why the last connect failed; null once one succeeds. */
   private connectFailure: string | null = null;
   private outageLogged = false;
+  /** The control ids sent over each connection before the message in hand, oldest first. */
+  private readonly sentBefore = new WeakMap<net.Socket, SentControlId[]>();
 
   constructor(config: TcpMllpDispatcherConfig, logger?: ConnectorLogger) {
     this.config = config;
@@ -153,8 +165,11 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
       const frame = wrapMllp(message.content, this.config.charset, this.config.framing);
       const socket = await this.acquireSocket(pool, ending);
       try {
-        const response = await this.sendAndReceive(socket, { frame, controlId: controlIdOf(message.content) }, ending);
-        await pool.release(socket);
+        const controlId = controlIdOf(message.content);
+        const answer = await this.sendAndReceive(socket, { frame, controlId }, ending);
+        // After any other answer the partner's next one may be for this message, and the next message would read it.
+        await (answersMessage(answer.read, controlId) ? pool.release(socket) : pool.destroy(socket));
+        const response = this.toResponse(answer);
         const { channelId, messageId, metaDataId } = message;
         warnOfCharset(this.logger, response, { channelId, messageId, metaDataId }, 'The answer is stored flagged with this (charsetError)');
         return response;
@@ -281,8 +296,9 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
     socket: net.Socket,
     outgoing: OutgoingFrame,
     signal: AbortSignal,
-  ): Promise<ConnectorResponse> {
-    return new Promise<ConnectorResponse>((resolve, reject) => {
+  ): Promise<Answer> {
+    const earlier = this.remember(socket, outgoing.controlId);
+    return new Promise<Answer>((resolve, reject) => {
       const parser = new MllpParser({ charset: this.config.charset, ...(this.config.framing ? { framing: this.config.framing } : {}) });
       const timeout = this.config.responseTimeout;
 
@@ -305,9 +321,10 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
           reject(err instanceof Error ? err : new Error(String(err)));
           return;
         }
-        if (msgs.length > 0) {
+        const answer = this.answerAmong(msgs, outgoing.controlId, earlier);
+        if (answer) {
           cleanup();
-          resolve(toResponse(msgs[0]!, outgoing.controlId, this.config.charset));
+          resolve(answer);
         }
       };
 
@@ -344,18 +361,43 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
       socket.write(outgoing.frame);
     });
   }
+
+  /** The ids sent before over this connection. */
+  private remember(socket: net.Socket, controlId: SentControlId | undefined): readonly SentControlId[] {
+    const earlier = this.sentBefore.get(socket) ?? [];
+    if (controlId) this.sentBefore.set(socket, [...earlier, controlId].slice(-REMEMBERED_MESSAGES));
+    return earlier;
+  }
+
+  /** The first that is not for an earlier message: a partner may answer one twice, with CA and then AA (D-706). */
+  private answerAmong(payloads: readonly DecodedPayload[], sent: SentControlId | undefined, earlier: readonly SentControlId[]): Answer | undefined {
+    for (const payload of payloads) {
+      const read = classifyAckResponse(payload.text, sent);
+      const own = sent !== undefined && namesMessage(read.controlId, sent);
+      if (own || !earlier.some((id) => namesMessage(read.controlId, id))) return { payload, read };
+      this.logger.warn(
+        { ackCode: read.ackCode, hl7ControlId: read.controlId },
+        'Left out an acknowledgement for a message sent earlier over this connection; still waiting for the one for the message sent last',
+      );
+    }
+    return undefined;
+  }
+
+  private toResponse({ payload, read }: Answer): ConnectorResponse {
+    const flag = payload.charsetError === undefined ? {} : unreadAnswer(`it is not valid in the connector's charset, ${this.config.charset}`);
+    if (read.accepted) {
+      return { status: 'SENT', content: payload.text, ...flag };
+    }
+    return partnerAnswer({
+      status: 'ERROR',
+      content: payload.text,
+      errorMessage: read.errorMessage ?? 'Negative acknowledgement',
+      ...(read.refused && this.config.retryRefusals !== true ? { final: true as const } : {}),
+      ...flag,
+    });
+  }
 }
 
-function toResponse(ack: DecodedPayload, sentControlId: SentControlId | undefined, charset: string): ConnectorResponse {
-  const classification = classifyAckResponse(ack.text, sentControlId);
-  const flag = ack.charsetError === undefined ? {} : unreadAnswer(`it is not valid in the connector's charset, ${charset}`);
-  if (classification.accepted) {
-    return { status: 'SENT', content: ack.text, ...flag };
-  }
-  return partnerAnswer({
-    status: 'ERROR',
-    content: ack.text,
-    errorMessage: classification.errorMessage ?? 'Negative acknowledgement',
-    ...flag,
-  });
+function answersMessage(read: AckClassification, sent: SentControlId | undefined): boolean {
+  return (read.accepted || read.refused === true) && !(sent && namesAnother(read.controlId, sent));
 }

@@ -125,11 +125,15 @@ function validation(dest: Record<string, unknown>): Record<string, unknown> {
   return getNestedRecord(inbound, 'responseValidationProperties') ?? {};
 }
 
+function codeLists(dest: Record<string, unknown>): { readonly failures: readonly string[]; readonly successes: readonly string[] } {
+  const of = (key: string, usual: string): string[] => (getString(validation(dest), key) ?? usual).split(',').filter((code) => code !== '');
+  return { failures: [...of('errorACKCode', 'AE,CE'), ...of('rejectedACKCode', 'AR,CR')], successes: of('successfulACKCode', 'AA,CA') };
+}
+
 /** Mirth looks for a failure first, and takes a code of no list as an invalid answer. */
 function delivers(dest: Record<string, unknown>, answer: string): boolean {
-  const of = (key: string, usual: string): string[] => (getString(validation(dest), key) ?? usual).split(',').filter((code) => code !== '');
-  const failures = [...of('errorACKCode', 'AE,CE'), ...of('rejectedACKCode', 'AR,CR')];
-  return !counts(failures, answer) && counts(of('successfulACKCode', 'AA,CA'), answer);
+  const { failures, successes } = codeLists(dest);
+  return !counts(failures, answer) && counts(successes, answer);
 }
 
 /** An acceptance that Mirth counts as a failure. */
@@ -150,8 +154,6 @@ function senderChanges(sender: TcpSender): readonly string[] {
   if (getBoolean(propsNode, 'serverMode', false)) changes.push('waits for the partner to connect in Mirth, and GalvaniGraph would connect to the partner');
   if (ignores && queued) changes.push('ignores the answer in Mirth, and its queue would send a message again until it gets one here');
   if (ignores) return changes;
-  const more = takesMore(sender);
-  if (more !== null && queued) changes.push(`${more} in Mirth, and its queue would send the message again here`);
   const fewer = takesFewer(sender);
   if (fewer.length > 0) changes.push(`does not take the answer ${fewer.join(', ')} as delivered in Mirth, and GalvaniGraph would`);
   return changes;
@@ -168,27 +170,38 @@ export function tcpSenderHold(sender: TcpSender, destination: string): string | 
  */
 function uncheckedAnswer(sender: TcpSender): string | null {
   if (ignoresAnswer(sender)) return null;
-  const again = sender.queued ? 'GalvaniGraph\'s queue sends a message again until' : 'here a message is an ERROR, though the partner got it, unless';
-  if (!validates(sender)) return `takes any answer as delivered in Mirth; ${again} the partner answers AA or CA`;
+  const error = 'here a message is an ERROR, though the partner got it, unless';
+  if (!validates(sender)) {
+    const again = sender.queued ? ', and the queue sends it again after an answer that is no HL7 acknowledgement' : '';
+    return `takes any answer as delivered in Mirth; ${error} the partner answers AA or CA${again}`;
+  }
   const settings = validation(sender.dest);
   const checksId = getBoolean(settings, 'validateMessageControlId', Object.keys(settings).length === 0);
-  return checksId ? null : `takes an answer that names another message as delivered in Mirth; ${again} the answer names the message sent`;
+  return checksId ? null : `takes an answer that names another message as delivered in Mirth; ${error} the answer names the message sent`;
 }
 
 function ignoresAnswer({ propsNode }: TcpSender): boolean {
   return getBoolean(propsNode, 'ignoreResponse', false);
 }
 
-function unqueuedAnswer(sender: TcpSender): string | null {
-  if (sender.queued) return null;
-  if (ignoresAnswer(sender)) return 'ignores the answer in Mirth; GalvaniGraph waits for an acknowledgement, and a message that gets none is an ERROR';
+/** Mirth's queue sends a message again after a code that is in none of its lists. */
+function retriedRefusals(sender: TcpSender): string | null {
+  if (!sender.queued || ignoresAnswer(sender) || !validates(sender)) return null;
+  const { failures } = codeLists(sender.dest);
+  const again = REFUSALS.filter((code) => !counts(failures, code) && !delivers(sender.dest, code));
+  return again.length === 0 ? null : `sends a message again in Mirth after the answers ${again.join(', ')}; here it is an ERROR, unless you turn on Retry Refusals, which sends it again after every refusal`;
+}
+
+/** With a queue, an ignored answer holds the channel (see {@link senderChanges}). */
+function refusedAnswer(sender: TcpSender): string | null {
+  if (ignoresAnswer(sender)) return sender.queued ? null : 'ignores the answer in Mirth; GalvaniGraph waits for an acknowledgement, and a message that gets none is an ERROR';
   const more = takesMore(sender);
   return more === null ? null : `${more} in Mirth; the message is an ERROR here, though the partner got it`;
 }
 
 export function tcpSenderWarnings(sender: TcpSender, destination: string, channelName: string): string[] {
   const { propsNode, queued } = sender;
-  const other = [uncheckedAnswer(sender), unqueuedAnswer(sender), ignoresAnswer(sender) ? null : senderWait(propsNode).warning];
+  const other = [uncheckedAnswer(sender), refusedAnswer(sender), retriedRefusals(sender), ignoresAnswer(sender) ? null : senderWait(propsNode).warning];
   if (queued && !ignoresAnswer(sender) && !getBoolean(propsNode, 'queueOnResponseTimeout', true)) {
     other.push('does not queue a message again in Mirth when it gets no answer in time; GalvaniGraph\'s queue sends it again');
   }

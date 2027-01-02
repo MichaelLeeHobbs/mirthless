@@ -96,13 +96,14 @@ describe('tcpMllpDestinationPropertiesSchema', () => {
       maxConnections: 5,
       responseTimeout: 30_000,
       acquireTimeoutMs: 30_000,
+      retryRefusals: false,
       charset: 'utf-8',
     });
   });
 
   it('accepts every key the connector reads', () => {
     const all = {
-      host: 'lis', port: 6661, maxConnections: 1, responseTimeout: 5000, acquireTimeoutMs: 1000, charset: 'utf16le',
+      host: 'lis', port: 6661, maxConnections: 1, responseTimeout: 5000, acquireTimeoutMs: 1000, retryRefusals: true, charset: 'utf16le',
       frameStart: '0B', frameEnd: '1C0D', template: '${message.encodedData}',
       tls: { cert: CERT, key: KEY, ca: CERT, rejectUnauthorized: false },
     };
@@ -118,6 +119,7 @@ describe('tcpMllpDestinationPropertiesSchema', () => {
     [{ host: 'lis', port: 6661, acquireTimeoutMs: 2_147_483_648 }],
     [{ host: 'lis', port: 6661, tls: { rejectUnauthorized: 'no' } }],
     [{ host: 'lis', port: 6661, remotePort: 6661 }],
+    [{ host: 'lis', port: 6661, retryRefusals: 'yes' }],
   ])('rejects %j', (props) => {
     expect(tcpMllpDestinationPropertiesSchema.safeParse(props).success).toBe(false);
   });

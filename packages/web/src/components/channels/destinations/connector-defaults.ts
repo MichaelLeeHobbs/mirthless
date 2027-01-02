@@ -14,6 +14,7 @@ export const TCP_MLLP_DEST_DEFAULTS: Readonly<Record<string, unknown>> = {
   maxConnections: 5,
   responseTimeout: 30000,
   acquireTimeoutMs: 30000,
+  retryRefusals: false,
   charset: 'utf-8',
 };
 

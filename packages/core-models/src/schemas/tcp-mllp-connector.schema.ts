@@ -70,6 +70,8 @@ export const tcpMllpDestinationObjectSchema = z.strictObject({
   /** Milliseconds to wait for the response. */
   responseTimeout: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
   acquireTimeoutMs: wholeNumberSchema(1, MAX_TIMER_DELAY_MS).default(30_000),
+  /** With a queue: send a message again that the partner refused (CONN-DST-08). */
+  retryRefusals: z.boolean().default(false),
   charset,
   ...framing,
   /** Client TLS; the certificate is optional, but `cert` and `key` come as a pair. */

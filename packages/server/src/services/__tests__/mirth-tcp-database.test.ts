@@ -173,7 +173,7 @@ describe('a TCP Sender', () => {
   const withQueue = (queue: string, options: SenderOptions): string => queue.replace('</destinationConnectorProperties>', `${options.queue ?? ''}</destinationConnectorProperties>`);
 
   it.each(UNVALIDATED)('that %s is warned about, with a queue or without', (_what, properties, options) => {
-    expectWarned(sender(properties, { ...options, queue: withQueue(QUEUE, options) }), 'sends a message again until the partner answers AA or CA');
+    expectWarned(sender(properties, { ...options, queue: withQueue(QUEUE, options) }), 'takes any answer as delivered in Mirth; here a message is an ERROR, though the partner got it, unless the partner answers AA or CA, and the queue sends it again after an answer that is no HL7 acknowledgement');
     expectWarned(sender(properties, { ...options, queue: withQueue(NO_QUEUE, options) }), 'takes any answer as delivered in Mirth; here a message is an ERROR');
   });
 
@@ -184,19 +184,20 @@ describe('a TCP Sender', () => {
       expectWarned(sender({}, { validation: changed }), text);
     });
 
-  it('that lists a refusal nowhere sends it again in Mirth too, so nothing is held', () => {
-    expect(sender({}, { validation: { rejectedACKCode: '' }, queue: QUEUE }).holds).toEqual({});
+  it('CONN-DST-08: that lists a refusal nowhere sends it again in Mirth and not here, which a queued one is warned about', () => {
+    const result = sender({}, { validation: { rejectedACKCode: '' }, queue: QUEUE });
+    expect(result.holds).toEqual({});
+    expectWarned(result, 'sends a message again in Mirth after the answers AR, CR; here it is an ERROR');
+    expect(sender({}, { validation: { rejectedACKCode: '' } })).toMatchObject({ warnings: [], holds: {} });
     expect(sender({}, { validation: { errorACKCode: 'AE, CE' } })).toMatchObject({ warnings: [], holds: {} });
   });
 
-  it.each(LENIENT)('that %s holds the channel when it queues: the message would go out again', (_what, options, text) => {
-    const result = sender({}, { ...options, queue: withQueue(QUEUE, options) });
-    expect(Object.values(result.holds).flat().join(' ')).toContain(text);
-    expect(result.warnings.some((w) => w.includes(`the TCP Sender "Out" ${text}`))).toBe(true);
-  });
-
-  it.each(LENIENT)('that %s is warned about when it does not queue: the message is only an ERROR', (_what, options, text) => {
-    expectWarned(sender({}, { ...options, queue: withQueue(NO_QUEUE, options) }), text);
+  it.each(LENIENT)('CONN-DST-08: that %s is warned about, with a queue or without: the message is only an ERROR', (_what, options, text) => {
+    for (const queue of [QUEUE, NO_QUEUE]) {
+      const result = sender({}, { ...options, queue: withQueue(queue, options) });
+      expectWarned(result, `${text} in Mirth; the message is an ERROR here`);
+      expect(result.holds).toEqual({});
+    }
   });
 
   it('that counts a commit acknowledgement as a failure holds the channel: here it is delivered', () => {
