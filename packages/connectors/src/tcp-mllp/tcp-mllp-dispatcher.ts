@@ -28,7 +28,7 @@ interface Answer {
   readonly read: AckClassification;
 }
 
-/** How many of the messages sent last over a connection a late answer is looked for in. */
+/** How many messages of a connection may have a second answer to come: a partner that only ever answers CA sends none. */
 const REMEMBERED_MESSAGES = 100;
 
 /** Longest wait after a failed connect, so a remote that is down is not hammered. */
@@ -55,8 +55,10 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
   /** Why the last connect failed; null once one succeeds. */
   private connectFailure: string | null = null;
   private outageLogged = false;
-  /** The control ids sent over each connection before the message in hand, oldest first. */
-  private readonly sentBefore = new WeakMap<net.Socket, SentControlId[]>();
+  /** The control ids that each connection answered with CA, which says that the application's answer may still come. Oldest first. */
+  private readonly answeredCa = new WeakMap<net.Socket, readonly SentControlId[]>();
+  /** What reads a connection while no message waits on it. */
+  private readonly idleReaders = new WeakMap<net.Socket, (chunk: Buffer) => void>();
 
   constructor(config: TcpMllpDispatcherConfig, logger?: ConnectorLogger) {
     this.config = config;
@@ -297,48 +299,47 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
     outgoing: OutgoingFrame,
     signal: AbortSignal,
   ): Promise<Answer> {
-    const earlier = this.remember(socket, outgoing.controlId);
+    this.stopReadingIdle(socket);
     return new Promise<Answer>((resolve, reject) => {
       const parser = new MllpParser({ charset: this.config.charset, ...(this.config.framing ? { framing: this.config.framing } : {}) });
       const timeout = this.config.responseTimeout;
+      let leftOut: AckClassification | undefined;
 
-      const timer = setTimeout(() => {
+      const fail = (err: Error): void => {
         cleanup();
-        reject(new Error(`Response timeout after ${String(timeout)}ms`));
-      }, timeout);
-
-      const onAbort = (): void => {
-        cleanup();
-        reject(new Error('Send aborted'));
+        reject(leftOut ? new Error(`${err.message}; an acknowledgement for a message sent earlier was left out (MSA-1=${leftOut.ackCode}, MSA-2=${leftOut.controlId ?? ''})`, { cause: err }) : err);
       };
+
+      const timer = setTimeout(() => { fail(new Error(`Response timeout after ${String(timeout)}ms`)); }, timeout);
+
+      const onAbort = (): void => { fail(new Error('Send aborted')); };
 
       const onData = (chunk: Buffer): void => {
         let msgs: readonly DecodedPayload[];
         try {
           msgs = parser.read(chunk);
         } catch (err) {
-          cleanup();
-          reject(err instanceof Error ? err : new Error(String(err)));
+          fail(err instanceof Error ? err : new Error(String(err)));
           return;
         }
-        const answer = this.answerAmong(msgs, outgoing.controlId, earlier);
-        if (answer) {
-          cleanup();
-          resolve(answer);
+        for (const [i, payload] of msgs.entries()) {
+          const read = classifyAckResponse(payload.text, outgoing.controlId);
+          if (!this.isSecondAnswer(socket, read, outgoing.controlId)) {
+            cleanup();
+            this.rememberCa(socket, read, outgoing.controlId);
+            this.readIdle(socket, parser, msgs.slice(i + 1));
+            resolve({ payload, read });
+            return;
+          }
+          leftOut = read;
         }
       };
 
-      const onError = (err: Error): void => {
-        cleanup();
-        reject(err);
-      };
+      const onError = (err: Error): void => { fail(err); };
 
       // A clean remote FIN before an ACK arrives should fail fast, not wait out the
       // full responseTimeout.
-      const onClose = (): void => {
-        cleanup();
-        reject(new Error('MLLP connection closed before an acknowledgement was received'));
-      };
+      const onClose = (): void => { fail(new Error('MLLP connection closed before an acknowledgement was received')); };
 
       const cleanup = (): void => {
         clearTimeout(timer);
@@ -362,25 +363,56 @@ export class TcpMllpDispatcher implements DestinationConnectorRuntime {
     });
   }
 
-  /** The ids sent before over this connection. */
-  private remember(socket: net.Socket, controlId: SentControlId | undefined): readonly SentControlId[] {
-    const earlier = this.sentBefore.get(socket) ?? [];
-    if (controlId) this.sentBefore.set(socket, [...earlier, controlId].slice(-REMEMBERED_MESSAGES));
-    return earlier;
+  private rememberCa(socket: net.Socket, read: AckClassification, sent: SentControlId | undefined): void {
+    if (!sent || !read.accepted || read.ackCode !== 'CA') return;
+    this.answeredCa.set(socket, [...(this.answeredCa.get(socket) ?? []), sent].slice(-REMEMBERED_MESSAGES));
   }
 
-  /** The first that is not for an earlier message: a partner may answer one twice, with CA and then AA (D-706). */
-  private answerAmong(payloads: readonly DecodedPayload[], sent: SentControlId | undefined, earlier: readonly SentControlId[]): Answer | undefined {
-    for (const payload of payloads) {
-      const read = classifyAckResponse(payload.text, sent);
-      const own = sent !== undefined && namesMessage(read.controlId, sent);
-      if (own || !earlier.some((id) => namesMessage(read.controlId, id))) return { payload, read };
-      this.logger.warn(
-        { ackCode: read.ackCode, hl7ControlId: read.controlId },
-        'Left out an acknowledgement for a message sent earlier over this connection; still waiting for the one for the message sent last',
-      );
-    }
-    return undefined;
+  /**
+   * Whether an answer is the application's, for an earlier message that was answered CA (D-706). Logs it and forgets that message.
+   * Never for a message in hand without a control ID, which takes any answer (D-399).
+   */
+  private isSecondAnswer(socket: net.Socket, read: AckClassification, inHand: SentControlId | undefined): boolean {
+    if (!inHand || namesMessage(read.controlId, inHand)) return false;
+    return this.takeSecondAnswer(socket, read);
+  }
+
+  private takeSecondAnswer(socket: net.Socket, read: AckClassification): boolean {
+    const waiting = this.answeredCa.get(socket) ?? [];
+    const at = waiting.findIndex((id) => namesMessage(read.controlId, id));
+    if (at === -1) return false;
+    this.answeredCa.set(socket, waiting.filter((_, i) => i !== at));
+    this.logger.warn(
+      { ackCode: read.ackCode, hl7ControlId: read.controlId },
+      'Left out a second acknowledgement for a message sent earlier over this connection; that message was answered CA and stays SENT',
+    );
+    return true;
+  }
+
+  /** Until the next send: nobody else would be told what the partner says then. Takes over the parser, which may hold part of a frame. */
+  private readIdle(socket: net.Socket, parser: MllpParser, unread: readonly DecodedPayload[]): void {
+    const report = (payloads: readonly DecodedPayload[]): void => {
+      for (const { text } of payloads) {
+        const read = classifyAckResponse(text);
+        if (this.takeSecondAnswer(socket, read)) continue;
+        this.logger.warn({ ackCode: read.ackCode, hl7ControlId: read.controlId }, 'Left out an answer that came while no message waited for one over this connection');
+      }
+    };
+    const onData = (chunk: Buffer): void => {
+      try {
+        report(parser.read(chunk));
+      } catch (err) {
+        socket.destroy(err instanceof Error ? err : new Error(String(err)));
+      }
+    };
+    this.idleReaders.set(socket, onData);
+    socket.on('data', onData);
+    report(unread);
+  }
+
+  private stopReadingIdle(socket: net.Socket): void {
+    const reader = this.idleReaders.get(socket);
+    if (reader) socket.removeListener('data', reader);
   }
 
   private toResponse({ payload, read }: Answer): ConnectorResponse {

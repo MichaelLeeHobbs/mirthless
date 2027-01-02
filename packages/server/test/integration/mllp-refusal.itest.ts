@@ -11,6 +11,7 @@ describeIntegration('CONN-DST-08: a refusal by a TCP/MLLP partner (real Postgres
   let actor: TestActor;
   let deployment: typeof import('../../src/services/deployment.service.js').DeploymentService;
   let engineMod: typeof import('../../src/engine.js');
+  let alerts: typeof import('../../src/services/alert.service.js').AlertService;
   let partner: Server;
   let channelId: string | null = null;
   const sockets = new Set<Socket>();
@@ -23,6 +24,7 @@ describeIntegration('CONN-DST-08: a refusal by a TCP/MLLP partner (real Postgres
     mods = await loadServerModules();
     actor = await adminActor(mods.pool);
     ({ DeploymentService: deployment } = await import('../../src/services/deployment.service.js'));
+    ({ AlertService: alerts } = await import('../../src/services/alert.service.js'));
     engineMod = await import('../../src/engine.js');
     partner = createServer((socket) => {
       sockets.add(socket);
@@ -125,6 +127,41 @@ describeIntegration('CONN-DST-08: a refusal by a TCP/MLLP partner (real Postgres
 
     await vi.waitFor(async () => { expect(await statusOf(messageId)).toBe('SENT'); }, WAIT);
     expect(received).toEqual(['BAD', 'BAD']);
+  });
+
+  it.each([
+    ['NEVER', 'Destination error in message'],
+    ['ON_FAILURE', 'Destination error in message'],
+    ['ALWAYS', 'gave up on message'],
+  ])('with queue mode %s, a refusal raises the alert of its channel', async (mode, text) => {
+    answer = () => 'AE|BAD';
+    const target = unwrap(await mods.ChannelService.create(createChannelSchema.parse({
+      name: `itest-977-${randomUUID()}`, enabled: true, inboundDataType: 'RAW', outboundDataType: 'RAW',
+      properties: { initialState: 'STARTED' }, sourceConnectorType: 'CHANNEL', sourceConnectorProperties: {}, destinations: [],
+    }), actor)).id;
+    let alertId: string | undefined;
+    try {
+      unwrap(await deployment.deploy(target, actor));
+      const watched = await create(mode);
+      alertId = unwrap(await alerts.create({
+        name: `itest-977-${randomUUID()}`, description: '', enabled: true, channelIds: [watched], subjectTemplate: null, bodyTemplate: '${errorType}: ${errorMessage}',
+        reAlertIntervalMs: null, maxAlerts: null, trigger: { type: 'CHANNEL_ERROR', errorTypes: ['DESTINATION_CONNECTOR'], regex: null },
+        actions: [{ type: 'CHANNEL', channelId: target, recipients: [] }],
+      })).id;
+      unwrap(await deployment.deploy(watched, actor));
+
+      const messageId = await dispatch('BAD');
+
+      const raised = async (): Promise<string[]> => (await mods.pool.query<{ content: string }>(
+        'SELECT content FROM message_content WHERE channel_id = $1 AND meta_data_id = 0 AND content_type = $2', [target, CONTENT_TYPE.RAW])).rows.map((r) => r.content);
+      await expect.poll(raised).toEqual([expect.stringContaining(`${text} ${String(messageId)}`)]);
+      expect(await statusOf(messageId)).toBe('ERROR');
+    } finally {
+      if (alertId !== undefined) unwrap(await alerts.delete(alertId));
+      await deployment.stop(target, actor);
+      await deployment.undeploy(target, actor);
+      await deleteTestChannel(mods, target);
+    }
   });
 
   it('is not sent again after a restart', async () => {

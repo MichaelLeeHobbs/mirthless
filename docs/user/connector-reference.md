@@ -153,7 +153,7 @@ return rawData
 | The answer | The message | With a queue (On Failure or Always) |
 |---|---|---|
 | AE, AR, CE or CR | ERROR, with the code and the text of MSA-3 | Not sent again, and the next message goes out |
-| An acknowledgement whose MSA-2 names a message that was not sent over this connection | ERROR, which says that it is not known whether the partner has the message | The same |
+| An acknowledgement whose MSA-2 names another message | ERROR, which says that it is not known whether the partner has the message | The same |
 | None before `responseTimeout`, or the connection closes first | ERROR | Sent again |
 | One that cannot be read: no HL7 acknowledgement, no MSA-1, or a code that HL7 does not have | ERROR | Sent again |
 
@@ -161,9 +161,9 @@ A refused message would most often be refused again, and everything behind it wo
 
 **Some partners answer AR, CR or AE for "busy, try again later".** For such a partner turn on **Retry Refusals** (`retryRefusals`) and give the destination a queue. The queue then sends again after every refusal, and after an acknowledgement for another message too, which can give the partner that message twice. With a retry count of 0, one message that is refused for good then holds back all that follow it, so set a count.
 
-Look at the partner before you resend a message whose acknowledgement named another one: it may have it. The connection is closed after such an answer, so that the next message does not read one that was still on its way. It is also closed when no answer came in time.
+Look at the partner before you resend a message whose acknowledgement named another one: it may have it. The connection is closed after such an answer, so that the next message does not read one that was still on its way. It is also closed after an answer that cannot be read, and when none came in time, so a partner that always answers something other than an HL7 acknowledgement gets a new connection for each message.
 
-A partner may answer a message twice, with CA when it has it and AA or AE when it has worked on it. The first answer counts. A later one for a message sent before over the same connection (the last 100 are remembered) is left out, with a warning in the log that gives its code and control ID, and the message in hand goes on waiting for its own. So a CA that is followed by an AE reads SENT: have the partner send one answer, the one you want to go by.
+A partner may answer a message twice, with CA when it has it and AA or AE when it has worked on it. The first answer counts, so a CA that is followed by an AE reads SENT: have the partner send one answer, the one you want to go by. The second one is left out, with a warning in the log that gives its code and control ID, whether or not another message waits on that connection by then. One that does goes on waiting for its own answer, and if that does not come, its error says that the other one was left out. This is for one further answer to a message that was answered CA on the same connection, while that is open (the last 100 such messages are remembered). Any other answer that names an earlier message counts as one for another message, when a message waits; when none waits, it is logged. A message without an MSH-10 takes whatever answer comes next, a second one too.
 
 What reads as an accept, so that a partner that took the message is not sent it again:
 
