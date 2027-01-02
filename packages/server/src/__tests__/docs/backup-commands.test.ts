@@ -299,7 +299,38 @@ describe.skipIf(!RUN_DOCKER)('the documented backups, run against Postgres', { t
     expect(run.status).toBe(2);
     expect(run.output).toContain('says nothing about');
     expect(run.output).not.toMatch(/dump OK|NOT OK/);
-    expect(readFileSync(path('bin/docker.calls'), 'utf8')).toBe('run\nrun\nrun\n');
+    expect(readFileSync(path('bin/docker.calls'), 'utf8')).toBe('run\nrm\nrun\nrm\nrun\nrm\n');
+  });
+
+  it('the check gives up on a Docker client that never ends, each time it is asked, and removes its container (#914)', () => {
+    mkdirSync(path('bin'));
+    // The limit is the script's own, and only the wait for it is shorter.
+    writeFileSync(path('bin/timeout'), '#!/bin/sh\necho "$*" >> "$0.calls"\nshift 3\nexec "$TIMEOUT" -k 1 1 "$@"\n', { mode: 0o755 });
+    writeFileSync(path('any.dump'), Buffer.alloc(2_500_000));
+
+    const run = withDocker(
+      `echo "$1 $3" >> "$0.names"; [ "$1" = run ] || exit 0; trap '' TERM; exec tail -f /dev/null`,
+      `TIMEOUT=$(PATH=\${PATH#*:} command -v timeout) && export TIMEOUT && sh docker/check-dump.sh "${backups}/any.dump"`,
+    );
+
+    expect(run.status).toBe(2);
+    expect(run.output).toContain('had not ended after 602 seconds. This says nothing about');
+    expect(run.output).not.toMatch(/dump OK|NOT OK/);
+    const limits = readFileSync(path('bin/timeout.calls'), 'utf8').trim().split('\n').filter((line) => line.includes('docker run'));
+    expect(limits).toEqual(Array.from({ length: 3 }, () => expect.stringMatching(/^-k 10 602 docker run /) as string));
+    const calls = readFileSync(path('bin/docker.names'), 'utf8').trim().split('\n');
+    const names = calls.filter((call) => call.startsWith('run ')).map((call) => call.slice(4));
+    expect(new Set(names).size).toBe(3);
+    expect(calls).toEqual(names.flatMap((name) => [`run ${name}`, `rm ${name}`]));
+  });
+
+  it('the check refuses an empty dump without Docker (#914)', () => {
+    writeFileSync(path('empty.dump'), '');
+
+    const run = withDocker('exit 125', `sh docker/check-dump.sh "${backups}/empty.dump"`);
+
+    expect(run).toEqual({ status: 1, output: `${backups}/empty.dump: NOT OK, pg_restore could not read it\n` });
+    expect(existsSync(path('bin/docker.calls'))).toBe(false);
   });
 
   it('the check sends all of the dump also when pg_restore stops reading, which resets the connection of a client that is still sending', () => {

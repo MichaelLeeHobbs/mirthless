@@ -39,7 +39,7 @@ sh docker/backup.sh /backups
 
 It takes a compressed custom-format dump from the running container, reads it back, and prints `dump OK` with the file's name, `galvanigraph-<UTC time>.dump`. If anything fails it exits non-zero, and leaves no dump unless only the check could not be run.
 
-When Docker fails to run the check three times, nobody knows whether the dump is good. It is then kept as `galvanigraph-<UTC time>.dump.unchecked`, and `backup.sh` exits 2 and prints how to check it: [run the check](#check-a-dump) on that file. If it prints `dump OK`, take `.unchecked` off the name. If it prints `NOT OK`, delete the file and take a new backup.
+When Docker fails to run the check three times, or does not finish it in time, nobody knows whether the dump is good. It is then kept as `galvanigraph-<UTC time>.dump.unchecked`, and `backup.sh` exits 2 and prints how to check it: [run the check](#check-a-dump) on that file. If it prints `dump OK`, take `.unchecked` off the name. If it prints `NOT OK`, delete the file and take a new backup.
 
 A `.partial` file stays only if the script is killed outright or the machine goes down; delete it, it holds PHI. Only the user who ran it can read the dump.
 
@@ -65,7 +65,7 @@ The read-back finds a file that is cut short or garbled, and one without Galvani
 sh docker/check-dump.sh /backups/galvanigraph-20260712-020000.dump
 ```
 
-This reads the dump back as `backup.sh` does and restores nothing. Use it on custom-format dumps (`-F c`). It needs the `postgres:17-alpine` image. If Docker can't run the check, or loses its connection while it runs, the check is tried again, three times in all with 10 seconds between. After that it exits 2, which says nothing about the dump. It says `NOT OK` and exits 1 only when `pg_restore` itself could not read the dump, or the dump lacks GalvaniGraph's tables.
+This reads the dump back as `backup.sh` does and restores nothing. Use it on custom-format dumps (`-F c`). It needs the `postgres:17-alpine` image, and the `timeout` command, which every Linux distribution has (on macOS it comes with GNU coreutils). If Docker can't run the check, loses its connection while it runs, or has not finished in time, the check is tried again, three times in all with 10 seconds between. The dump is read twice, and each time Docker has 10 minutes and a second more for each megabyte of the dump. After that it exits 2, which says nothing about the dump. It says `NOT OK` and exits 1 only when `pg_restore` itself could not read the dump, or the dump lacks GalvaniGraph's tables.
 
 Don't use `pg_restore`'s exit status alone. It reads some damaged files as an empty archive, exits 0, and restores nothing.
 
