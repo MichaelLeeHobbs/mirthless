@@ -1,6 +1,9 @@
 packages:
   - 'packages/*'
 
+# An install fails on a Node version outside `engines.node`. pnpm does not read this from .npmrc any more.
+engineStrict: true
+
 # Dependencies allowed to run install scripts. Everything else is denied.
 allowBuilds:
   esbuild: true

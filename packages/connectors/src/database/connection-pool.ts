@@ -1,6 +1,8 @@
+import { Socket, type LookupFunction } from 'node:net';
 import pg from 'pg';
 import { surviveConnectionLoss, tryCatch, type Result } from '@galvanigraph/core-util';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
+import { withReason } from '../nested-errors.js';
 import { DATABASE_VENDOR } from './database-vendor.js';
 import { POSTGRES_TYPES } from './postgres-values.js';
 import { mayLeaveSomething } from './reads-only.js';
@@ -20,6 +22,8 @@ export interface PoolConfig {
   readonly tls?: boolean;
   /** MySQL only: see `serverKey` in mysql-pool.ts. */
   readonly serverPublicKey?: string;
+  /** Gives the addresses of the host, or refuses it. Without it the system's lookup does. */
+  readonly lookup?: LookupFunction;
 }
 
 const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
@@ -64,6 +68,13 @@ export function toPoolConfig(connection: ConnectorConnection, statementTimeoutMs
 export interface QueryResult {
   readonly rows: readonly Record<string, unknown>[];
   readonly rowCount: number;
+}
+
+/** pg makes its own socket, or calls `connect(port, host)` of one it is given. */
+function socketWith(lookup: LookupFunction): Socket {
+  const socket = new Socket();
+  const connect = socket.connect.bind(socket);
+  return Object.assign(socket, { connect: (port: number, host: string) => connect({ port, host, lookup }) });
 }
 
 /** Throws on error, so a failure rolls back the enclosing transaction. */
@@ -165,6 +176,7 @@ export class ConnectionPool implements DatabasePool {
   async create(config: PoolConfig): Promise<Result<void>> {
     return tryCatch(async () => {
       const timeoutMs = config.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS;
+      const { lookup } = config;
       this.pool = new pg.Pool({
         host: config.host,
         port: config.port,
@@ -176,6 +188,7 @@ export class ConnectionPool implements DatabasePool {
         connectionTimeoutMillis: config.connectionTimeoutMs,
         ssl: config.tls === true ? { rejectUnauthorized: true } : false,
         types: POSTGRES_TYPES,
+        ...(lookup === undefined ? {} : { stream: () => socketWith(lookup) }),
         // Server-side cancel of any statement exceeding the budget, plus a
         // client-side guard in case the socket itself hangs.
         statement_timeout: timeoutMs,
@@ -183,7 +196,7 @@ export class ConnectionPool implements DatabasePool {
       });
       surviveConnectionLoss(this.pool, this.logger, { host: config.host, database: config.database });
 
-      const client = await this.pool.connect();
+      const client = await this.connection();
       client.release();
     });
   }
@@ -214,7 +227,7 @@ export class ConnectionPool implements DatabasePool {
     if (!this.pool) {
       throw new Error('Pool not initialized — call create() first');
     }
-    return this.pool.connect();
+    return this.pool.connect().catch((err: unknown) => { throw withReason(err); });
   }
 
   private async runInTransaction<T>(begin: readonly string[], extended: boolean, fn: (tx: CursorTx) => Promise<T>): Promise<Result<T>> {

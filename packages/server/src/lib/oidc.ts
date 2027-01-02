@@ -8,6 +8,7 @@ import { isReservedAddress, isReservedHostname } from '@galvanigraph/engine';
 import { config } from '../config/index.js';
 import { guardedLookup } from './guarded-lookup.js';
 import logger from './logger.js';
+import { checkBeforeProxy } from './proxy-check.js';
 import { isServiceError, ServiceError } from './service-error.js';
 
 const TIMEOUT_SECONDS = 10;
@@ -92,7 +93,8 @@ const providerFetch: client.CustomFetch = async (address, { method, headers, bod
   const answers: HttpAnswer[] = [];
   const read = (answer: HttpAnswer): { readonly status: 'SENT'; readonly content: string } => { answers.push(answer); return { status: 'SENT', content: '' }; };
   const limit = signal ?? AbortSignal.timeout(TIMEOUT_SECONDS * 1000);
-  const outcome = await exchange(request, { message: {}, logger, signal: limit, maxResponseBytes: MAX_ANSWER_BYTES }, read)
+  const checked = isProduction() ? checkBeforeProxy(url, providerLookup, limit) : Promise.resolve();
+  const outcome = await checked.then(() => exchange(request, { message: {}, logger, signal: limit, maxResponseBytes: MAX_ANSWER_BYTES }, read))
     .catch((err: unknown) => { throw unavailable(url.host, err); });
   const [answer] = answers;
   if (answer === undefined || outcome.errorMessage !== undefined) throw new Error(`The answer of ${url.host} could not be read: ${outcome.errorMessage ?? ''}`);
@@ -169,7 +171,8 @@ export async function issuerNameOf(issuer: string, clientId: string): Promise<st
     return (await discover({ issuer, clientId, clientSecret: 'not sent here' })).serverMetadata().issuer;
   } catch (err) {
     const away = providerFailure(err).unavailable;
-    const why = err instanceof Error ? [err.message, ...nestedErrorMessages(err)].at(-1) ?? '' : '';
+    const reasons = err instanceof Error ? [err.message, ...nestedErrorMessages(err)] : [];
+    const why = reasons.filter((reason, at) => !reasons.slice(0, at).some((earlier) => earlier.includes(reason))).at(-1) ?? '';
     throw new ServiceError(away ? 'UNAVAILABLE' : 'INVALID_INPUT', away
       ? `The sign-in provider ${host} cannot be reached, or does not work, so nothing was saved: ${why}`
       : `${host} does not describe an OpenID Connect provider with this issuer. Check the issuer, letter by letter: ${why}`, undefined, { cause: err });

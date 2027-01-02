@@ -10,6 +10,7 @@ vi.mock('../certificate.service.js', () => ({
 import type { DestinationConnectorType, SourceConnectorType } from '@galvanigraph/core-models';
 import { validateConnectorProperties } from '../connector-validation.service.js';
 import { ServiceError } from '../../lib/service-error.js';
+import { assertHostAllowed } from '../../lib/test-address.js';
 import {
   ConnectionTestService,
   setPoolFactory,
@@ -1088,49 +1089,49 @@ describe('ConnectionTestService', () => {
       '127.0.0.1', '0.0.0.0', '169.254.169.254', '224.0.0.1', '::1', '[::1]', 'fe80::1', '::ffff:127.0.0.1',
       '::ffff:169.254.169.254', 'fd00:ec2::254', '[fd00:ec2::254]', '100.100.100.200',
     ])('blocks the loopback, link-local or reserved IP literal %s', async (host) => {
-      await expect(_testing.assertHostAllowed(host)).rejects.toThrow(/blocked/);
+      await expect(assertHostAllowed(host)).rejects.toThrow(/blocked/);
     });
 
     // pg treats a host starting with "/" as a Unix socket directory, a local server
     // no address check sees.
     it.each(['/var/run/postgresql', '/tmp', 'db/../x'])('refuses %s, which is not a hostname or IP address', async (host) => {
-      await expect(_testing.assertHostAllowed(host)).rejects.toThrow(/not a hostname/);
+      await expect(assertHostAllowed(host)).rejects.toThrow(/not a hostname/);
     });
 
     it.each(['10.0.0.5', '192.168.1.1', '172.16.0.1', '100.64.0.1', '198.18.0.1', 'fd00::1', '[fd00::1]', '::ffff:10.0.0.1'])(
       'allows the private-network IP literal %s', async (host) => {
-        await expect(_testing.assertHostAllowed(host)).resolves.toBeUndefined();
+        await expect(assertHostAllowed(host)).resolves.toBeUndefined();
       },
     );
 
     it.each(['localhost', 'LOCALHOST', 'localhost.', 'db.localhost'])('blocks the loopback name %s', async (host) => {
-      await expect(_testing.assertHostAllowed(host)).rejects.toThrow(/blocked/);
+      await expect(assertHostAllowed(host)).rejects.toThrow(/blocked/);
     });
 
     it.each(['93.184.216.34', '8.8.8.8', '2606:4700::1111'])('allows the public IP literal %s', async (host) => {
-      await expect(_testing.assertHostAllowed(host)).resolves.toBeUndefined();
+      await expect(assertHostAllowed(host)).resolves.toBeUndefined();
     });
 
     it.each(['127.0.0.1', '169.254.169.254', '::ffff:127.0.0.1', 'fe80::1'])(
       'blocks a DNS name that resolves to %s (rebinding defense)', async (address) => {
         mockDnsLookup.mockResolvedValueOnce([{ address, family: address.includes(':') ? 6 : 4 }]);
-        await expect(_testing.assertHostAllowed('evil.example.com')).rejects.toThrow(/resolves to/);
+        await expect(assertHostAllowed('evil.example.com')).rejects.toThrow(/resolves to/);
       },
     );
 
     it.each(['10.1.2.3', '100.64.10.1', 'fd12::1'])('allows a DNS name that resolves to the private address %s', async (address) => {
       mockDnsLookup.mockResolvedValueOnce([{ address, family: address.includes(':') ? 6 : 4 }]);
-      await expect(_testing.assertHostAllowed('lis.hospital.local')).resolves.toBeUndefined();
+      await expect(assertHostAllowed('lis.hospital.local')).resolves.toBeUndefined();
     });
 
     it('allows a DNS name that resolves to a public IP', async () => {
       mockDnsLookup.mockResolvedValueOnce([{ address: '93.184.216.34', family: 4 }]);
-      await expect(_testing.assertHostAllowed('good.example.com')).resolves.toBeUndefined();
+      await expect(assertHostAllowed('good.example.com')).resolves.toBeUndefined();
     });
 
     it('allows an unresolvable host (the connection will fail loudly instead)', async () => {
       mockDnsLookup.mockRejectedValueOnce(new Error('ENOTFOUND'));
-      await expect(_testing.assertHostAllowed('nope.invalid')).resolves.toBeUndefined();
+      await expect(assertHostAllowed('nope.invalid')).resolves.toBeUndefined();
     });
   });
 });
