@@ -160,9 +160,12 @@ export interface MessageStore {
     contentRows: readonly ContentRow[], correlationId?: string, origin?: MessageOrigin,
   ): Promise<Result<{ messageId: number; correlationId: string }>>;
 
-  /** Source status SENT, the sent stat and the processed mark in one round-trip. */
+  /**
+   * The final status of the source, its count and the processed mark: all of them or none, in one round-trip.
+   * Recovery looks at no message that is marked, so a mark without the status would stay so (#947).
+   */
   finalizeMessage?(
-    channelId: string, messageId: number, serverId: string,
+    channelId: string, messageId: number, serverId: string, status: FinalStatus,
   ): Promise<Result<void>>;
 
   /**
@@ -248,10 +251,12 @@ export interface ReceivedMessage {
   readonly correlationId: string;
 }
 
+export type FinalStatus = 'SENT' | 'FILTERED' | 'ERROR';
+
 export interface ProcessedMessage {
   readonly messageId: number;
   readonly correlationId: string;
-  readonly status: 'SENT' | 'FILTERED' | 'ERROR';
+  readonly status: FinalStatus;
   /**
    * Where an ERROR happened. SOURCE: before routing (invalid content, or a
    * preprocessor, source filter or source transformer failed), so nothing was
@@ -313,6 +318,8 @@ export interface PipelineConfig {
   readonly onStoreFailure?: ((failure: StoreFailure) => void) | undefined;
   /** For the log: a message store read failed, and the message was not failed for it. */
   readonly onReadFailure?: ((failure: StoreReadFailure) => void) | undefined;
+  /** For the log: the message had ended, and what the pipeline does after that threw. */
+  readonly onFailureAfterEnd?: ((failure: { readonly channelId: string; readonly messageId: number; readonly error: unknown }) => void) | undefined;
   /** Absent: the first destination that returned a response. */
   readonly responseSource?: ResponseSource | undefined;
   /** Absent: no destination uses any. */
@@ -378,6 +385,9 @@ const SCRIPT_ERROR_TYPE: Readonly<Partial<Record<string, RaisedErrorType>>> = {
   destinationFilter: 'DESTINATION_FILTER',
   destinationTransformer: 'DESTINATION_TRANSFORMER',
 };
+
+/** The count of the source that each final status adds to. */
+export const FINAL_STAT = { SENT: 'sent', FILTERED: 'filtered', ERROR: 'errored' } as const satisfies Record<FinalStatus, string>;
 
 /** What the destinations of a chain share. */
 interface ChainMaps {
@@ -480,7 +490,7 @@ export class MessageProcessor {
     mapState: PipelineMapState,
   ): Promise<Result<ProcessedMessage>> {
     return tryCatch(async () => {
-      const { channelId, serverId, dataType } = this.config;
+      const { channelId, dataType } = this.config;
       const timing = this.config.onTiming;
 
       const stages: StageTiming[] = [];
@@ -494,6 +504,7 @@ export class MessageProcessor {
 
       const { messageId, correlationId } = input.received ?? await this.createMessage(input);
       mark('initialize');
+      let ended: ProcessedMessage | undefined;
 
       // From here the message exists in the store. Whatever goes wrong below must
       // leave it finished with an ERROR status, never sitting in RECEIVED where a
@@ -505,12 +516,13 @@ export class MessageProcessor {
 
       const failSource = async (stage: string, errMsg: string, alertText: string): Promise<ProcessedMessage> => {
         await this.recordSourceError(messageId, errMsg);
+        ended = { messageId, correlationId, status: 'ERROR' as const, errorStage: 'SOURCE' as const, destinationResults: [] };
         mark(stage);
         if (this.config.onError) {
           await this.config.onError({ channelId, errorTypes: [SCRIPT_ERROR_TYPE[stage] ?? 'SOURCE_CONNECTOR'], errorMessage: alertText, timestamp: Date.now() });
         }
         if (timing) timing(messageId, stages.reduce((s, t) => s + t.durationMs, 0), stages);
-        return { messageId, correlationId, status: 'ERROR' as const, errorStage: 'SOURCE' as const, destinationResults: [] };
+        return ended;
       };
       const errorOut = (stage: string, errMsg: string): Promise<ProcessedMessage> =>
         failSource(stage, errMsg, `Script error in ${stage}: ${errMsg}`);
@@ -528,7 +540,7 @@ export class MessageProcessor {
         const gpreResult = await this.rewrite(
           { messageId, metaDataId: 0, script: 'Global preprocessor' }, this.config.scripts.globalPreprocessor, message, input, signal, mapState,
         );
-        if (!gpreResult.ok) return preprocessorFailed('globalPreprocessor', gpreResult.error.message);
+        if (!gpreResult.ok) return await preprocessorFailed('globalPreprocessor', gpreResult.error.message);
         message = { ...message, content: gpreResult.value ?? message.content };
         mark('globalPreprocessor');
       }
@@ -537,13 +549,13 @@ export class MessageProcessor {
         const preResult = await this.rewrite(
           { messageId, metaDataId: 0, script: 'Preprocessor' }, this.config.scripts.preprocessor, message, input, signal, mapState,
         );
-        if (!preResult.ok) return preprocessorFailed('preprocessor', preResult.error.message);
+        if (!preResult.ok) return await preprocessorFailed('preprocessor', preResult.error.message);
         message = { ...message, content: preResult.value ?? message.content };
         mark('preprocessor');
       }
 
       const stillInvalid = invalid === null ? null : this.whyInvalid(message.content);
-      if (stillInvalid !== null) return failSource('parseInbound', stillInvalid, stillInvalid);
+      if (stillInvalid !== null) return await failSource('parseInbound', stillInvalid, stillInvalid);
 
       const destSet = new DestinationSet(this.config.destinations);
       const { outboundTemplate } = this.config;
@@ -553,17 +565,14 @@ export class MessageProcessor {
         const filterResult = await this.runScript(
           { messageId, metaDataId: 0, script: 'Source filter' }, this.config.scripts.sourceFilter, message, input, signal, mapState, sourceWith,
         );
-        if (!filterResult.ok) return errorOut('sourceFilter', filterResult.error.message);
+        if (!filterResult.ok) return await errorOut('sourceFilter', filterResult.error.message);
         mark('sourceFilter');
         if (filterResult.value.returnValue !== true) {
-          await this.saved(messageId, 0, 'the FILTERED status of a message', [
-            this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'FILTERED'),
-            this.store.incrementStats(channelId, 0, serverId, 'filtered'),
-            this.store.markProcessed(channelId, messageId),
-          ]);
+          await this.finish(messageId, 'FILTERED', 'the FILTERED status of a message');
+          ended = { messageId, correlationId, status: 'FILTERED' as const, destinationResults: [] };
           mark('filterFinalize');
           if (timing) timing(messageId, stages.reduce((s, t) => s + t.durationMs, 0), stages);
-          return { messageId, correlationId, status: 'FILTERED' as const, destinationResults: [] } satisfies ProcessedMessage;
+          return ended;
         }
       }
 
@@ -571,7 +580,7 @@ export class MessageProcessor {
         const txResult = await this.rewrite(
           { messageId, metaDataId: 0, script: 'Source transformer' }, this.config.scripts.sourceTransformer, message, input, signal, mapState, sourceWith,
         );
-        if (!txResult.ok) return errorOut('sourceTransformer', txResult.error.message);
+        if (!txResult.ok) return await errorOut('sourceTransformer', txResult.error.message);
         message = { ...(outboundTemplate ?? message), content: txResult.value ?? '' };
         mark('sourceTransformer');
       }
@@ -592,9 +601,9 @@ export class MessageProcessor {
         ...activeDests.map((d) => this.store.createConnectorMessage(channelId, messageId, d.metaDataId, d.name, 'RECEIVED')),
       ]);
       const notPrepared = prepared.find((r) => !r.ok);
-      if (notPrepared && !notPrepared.ok) return unsaved('prepareDestinations', 'what a message is to be sent from', notPrepared.error);
+      if (notPrepared && !notPrepared.ok) return await unsaved('prepareDestinations', 'what a message is to be sent from', notPrepared.error);
       const routed = await this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'TRANSFORMED');
-      if (!routed.ok) return unsaved('storeTransformed', 'the TRANSFORMED status of a message', routed.error);
+      if (!routed.ok) return await unsaved('storeTransformed', 'the TRANSFORMED status of a message', routed.error);
       mark('storeTransformed');
 
       const destResults = await this.routeToDestinations(
@@ -637,22 +646,17 @@ export class MessageProcessor {
       // Never record the source as SENT when a destination or postprocessor
       // failed: that would overcount throughput and hide failures.
       const hasQueued = destResults.some((r) => r.status === 'QUEUED');
-      const finalWhat = 'the final message status';
-      if (hasError) {
-        await this.saved(messageId, 0, finalWhat, [
-          this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'ERROR'),
-          this.store.incrementStats(channelId, 0, serverId, 'errored'),
-          this.store.markProcessed(channelId, messageId),
-        ]);
-      } else if (this.store.finalizeMessage) {
-        await this.saved(messageId, 0, finalWhat, [this.store.finalizeMessage(channelId, messageId, serverId)]);
-      } else {
-        await this.saved(messageId, 0, finalWhat, [
-          this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'SENT'),
-          this.store.incrementStats(channelId, 0, serverId, 'sent'),
-          this.store.markProcessed(channelId, messageId),
-        ]);
-      }
+      const firstResponse = this.pickResponse(destResults, postprocessorResponse);
+      const result: ProcessedMessage = {
+        messageId,
+        correlationId,
+        status: hasError ? 'ERROR' as const : 'SENT' as const,
+        ...(hasError ? { errorStage: 'DESTINATION' as const } : {}),
+        destinationResults: destResults,
+        ...(firstResponse?.response ? { response: firstResponse.response, ...charsetFlag(firstResponse) } : {}),
+      };
+      await this.finish(messageId, result.status, 'the final message status');
+      ended = { ...result, ...(hasQueued ? { queued: true as const } : {}) };
 
       // A queued destination may have delivered while the rest of the pipeline
       // ran. Its consumer then saw the message unfinished and left the
@@ -680,20 +684,13 @@ export class MessageProcessor {
         });
       }
 
-      const firstResponse = this.pickResponse(destResults, postprocessorResponse);
-      const result: ProcessedMessage = {
-        messageId,
-        correlationId,
-        status: hasError ? 'ERROR' as const : 'SENT' as const,
-        ...(hasError ? { errorStage: 'DESTINATION' as const } : {}),
-        destinationResults: destResults,
-        ...(stillQueued ? { queued: true as const } : {}),
-      };
-      if (firstResponse?.response) {
-        return { ...result, response: firstResponse.response, ...charsetFlag(firstResponse) };
-      }
-      return result;
+      return { ...result, ...(stillQueued ? { queued: true as const } : {}) };
       } catch (unexpected) {
+        // Ended and counted: a second end would count it again, and could tell a sender to send what was delivered.
+        if (ended) {
+          this.config.onFailureAfterEnd?.({ channelId, messageId, error: unexpected });
+          return ended;
+        }
         const reason = unexpected instanceof Error ? unexpected.message : String(unexpected);
         await this.failUnexpected(messageId, reason);
         return { messageId, correlationId, status: 'ERROR' as const, errorStage: 'SOURCE' as const, destinationResults: [] };
@@ -766,16 +763,29 @@ export class MessageProcessor {
   }
 
   private async recordSourceError(messageId: number, reason: string): Promise<void> {
-    const { channelId, serverId } = this.config;
+    const { channelId } = this.config;
     // First: a message that is marked processed can be deleted, and what is stored after that outlives it.
     await this.saved(messageId, 0, 'why a message failed', [
       this.store.storeContent(channelId, messageId, 0, CONTENT_TYPE.PROCESSING_ERROR, reason, 'TEXT'),
     ]);
-    await this.saved(messageId, 0, 'the ERROR status of a failed message', [
-      this.store.updateConnectorMessageStatus(channelId, messageId, 0, 'ERROR'),
-      this.store.incrementStats(channelId, 0, serverId, 'errored'),
-      this.store.markProcessed(channelId, messageId),
+    await this.finish(messageId, 'ERROR', 'the ERROR status of a failed message');
+  }
+
+  private finish(messageId: number, status: FinalStatus, what: string): Promise<void> {
+    const { channelId, serverId } = this.config;
+    return this.saved(messageId, 0, what, [
+      this.store.finalizeMessage?.(channelId, messageId, serverId, status) ?? this.finishInSteps(messageId, status),
     ]);
+  }
+
+  /** One after the other, and the mark last: none when the status was not saved. */
+  private async finishInSteps(messageId: number, status: FinalStatus): Promise<Result<void>> {
+    const { channelId, serverId } = this.config;
+    const ended = await this.store.updateConnectorMessageStatus(channelId, messageId, 0, status);
+    if (!ended.ok) return ended;
+    const counted = await this.store.incrementStats(channelId, 0, serverId, FINAL_STAT[status]);
+    const marked = await this.store.markProcessed(channelId, messageId);
+    return counted.ok ? marked : counted;
   }
 
   /** The destinations' connector rows must already exist. */

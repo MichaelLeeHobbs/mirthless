@@ -11,7 +11,7 @@ const initializeMessage = vi.fn();
 const storeContent = vi.fn();
 vi.mock('../message.service.js', () => {
   const done = async (): Promise<object> => ({ ok: true, value: undefined, error: null });
-  return { MessageService: { initializeMessage, storeContent, createConnectorMessage: done, updateConnectorMessageStatus: done, markProcessed: done, incrementStats: done } };
+  return { MessageService: { initializeMessage, storeContent, createConnectorMessage: done, updateConnectorMessageStatus: done, markProcessed: done, finalizeMessage: done, incrementStats: done } };
 });
 vi.mock('../../lib/db.js', () => ({ db: {}, default: {} }));
 vi.mock('../../lib/logger.js', () => ({ default: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), level: 'info' } }));
