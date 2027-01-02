@@ -16,7 +16,7 @@ export { pathProblem } from './field-paths.js';
 export { failWhen, fieldWrite, xmlAssignment, type WriteTarget, type XmlLevel } from './field-writes.js';
 export type { BridgeFunctions, Hl7MessageProxy, BridgeDependencies, HttpFetchOptions, HttpFetchResult, RouteMessageResult } from './bridge-functions.js';
 export { createBridgeFunctions, isRefusedCall, RefusedCallError } from './bridge-functions.js';
-export { isAllowedHost, isBlockedAddress, isBlockedHostname, isReservedAddress, isReservedHostname } from './ssrf.js';
+export { isAllowedHost, isBlockedAddress, isBlockedHostname, isReservedAddress, isReservedHostname, withoutBrackets } from './ssrf.js';
 export type { ScriptTestInput, ScriptTestKind, ScriptTestReaders, ScriptTestResult } from './script-test-run.js';
 export { runScriptTest } from './script-test-run.js';
 export type { IsolatedTestInput, IsolationLimits } from './script-test-isolated.js';

@@ -1286,7 +1286,7 @@ describe('EmailReceiver with post-action DELETE (#413)', () => {
     expect(client.mark).toHaveBeenCalledExactlyOnceWith(6, ERROR_KEYWORD);
   });
 
-  it('marks an email read, and does not delete it, when it is not valid UTF-8', async () => {
+  it('deletes an email that is not valid UTF-8 as any other, and logs no error', async () => {
     const client = makeMockClient();
     vi.mocked(client.fetchUnread)
       .mockResolvedValueOnce(listing([makeMessage({ uid: 7, source: Buffer.from('M\xfcller', 'latin1') })]))
@@ -1295,9 +1295,9 @@ describe('EmailReceiver with post-action DELETE (#413)', () => {
 
     await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(client.deleteMessage).not.toHaveBeenCalled();
-    expect(client.markRead).toHaveBeenCalledExactlyOnceWith(7);
-    expect(errors.map((e) => e.msg)).toEqual([expect.stringContaining('marked read, not deleted')]);
+    expect(client.deleteMessage).toHaveBeenCalledExactlyOnceWith(7);
+    expect(client.markRead).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
   });
 });
 
@@ -1436,16 +1436,16 @@ describe('EmailReceiver and what a poll lists (#413)', () => {
     expect(log.warnings).toHaveLength(1);
   });
 
-  it('marks an email read that is not valid UTF-8, and does not delete it, also when it tries again without downloading it', async () => {
+  it('deletes an email that is not valid UTF-8 when it tries again without downloading it', async () => {
     const client = makeMockClient([makeMessage({ uid: 1, source: Buffer.from([0x4d, 0xfc]) })]);
-    vi.mocked(client.markRead).mockRejectedValueOnce(new ImapRefusal('refused'));
+    vi.mocked(client.deleteMessage).mockRejectedValueOnce(new ImapRefusal('refused'));
     await startWith(client, { postAction: EMAIL_POST_ACTION.DELETE });
 
     await vi.advanceTimersByTimeAsync(10_000);
 
     expect(client.read).toHaveBeenCalledExactlyOnceWith(1);
-    expect(vi.mocked(client.markRead).mock.calls).toEqual([[1], [1]]);
-    expect(client.deleteMessage).not.toHaveBeenCalled();
+    expect(vi.mocked(client.deleteMessage).mock.calls).toEqual([[1], [1]]);
+    expect(client.markRead).not.toHaveBeenCalled();
   });
 
   it('downloads no email that it only marks or leaves (#484)', async () => {
@@ -1528,6 +1528,19 @@ describe('EmailReceiver and what a poll lists (#413)', () => {
 
     expect(dispatched).toEqual([]);
     expect(client.markRead).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('neither dispatches nor deletes an email that another channel dispatched after the listing', async () => {
+    const client = makeMockClient([makeMessage({ uid: 1 })]);
+    client.read.mockResolvedValue(makeMessage({ uid: 1, dispatched: true }));
+    const { dispatched, log } = await startWith(client, { postAction: EMAIL_POST_ACTION.DELETE });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(dispatched).toEqual([]);
+    expect(client.deleteMessage).not.toHaveBeenCalled();
+    expect(client.markRead).not.toHaveBeenCalled();
+    expect(log.warnings.map((w) => w.msg)).toEqual([expect.stringContaining('Emails not deleted')]);
   });
 
   it('leaves another channel\'s dispatched email alone when its own subject filter leaves it out', async () => {

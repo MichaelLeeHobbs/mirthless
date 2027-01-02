@@ -3,6 +3,7 @@
 // Every failure exits non-zero so the container stops before the server boots un-migrated or as the wrong role.
 // The image copies this file to packages/server/ so drizzle-orm and pg resolve from its node_modules.
 
+import './dist/lib/check-node.js';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
