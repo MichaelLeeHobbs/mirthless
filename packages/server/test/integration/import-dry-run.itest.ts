@@ -5,7 +5,7 @@ import type { Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createChannelSchema, type ChannelExport, type ChannelExportEntry, type ImportResult } from '@galvanigraph/core-models';
 import {
-  apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, unwrap, userWithRole,
+  apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestGroup, listen, loadServerModules, trackRecords, unwrap, userWithRole,
   type ServerModules, type TestUser,
 } from './_setup.js';
 import { changedTar } from '../tar-files.js';
@@ -17,6 +17,7 @@ interface Answer {
 
 describeIntegration('a dry run of an import (real Postgres)', () => {
   let mods: ServerModules;
+  let recorded: () => Promise<void>;
   let server: Server;
   let base: string;
   let admin: TestUser;
@@ -29,6 +30,7 @@ describeIntegration('a dry run of an import (real Postgres)', () => {
 
   /** Every row of every table, as one hash for each table. */
   async function database(): Promise<Readonly<Record<string, string>>> {
+    await recorded();
     const { rows } = await mods.pool.query<{ name: string }>(`SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1`);
     const hashes: Record<string, string> = {};
     for (const { name } of rows) {
@@ -63,6 +65,7 @@ describeIntegration('a dry run of an import (real Postgres)', () => {
   beforeAll(async () => {
     process.env['API_RATE_LIMIT_MAX'] = '1000000';
     mods = await loadServerModules();
+    recorded = await trackRecords();
     admin = await userWithRole(mods.pool, 'admin', null);
     lab = await insertTestGroup(mods.pool);
     labDeveloper = await userWithRole(mods.pool, 'channel-developer', [lab]);
@@ -138,12 +141,13 @@ describeIntegration('a dry run of an import (real Postgres)', () => {
     ['SKIP', { created: 0, updated: 0, skipped: 1 }, 0],
     ['CREATE_NEW', { created: 1, updated: 0, skipped: 0 }, 1],
   ])('says what an import with %s does with a channel that is here', async (collisionMode, counts, changes) => {
+    const file = [withDestination(await exported(channel), { query: 'SELECT 5' })];
     const before = await database();
-    const { data } = await send(admin, [withDestination(await exported(channel), { query: 'SELECT 5' })], { collisionMode, dryRun: true });
+    const { data } = await send(admin, file, { collisionMode, dryRun: true });
     expect(data).toMatchObject({ ...counts, errors: [] });
     expect(data.preview!.changes).toHaveLength(changes);
     expect(data.preview!.changes.map((c) => c.id)).not.toContain(channel);
-    expect((await database())['public.channels']).toBe(before['public.channels']);
+    expect(await database()).toEqual(before);
   });
 
   it('says that a credential would change, which the files do not show', async () => {
