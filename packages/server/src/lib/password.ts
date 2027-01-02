@@ -3,7 +3,8 @@
 
 import { createHmac } from 'node:crypto';
 import bcrypt from 'bcrypt';
-import { createSlots } from '@galvanigraph/core-util';
+import { createSlots, loneSurrogate } from '@galvanigraph/core-util';
+import { ServiceError } from './service-error.js';
 
 export const PASSWORD_HASH_COST = 12;
 
@@ -29,22 +30,23 @@ function digest(password: string): string {
   return createHmac('sha384', 'galvanigraph-password').update(password, 'utf8').digest('base64');
 }
 
+const readToItsEnd = (password: string): boolean => Buffer.byteLength(password, 'utf8') < BCRYPT_MAX_BYTES;
+
 /**
  * A password bcrypt would not read to its end is hashed by its digest, so that
  * every character counts. Any other stays plain bcrypt, which an earlier version
- * of the server can read after a downgrade.
+ * of the server can read after a downgrade. Half of a surrogate pair is refused:
+ * in UTF-8 each of them is the same U+FFFD.
  */
-export function hashPassword(password: string): Promise<string> {
-  if (Buffer.byteLength(password, 'utf8') < BCRYPT_MAX_BYTES) return withHashSlot(() => bcrypt.hash(password, PASSWORD_HASH_COST));
+export async function hashPassword(password: string): Promise<string> {
+  if (loneSurrogate(password) !== null) throw new ServiceError('INVALID_INPUT', 'The password has half of a character in it, such as a part of an emoji. Enter it again');
+  if (readToItsEnd(password)) return withHashSlot(() => bcrypt.hash(password, PASSWORD_HASH_COST));
   return withHashSlot(async () => DIGEST_PREFIX + (await bcrypt.hash(digest(password), PASSWORD_HASH_COST)));
 }
 
-/**
- * A hash without the prefix may be of a longer password, stored before there was
- * one. It is not replaced after a match: the characters bcrypt did not read could
- * be mistyped, and would then lock the person out.
- */
-export function verifyPassword(password: string, hash: string): Promise<boolean> {
-  if (!hash.startsWith(DIGEST_PREFIX)) return withHashSlot(() => bcrypt.compare(password, hash));
-  return withHashSlot(() => bcrypt.compare(digest(password), hash.slice(DIGEST_PREFIX.length)));
+/** What `hashPassword` would not store this way never matches, after the same work as any other wrong password. */
+export async function verifyPassword(password: string, hash: string): Promise<boolean> {
+  const digested = hash.startsWith(DIGEST_PREFIX);
+  const matches = await withHashSlot(() => (digested ? bcrypt.compare(digest(password), hash.slice(DIGEST_PREFIX.length)) : bcrypt.compare(password, hash)));
+  return matches && digested !== readToItsEnd(password) && loneSurrogate(password) === null;
 }

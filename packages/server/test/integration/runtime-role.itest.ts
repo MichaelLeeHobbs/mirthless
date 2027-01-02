@@ -224,6 +224,10 @@ describeIntegration('Runtime database role (real Postgres)', () => {
     await probe.end();
   });
 
+  it('takes the next mark for a sign-in (D-704)', async () => {
+    expect((await runtime.query("SELECT nextval('sign_in_marks') AS mark")).rowCount).toBe(1);
+  });
+
   it('creates a channel\'s message partitions and stores, reads and deletes a message', async () => {
     const channelId = await newChannel(runtime);
     await runtime.query('SELECT create_channel_partitions($1::uuid)', [channelId]);

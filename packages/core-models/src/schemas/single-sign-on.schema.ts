@@ -61,6 +61,8 @@ export const SINGLE_SIGN_ON_REFUSAL = {
   UNKNOWN: 'unknown',
   /** Verified, but may not sign in here: a disabled account, or an email address of another domain. */
   REFUSED: 'refused',
+  /** Verified, but the sessions of the account were ended after this sign-in began: with a new one they get in. */
+  ENDED: 'ended',
   UNAVAILABLE: 'unavailable',
 } as const;
 

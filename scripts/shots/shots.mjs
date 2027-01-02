@@ -46,6 +46,7 @@ const PAGES = {
   login: '/login',
   'login-unknown': '/login?sso=unknown',
   'login-refused': '/login?sso=failed',
+  'login-ended': '/login?sso=ended',
   dashboard: '/',
   // GET /channel-groups/memberships fails: nothing offers to change a group (#459).
   'dashboard-groups-failed': { url: '/', fail: '/channel-groups/memberships' },

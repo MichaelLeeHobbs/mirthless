@@ -5,10 +5,11 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import {
-  apiCall, closeServer, describeIntegration, issueKey, listen, loadServerModules, userWithRole,
-  type ApiAnswer, type ServerModules, type TestUser,
+  apiCall, closeServer, describeIntegration, issueKey, listen, loadServerModules, renewalStatus, signInByPassword, userWithRole,
+  type ApiAnswer, type PasswordSession, type ServerModules, type TestUser,
 } from './_setup.js';
 
+const OLD_PASSWORD = 'Itest-password-1!';
 const NEW_PASSWORD = 'Itest-password-2!';
 
 const FORMS = [
@@ -37,7 +38,7 @@ describeIntegration('your own account (real Postgres)', () => {
     return made;
   }
 
-  const call = (who: TestUser, method: string, path: string, body?: unknown): Promise<ApiAnswer<unknown>> => apiCall(base, who.token, method, path, body);
+  const call = (who: Pick<TestUser, 'token'>, method: string, path: string, body?: unknown): Promise<ApiAnswer<unknown>> => apiCall(base, who.token, method, path, body);
 
   async function account(id: string): Promise<Account> {
     const { rows } = await mods.pool.query<Account>(
@@ -184,6 +185,39 @@ describeIntegration('your own account (real Postgres)', () => {
       );
       return rows.map((r) => r.attributes.targetUserId);
     }).toEqual([target.id]);
+  });
+
+  it('AUTH-CUT-12: ends every other session of someone who changes their password, and keeps the one they did it in', async () => {
+    const who = await admin();
+    const here = await signInByPassword(mods.pool, base, who.id, OLD_PASSWORD);
+    const there = await signInByPassword(mods.pool, base, who.id, OLD_PASSWORD);
+    const statuses = async (session: PasswordSession): Promise<unknown> => ({ request: (await call(session, 'GET', '/users')).status, renewal: await renewalStatus(base, session) });
+
+    expect((await call(here, 'POST', '/users/me/password', { currentPassword: OLD_PASSWORD, newPassword: NEW_PASSWORD })).json.error).toBeUndefined();
+
+    expect(await statuses(here)).toEqual({ request: 200, renewal: 200 });
+    expect(await statuses(there)).toEqual({ request: 401, renewal: 401 });
+    expect((await call(who, 'GET', '/users')).status).toBe(401);
+  });
+
+  it('AUTH-USR-04: refuses a password with half of a character pair wherever one is set, and says why', async () => {
+    const who = await admin();
+    const target = await admin();
+    await signInByPassword(mods.pool, base, who.id, OLD_PASSWORD);
+    const broken = 'Broken-horse-4\uD83D';
+    const name = `itest-user-${randomUUID().slice(0, 8)}`;
+    const before = [await account(who.id), await account(target.id)];
+
+    for (const answer of [
+      await call(who, 'POST', `/users/${target.id}/password`, { newPassword: broken }),
+      await call(who, 'POST', '/users/me/password', { currentPassword: OLD_PASSWORD, newPassword: broken }),
+      await call(who, 'POST', '/users', { username: name, email: `${name}@example.test`, role: 'viewer', password: broken }),
+    ]) {
+      expect(answer.status).toBe(400);
+      expect(answer.json.error).toMatchObject({ code: 'INVALID_INPUT', message: expect.stringContaining('half of a character') as unknown });
+    }
+    expect([await account(who.id), await account(target.id)]).toEqual(before);
+    expect((await mods.pool.query('SELECT 1 FROM users WHERE username = $1', [name])).rows).toEqual([]);
   });
 
   it('answers 404 for a user that does not exist', async () => {

@@ -6,7 +6,7 @@ import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import pkg from 'dcmjs-dimse';
-import type { DispatchResult, MessageDispatcher } from '../../base.js';
+import type { DispatchResult, MessageDispatcher, RawMessage } from '../../base.js';
 import type { Result } from '@galvanigraph/core-util';
 import { DicomReceiver } from '../dicom-receiver.js';
 import { freePort } from '../../__fixtures__/free-port.js';
@@ -32,11 +32,7 @@ let listener: DicomReceiver;
 let sockets: net.Socket[];
 let dispatch: MessageDispatcher;
 
-beforeEach(async () => {
-  dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dicom-limits-')));
-  port = await freePort();
-  sockets = [];
-  dispatch = async () => PROCESSED;
+async function listen(dispatchMode: 'PER_FILE' | 'PER_ASSOCIATION'): Promise<void> {
   listener = new DicomReceiver({
     port,
     storageDir: dir,
@@ -44,7 +40,7 @@ beforeEach(async () => {
     // Longer than a test may take, so that no connection here is ended by it.
     connectionTimeoutMs: 120_000,
     maxInstanceBytes: MAX_INSTANCE_BYTES,
-    dispatchMode: 'PER_FILE',
+    dispatchMode,
     postAction: 'NONE',
     moveToDirectory: '',
     channelId: LISTENER_CHANNEL,
@@ -53,6 +49,14 @@ beforeEach(async () => {
   listener.setDispatcher((raw) => dispatch(raw));
   const started = await listener.onStart();
   if (!started.ok) throw started.error;
+}
+
+beforeEach(async () => {
+  dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dicom-limits-')));
+  port = await freePort();
+  sockets = [];
+  dispatch = async () => PROCESSED;
+  await listen('PER_FILE');
 });
 
 afterEach(async () => {
@@ -125,6 +129,23 @@ describe('an instance over maxInstanceBytes', () => {
 
     expect(statuses).toEqual([Status.Success, OUT_OF_RESOURCES, Status.Success]);
     expect(await stored()).toEqual(['1.2.1.dcm', '1.2.3.dcm']);
+  });
+
+  it.each(['PER_FILE', 'PER_ASSOCIATION'] as const)('CONN-DCM-10: leaves no file and no message, by itself or in the message of its association (%s)', async (mode) => {
+    await listener.onStop();
+    await listen(mode);
+    const seen: RawMessage[] = [];
+    dispatch = async (raw) => { seen.push(raw); return PROCESSED; };
+    const filesLeft = async (): Promise<string[]> => (await fs.readdir(dir, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => imageName(entry.name));
+
+    expect(await store({ instance: '1.2.2', size: MAX_INSTANCE_BYTES + 2 })).toEqual([OUT_OF_RESOURCES]);
+    expect(await filesLeft()).toEqual([]);
+    expect(await store({ instance: '1.2.3', size: 1_000 }, { instance: '1.2.4', size: MAX_INSTANCE_BYTES + 2 })).toEqual([Status.Success, OUT_OF_RESOURCES]);
+
+    await expect.poll(() => seen.length).toBeGreaterThan(0);
+    await expect.poll(filesLeft).toEqual(['1.2.3.dcm']);
+    await listener.onStop();
+    expect(seen.map((raw) => raw.content.match(/1\.2\.\d_/g))).toEqual([['1.2.3_']]);
   });
 });
 

@@ -51,7 +51,8 @@ describe('AuthService.login audit', () => {
   it('records a login attempt for an unknown username', async () => {
     selectResult = [];
     const result = await AuthService.login('alice', 'pw', META);
-    expect(result.ok).toBe(false);
+    // The code that gets the one answer of every failed sign-in (AUTH-LOG-09).
+    expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_CREDENTIALS' } });
     expectFailureAudit(null, 'unknown_user');
   });
 
