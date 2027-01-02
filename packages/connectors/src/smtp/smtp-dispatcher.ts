@@ -4,6 +4,7 @@ import { attemptSend, RefusedError, UnsendableError, variableNames, type Destina
 import { createRequire } from 'node:module';
 import { substituteTemplate, templateVariables } from '../message-template.js';
 import { withTimeoutSignal } from '../timeout.js';
+import { RecipientLog, type RecipientReplies } from './recipient-replies.js';
 import { readRecipients, readSender, type Recipients } from './recipients.js';
 
 // The package is ESM, so a bare `require` is undefined at runtime (vitest
@@ -109,9 +110,12 @@ const LOGIN_REQUIRED = 530;
 /** The mail server's answer that it does not take this message, or null for any other failure. */
 export function refusedMail(err: unknown): RefusedError | null {
   if (!(err instanceof Error) || !('responseCode' in err) || !('command' in err)) return null;
-  const { responseCode, command } = err;
+  const { responseCode, command, response }: SendFailure = err;
   if (typeof responseCode !== 'number' || responseCode < FIRST_PERMANENT_REPLY || responseCode === LOGIN_REQUIRED || !MESSAGE_COMMANDS.includes(command)) return null;
-  return new RefusedError(err.message, { cause: err });
+  const what = command === 'DATA' ? 'email' : 'sender';
+  return new RefusedError(`The mail server refused the ${what} (${String(responseCode)}); the response has its answer`, {
+    cause: err, answer: typeof response === 'string' ? response : '',
+  });
 }
 
 /** Who of so many recipients got nothing, and why. */
@@ -123,6 +127,31 @@ function leftOut(rejected: number, unread: number, total: number): string {
 
 function unreadPart(unread: readonly string[]): string {
   return unread.length > 0 ? `, unread=${unread.join(', ')}` : '';
+}
+
+/** The error of a send as {@link createNodemailerTransport} rejects with it. */
+interface SendFailure extends Error {
+  readonly command?: unknown;
+  readonly responseCode?: unknown;
+  readonly response?: unknown;
+  readonly recipientReplies?: RecipientReplies;
+}
+
+/**
+ * The server refused some recipients and then the email itself, so nobody got it; null for any other failure. Its reply
+ * can quote an address, so the error has only the code. It is no more final than the refusal of an email alone.
+ */
+function refusedAfterRecipients(err: unknown, unread: readonly string[]): ConnectorResponse | null {
+  if (!(err instanceof Error)) return null;
+  const { command, responseCode, response, recipientReplies: replies }: SendFailure = err;
+  if (command !== 'DATA' || typeof responseCode !== 'number' || replies === undefined) return null;
+  if (replies.refused.length + unread.length === 0) return null;
+  return {
+    status: 'ERROR',
+    content: `accepted=, rejected=${replies.refused.join(', ')}${unreadPart(unread)}, reply=${String(response)}`,
+    errorMessage: `${leftOut(replies.refused.length, unread.length, replies.asked + unread.length)}. `
+      + `The server then refused the email itself (${String(responseCode)}), so nobody got it; the response names each`,
+  };
 }
 
 /**
@@ -233,7 +262,7 @@ export class SmtpDispatcher implements DestinationConnectorRuntime {
           transport.sendMail(mailOptions), SEND_TIMEOUT_MS, 'SMTP sendMail', signal,
         ).catch((err: unknown) => {
           if (isRefusedUnsent(err)) throw new UnsendableError('No email can be sent from the sender, or to any recipient, as the address is written, so nothing was sent');
-          const refused = allRefused(err, unread);
+          const refused = allRefused(err, unread) ?? refusedAfterRecipients(err, unread);
           if (refused === null) throw refusedMail(err) ?? err;
           return refused;
         });
@@ -306,11 +335,15 @@ export function buildNodemailerOptions(config: SmtpTransportConfig): Record<stri
   };
 }
 
+/** For one email: what it knows of the recipients is of all it sent. */
 export function createNodemailerTransport(config: SmtpTransportConfig): SmtpTransport {
   const nodemailer = require('nodemailer') as { createTransport: (opts: Record<string, unknown>) => { sendMail: (opts: SmtpMailOptions) => Promise<SmtpSendResult>; close: () => void } };
-  const transporter = nodemailer.createTransport(buildNodemailerOptions(config));
+  const log = new RecipientLog();
+  const transporter = nodemailer.createTransport({ ...buildNodemailerOptions(config), logger: log, transactionLog: true });
   return {
-    sendMail: async (options) => transporter.sendMail(options),
+    sendMail: (options) => transporter.sendMail(options).catch((err: unknown) => {
+      throw err instanceof Error ? Object.assign(err, { recipientReplies: log.replies() }) : err;
+    }),
     close: () => transporter.close(),
   };
 }

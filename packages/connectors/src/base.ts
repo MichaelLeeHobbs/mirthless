@@ -99,6 +99,15 @@ export type SourceFatalHandler = (error: Error) => void;
  */
 export type SourceHealthHandler = (failure: Error | null) => void;
 
+/**
+ * Told of each poll that worked: what the source had to leave out because it is no message, or null. Apart from
+ * the health, so that neither hides the other (D-707).
+ */
+export type SourceLeftOutHandler = (leftOut: Error | null) => void;
+
+/** Called each time messages are gone for good, also while the source stops or no longer runs (D-707). */
+export type SourceLossHandler = (loss: Error) => void;
+
 export const INPUT_STATE = {
   /** Every message with the id has ended, and each destination that failed has delivered since. */
   DONE: 'DONE',
@@ -117,6 +126,10 @@ export interface SourceConnectorRuntime extends ConnectorLifecycle {
   setDispatcher(dispatcher: MessageDispatcher): void;
   /** Only sources that poll, or that connect to their partner, have it. */
   setHealthHandler?(handler: SourceHealthHandler): void;
+  /** Only sources whose input can hold what is no message have it. */
+  setLeftOutHandler?(handler: SourceLeftOutHandler): void;
+  /** Only sources that may hold the one copy of a message have it. */
+  setLossHandler?(handler: SourceLossHandler): void;
   /** Only sources that can stop themselves have it. */
   setFatalHandler?(handler: SourceFatalHandler): void;
   /** Only sources whose messages name an input that they remove have it. */
@@ -155,16 +168,23 @@ export function isUnsendable(err: unknown): err is Error & { readonly isUnsendab
 export class RefusedError extends Error {
   /** As `isUnsendable`. */
   readonly isRefused = true;
+  /** The partner's own text, which may quote the message or an address, so it goes into the response and not into the error. */
+  readonly answer: string;
+
+  constructor(message: string, { answer = '', ...options }: ErrorOptions & { readonly answer?: string } = {}) {
+    super(message, options);
+    this.answer = answer;
+  }
 }
 
-export function isRefused(err: unknown): err is Error & { readonly isRefused: true } {
+export function isRefused(err: unknown): err is RefusedError {
   return err instanceof Error && 'isRefused' in err && err.isRefused === true;
 }
 
 /** `tryCatch` for a send: an {@link UnsendableError} is an ERROR that no queue retries, a {@link RefusedError} the partner's answer. */
 export function attemptSend(send: () => Promise<ConnectorResponse>): Promise<Result<ConnectorResponse>> {
   return tryCatch(() => send().catch((err: unknown) => {
-    if (isRefused(err)) return partnerAnswer({ status: 'ERROR', content: '', errorMessage: err.message });
+    if (isRefused(err)) return partnerAnswer({ status: 'ERROR', content: err.answer, errorMessage: err.message });
     if (!isUnsendable(err)) throw err;
     return { status: 'ERROR' as const, content: '', errorMessage: err.message, final: true as const };
   }));

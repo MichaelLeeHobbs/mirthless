@@ -9,7 +9,7 @@ import { UNIT_WAIT } from '../../../../test-limits.js';
 const calls = vi.hoisted((): string[] => []);
 const send = vi.hoisted(() => vi.fn());
 type Dispatcher = (raw: { readonly content: string; readonly sourceMap: Record<string, unknown> }) => Promise<unknown>;
-const received = vi.hoisted(() => ({ dispatch: undefined as Dispatcher | undefined }));
+const received = vi.hoisted(() => ({ dispatch: undefined as Dispatcher | undefined, lossHandler: {} as Record<string, unknown> }));
 
 vi.mock('@galvanigraph/connectors', () => {
   const done = { ok: true, value: undefined, error: null };
@@ -18,7 +18,7 @@ vi.mock('@galvanigraph/connectors', () => {
     isHandedOn: () => false,
     withHopsOf: (_sourceMap: unknown, work: () => unknown) => work(),
     withCorrelationId: (_id: unknown, work: () => unknown) => work(),
-    createSourceConnector: () => ({ ...lifecycle(), setDispatcher: (dispatch: Dispatcher) => { received.dispatch = dispatch; } }),
+    createSourceConnector: () => ({ ...lifecycle(), ...received.lossHandler, setDispatcher: (dispatch: Dispatcher) => { received.dispatch = dispatch; } }),
     createDestinationConnector: () => ({ ...lifecycle(), variablesUsed: () => [], send }),
     DISPATCH_STATUS: { PROCESSED: 'PROCESSED', FILTERED: 'FILTERED', ERROR: 'ERROR' },
   };
@@ -94,8 +94,26 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  received.lossHandler = {};
   await engine.undeploy(CHANNEL_ID);
   await engine.dispose();
+});
+
+describe('a message that holds half a character (#978)', () => {
+  it.each([
+    ['one alert, by the engine, when its source does not report what it loses', {}, 1],
+    ['none by the engine when its source reports the loss itself', { setLossHandler: () => undefined }, 0],
+  ])('is not taken, with %s', async (_what, lossHandler, raised) => {
+    received.lossHandler = lossHandler;
+    await started();
+
+    const answer = await received.dispatch!({ content: 'a\uD83D', sourceMap: {} });
+    await new Promise((resolve) => { setImmediate(resolve); });
+
+    expect(answer).toMatchObject({ ok: false });
+    expect(ms.receiveMessages).not.toHaveBeenCalled();
+    expect(alerts().filter((text) => text.includes('A message was not taken'))).toHaveLength(raised);
+  });
 });
 
 describe('a message that a crash left routed', () => {

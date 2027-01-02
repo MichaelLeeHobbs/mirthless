@@ -69,6 +69,7 @@ import {
   withHopsOf,
   type ConnectorMessage,
   type SourceConnectorRuntime,
+  type SourceHealthHandler,
   type DestinationConnectorRuntime,
 } from '@galvanigraph/connectors';
 import { EVENT_NAME, isQueueCheckSeconds, MESSAGE_STORAGE_MODE, QUEUE_CHECK_SECONDS, QUEUE_CHECK_SETTING, CONTENT_TYPE, RESPONSE_MODE, SOCKET_EVENT, type ContentType, type MessageStorageMode, withScriptLogRun } from '@galvanigraph/core-models';
@@ -864,7 +865,11 @@ export class EngineManager {
     // The runtime identifies this deployment (and its source): a report that
     // arrives after an undeploy and redeploy must not stop the new one.
     source.setFatalHandler?.((error) => { void this.stopAfterSourceFailure({ channelId: channel.id, runtime, error, raiseAlert }); });
-    alertOnOutages(source, { channelId: channel.id, runtime, raiseAlert });
+    source.setHealthHandler?.(outageAlert('The source reports a failure, and goes on trying', { channelId: channel.id, runtime, raiseAlert }));
+    source.setLeftOutHandler?.(outageAlert('The source works, but left something out', { channelId: channel.id, runtime, raiseAlert }));
+    source.setLossHandler?.((loss) => {
+      void raiseAlert({ channelId: channel.id, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `The source lost messages: ${loss.message}`, timestamp: Date.now() });
+    });
     source.setInputLookup?.((correlationIds) => inputStates(channel.id, correlationIds));
 
     const configMapRecord: Record<string, unknown> = {};
@@ -1049,8 +1054,8 @@ export class EngineManager {
       const half = parts.map((part) => loneSurrogate(part)).find((found) => found !== null);
       if (half) {
         const errorMessage = `A message was not taken: it holds ${halfCharacter(half)}`;
-        // Not every source offers it again. A batch that is not taken has its own alert.
-        if (!batched) await raiseAlert({ channelId: channel.id, errorTypes: ['SOURCE_CONNECTOR'], errorMessage, timestamp: Date.now() });
+        // Not every source offers it again. A batch that is not taken has its own alert, and a source that reports what it loses raises one.
+        if (!batched && source.setLossHandler === undefined) await raiseAlert({ channelId: channel.id, errorTypes: ['SOURCE_CONNECTOR'], errorMessage, timestamp: Date.now() });
         return notTaken(new Error(errorMessage));
       }
       const correlationId = correlationIdIn(sourceMap);
@@ -1821,17 +1826,18 @@ export class EngineManager {
   }
 }
 
-function alertOnOutages(source: SourceConnectorRuntime, { channelId, runtime, raiseAlert }: Omit<SourceFailureReport, 'error'>): void {
+/** One alert for each outage of its own, whatever another handler is told. */
+function outageAlert(what: string, { channelId, runtime, raiseAlert }: Omit<SourceFailureReport, 'error'>): SourceHealthHandler {
   let run: { readonly signal: AbortSignal; readonly health: SourceHealth } | null = null;
-  source.setHealthHandler?.((failure) => {
+  return (failure) => {
     const { runSignal } = runtime;
     // A source that is being stopped may lose its connection under a poll.
     if (runSignal.aborted) return;
     if (run?.signal !== runSignal) run = { signal: runSignal, health: new SourceHealth() };
     const timestamp = Date.now();
     if (!run.health.report(failure, timestamp) || failure === null) return;
-    void raiseAlert({ channelId, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `The source reports a failure, and goes on trying: ${failure.message}`, timestamp });
-  });
+    void raiseAlert({ channelId, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `${what}: ${failure.message}`, timestamp });
+  };
 }
 
 /** The checks of the other channels go on after one that fails. */

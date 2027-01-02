@@ -92,6 +92,8 @@ interface SourceConnectorRuntime extends ConnectorLifecycle {
   setDispatcher(dispatcher: MessageDispatcher): void;      // after onDeploy, before onStart
   setFatalHandler?(handler: SourceFatalHandler): void;
   setHealthHandler?(handler: (failure: Error | null) => void): void; // each poll and connection, null when it worked (D-391)
+  setLeftOutHandler?(handler: (leftOut: Error | null) => void): void; // each poll that worked: what it returned that is no message (D-707)
+  setLossHandler?(handler: (loss: Error) => void): void;   // each time messages are gone for good, also while it stops (D-707)
   setErrorReporter(reportError: (error: ConnectorError) => void): void; // planned (CPI-SRC-14); before onStart
   setInputLookup?(lookup: InputLookup): void;               // before onStart (D-551)
 }
@@ -125,7 +127,7 @@ type InputLookup = (correlationIds: readonly string[]) => Promise<Result<Readonl
 | CPI-SRC-22 | For a source that gives `RawMessage.variablesWanted`, `DispatchResult.variables` shall hold those of the names, and no others, that the message's response, channel or connector map, or else the global channel, global or configuration map, has after the message's last script, also for a filtered message and one with status `ERROR`; it shall be absent when the message has yet to run. | P2 | Test | Proposed |
 
 - CPI-SRC-01: source: `dispatchFailure` in `packages/connectors/src/base.ts` ("Nothing was recorded"), `processMessage` in `message-processor.ts` ("refuse it: the sender gets an error and resends"), D-211. Conflict: `processBatch` in `packages/server/src/engine.ts` (D-254) returns the first part's failure, so `{ ok: false }` can follow parts that were recorded, and the source then offers them again; D-254 accepts that for an MLLP sender, and the row keeps the rule in `base.ts`.
-- CPI-SRC-02: source: `dispatchFailure` in `base.ts`, D-266, D-211. Conflict: D-157 says `updateMode` ALWAYS marks a row "unconditionally", so a DATABASE source marks rows the pipeline did not store (`ackRow` in `database/database-receiver.ts`); the rule that nothing is lost is kept. Today a JAVASCRIPT source logs and drops a message that was not stored.
+- CPI-SRC-02: source: `dispatchFailure` in `base.ts`, D-266, D-211. Conflict: D-157 says `updateMode` ALWAYS marks a row "unconditionally", so a DATABASE source marks rows the pipeline did not store (`ackRow` in `database/database-receiver.ts`); the rule that nothing is lost is kept. Today a JAVASCRIPT source drops a message that was not stored, with an error in the log and a `SOURCE_CONNECTOR` alert (D-707, #978).
 - CPI-SRC-03: source: `dispatchFailure` in `base.ts`, D-211 and D-266 (Kafka commits such a record, AMQP rejects it without requeue, MLLP answers `AE`). The EMAIL source marks such an email `$GalvaniGraphError` on the mail server (D-382).
 - CPI-SRC-04: source: D-266, `dispatchFailure` in `base.ts`; README User classes, Partner system ("a correct acknowledgement that means the message is safe"). Today the DICOM listener answers `Success` once the file is written and dispatches afterwards (`dicom/dcmjs-dimse-adapter.ts` `handleInstance`), and a restart does not dispatch a file that was written and never dispatched.
 - CPI-SRC-05: source: D-325, D-551, #753; `InputLookup` in `base.ts`, `inputStates` in `packages/server/src/services/input-state.ts`.
@@ -237,7 +239,7 @@ interface DestinationConnectorRuntime extends ConnectorLifecycle {
 - CPI-DST-19: source: srs-debate 2026-11-24, finding C14 (Domain).
 - CPI-DST-20: source: srs-debate 2026-11-24, finding C18 (Scope 3). Replaces CPI-DST-07: when this row is accepted, that row becomes Superseded by CPI-DST-20.
 - CPI-DST-21: source: #722, D-514; CPI-SRC-19 is the same for a source. What the engine does with it is CONN-DST-17.
-- CPI-DST-22: source: #763, D-557, which lists the connectors that set it and those that never do, and #768, D-560, which says for which errors Database, SFTP, Kafka, SMTP and AMQP set it. What the engine does with it is CONN-DST-18.
+- CPI-DST-22: source: #763, D-557, which lists the connectors that set it and those that never do, and #768, D-560, which says for which errors Database, SFTP, Kafka, SMTP and AMQP set it. The refusals of SMTP have content since D-707 (#978). What the engine does with it is CONN-DST-18.
 
 ## Configuration (CFG)
 
