@@ -1,6 +1,7 @@
 import { it, expect, afterEach, vi } from 'vitest';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
+import { CONTENT_TYPE } from '@galvanigraph/core-models';
 import {
   SmtpDispatcher,
   EmailReceiver,
@@ -320,7 +321,7 @@ describeMail('SMTP + IMAP connector cascade (real GreenMail)', () => {
     });
 
     const sink = new CaptureDestination();
-    await deployReader(run, {
+    const channel = await deployReader(run, {
       transformer: "return JSON.stringify({ subject: sourceMap.subject, charset: sourceMap.charset, attachments: sourceMap.attachmentCount, text: String(msg) });",
       destinations: [{ metaDataId: 1, name: 'sink', connector: sink }],
     }, 'DELETE');
@@ -337,9 +338,13 @@ describeMail('SMTP + IMAP connector cascade (real GreenMail)', () => {
     ]);
     for (const [subject, { bytes }] of read) expect(bytes.equals(held.get(subject)!)).toBe(true);
     expect(held.get(`${run}-latin1`)!.includes(Buffer.from('M\u00fcller', 'latin1'))).toBe(true);
-    await vi.waitFor(async () => {
-      expect([...await inMailbox(run)].map(([subject, flags]) => [subject, flags.has('\\Seen')])).toEqual([[`${run}-latin1`, true]]);
-    }, WAIT);
+    // DELETE removes the one that is not UTF-8 too, because what is stored gives its bytes back (#928).
+    await vi.waitFor(async () => { expect([...(await inMailbox(run)).keys()]).toEqual([]); }, WAIT);
+    const kept = [1, 2, 3].map((id) => {
+      const map = JSON.parse(channel.store.contentOf(id, 0, CONTENT_TYPE.SOURCE_MAP)!) as { subject: string; charset: BufferEncoding };
+      return [map.subject, Buffer.from(channel.store.contentOf(id, 0, CONTENT_TYPE.RAW)!, map.charset)] as const;
+    });
+    for (const [subject, bytes] of kept) expect(bytes.equals(held.get(subject)!)).toBe(true);
   }, TEST_TIMEOUT);
 
   it('reads over POP3, removes each email it recorded and no other, and sends none again after a redeploy (#172)', async () => {
