@@ -79,7 +79,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 | PIPE-QUE-09 | The system shall let each destination be set never to queue, to queue a message whose direct send failed other than as CONN-DST-05, CONN-DST-08, CONN-DST-09, CONN-DST-15, CONN-FILE-10, CONN-DCM-13 or PIPE-QUE-10 says, or by an error of a target channel or a destination script, or always to queue, and shall keep a queued message across restarts until it is delivered, given up on or deleted. | P1 | Test | Proposed |
 | PIPE-QUE-10 | The system shall let a destination be set to queue again (the default) or to hold as an error a send that may have reached its partner without an answer. | P1 | Test | Proposed |
 
-- PIPE-QUE-01: source: docs/design/01-core-models.md queue modes; docs/design/02-engine.md "Destination Queue Manager"; docs/user/capabilities.md Mirth migration "Destination queue settings" (Yes).
+- PIPE-QUE-01: source: docs/design/01-core-models.md queue modes; docs/design/02-engine.md "Destination Queue Manager"; docs/user/capabilities.md Mirth migration "Destination queue settings" (Yes). An HL7 refusal is not queued (CONN-DST-08, D-706), nor is any other error that a connector marks as final; PIPE-QUE-09 lists them.
 - PIPE-QUE-02: source: D-230; the 10-second default is from the channel schema. Supersedes docs/design/02-engine.md "Queue Consumer", where 0 was one attempt.
 - PIPE-QUE-03: source: D-210 (order and head-of-line blocking), D-230 ("Skip Past a Failed Message").
 - PIPE-QUE-04: source: the developer's decision of 2026-12-22 on #568 (hold the order), D-469; D-210 (an update must not overtake the admission it updates).
@@ -87,7 +87,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 - PIPE-QUE-06: source: D-230 (one alert on the first failure of a streak), D-248 (the latest reason is kept).
 - PIPE-QUE-07: source: docs/user/capabilities.md "Multiple threads per destination queue" (No); ROADMAP N7; D-189; docs/design/02-engine.md "Resolved Decisions" 3.
 - PIPE-QUE-08: source: docs/user/capabilities.md "Keep per-patient order while scaling out" (No); ROADMAP B3; docs/design/14 section 5. Must hold from the day PIPE-QUE-07 ships; scaling over several servers is in Operations.
-- PIPE-QUE-09: source: srs-debate 2026-11-24, finding C1 (Scope). Keeps Pipeline in step with CONN-DST-08 and CONN-DST-09. Replaces PIPE-QUE-01: when this row is accepted, that row becomes Superseded by PIPE-QUE-09.
+- PIPE-QUE-09: source: srs-debate 2026-11-24, finding C1 (Scope). Keeps Pipeline in step with CONN-DST-08 (D-706) and CONN-DST-09. Replaces PIPE-QUE-01: when this row is accepted, that row becomes Superseded by PIPE-QUE-09.
 - PIPE-QUE-10: source: srs-debate 2026-11-24, finding C27 (Domain 4, moved here by Scope). Mirth's "queue on response timeout".
 
 ## Stopping with messages in flight (LIF)

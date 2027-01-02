@@ -44,7 +44,7 @@ scenario('S06 queued TCP sender delivers after an outage and errors on a NACK', 
     sink.ackCode = 'AE';
     expect(await sendMllp(PORT, oru('S06B'))).toContain('MSA|AA|S06B');
     await expect.poll(() => sink.received.some((m) => m.includes('|S06B|'))).toBe(true);
-    await expect.poll(() => destStatus(1)).toMatch(/ERROR|QUEUED/);
+    await expect.poll(() => destStatus(1)).toBe('ERROR');
     expect(await destStatus(1)).not.toBe('SENT');
   } finally {
     await sink.close();
