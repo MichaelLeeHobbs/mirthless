@@ -17,7 +17,7 @@ import { PrunerSection } from '../../components/system/PrunerSection.js';
 const AT = '2026-10-27T12:00:00Z';
 const CONTEXT = 'SOURCE_FILTER_TRANSFORMER';
 const ANSWERS: Readonly<Record<string, unknown>> = {
-  '/admin/prune/schedule': { enabled: true, cronExpression: '0 5 * * *', lastRunAt: null, lastRunResult: null },
+  '/admin/prune/schedule': { enabled: true, cronExpression: '0 5 * * *', revisions: { enabled: 1, cronExpression: 1 }, lastRunAt: null, lastRunResult: null },
   '/events/7': { id: 7, serverId: 'server-1', ipAddress: '192.0.2.7', userId: null, channelId: null, attributes: null },
   '/certificates': [{ id: 'k1', name: 'Partner CA', type: 'CA', notAfter: '2036-10-27T12:00:00Z', hasPrivateKey: false }],
   '/channels/c1/revisions/1': { revision: 1, snapshot: { name: 'before' } },

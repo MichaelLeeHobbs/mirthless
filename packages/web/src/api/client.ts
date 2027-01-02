@@ -486,6 +486,7 @@ export interface SettingDetail {
   readonly id: string;
   readonly key: string;
   readonly value: string | null;
+  readonly revision: number;
   readonly type: string;
   readonly description: string | null;
   readonly category: string | null;

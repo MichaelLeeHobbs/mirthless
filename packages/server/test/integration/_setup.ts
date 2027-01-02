@@ -194,7 +194,7 @@ export function madeUpChannelIds(mods: () => ServerModules): { readonly next: ()
 }
 
 /** A blocked statement shows in pg_stat_activity as a Lock wait with the statement as its query. */
-export async function waitForBlocked(pool: ServerModules['pool'], queryPrefix: string, timeoutMs = INTEGRATION_WAIT_MS): Promise<void> {
+export async function waitForBlocked(pool: ServerModules['pool'], queryPrefix: string, timeoutMs = INTEGRATION_WAIT_MS, atLeast = 1): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const { rows } = await pool.query<{ waiting: string }>(
@@ -203,10 +203,10 @@ export async function waitForBlocked(pool: ServerModules['pool'], queryPrefix: s
           AND query ILIKE $1`,
       [`${queryPrefix}%`],
     );
-    if (Number(rows[0]?.waiting ?? 0) > 0) return;
+    if (Number(rows[0]?.waiting ?? 0) >= atLeast) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(`No statement starting "${queryPrefix}" ever blocked on the locked row`);
+  throw new Error(`Fewer than ${String(atLeast)} statements starting "${queryPrefix}" were ever blocked on a lock at once`);
 }
 
 /** Transactions that a test keeps open, so what they lock stays locked. End them all in `afterEach`. */
