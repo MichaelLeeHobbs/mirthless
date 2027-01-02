@@ -2,7 +2,8 @@ import { errorInfo } from '@galvanigraph/core-util';
 import type { PgBoss } from 'pg-boss';
 import { tryCatch, type Result } from 'stderr-lib';
 import { getBoss } from '../lib/queue.js';
-import { SettingsService } from './settings.service.js';
+import { NEVER_SAVED_REVISION } from '../lib/never-saved-revision.js';
+import { SettingsService, type SettingDetail } from './settings.service.js';
 import { DataPrunerService, type PruneAllResult } from './data-pruner.service.js';
 import { PRUNER_CRON, PRUNER_ENABLED, PRUNER_JOB, scheduleOf, type PrunerSchedule } from './pruner-schedule.js';
 import { inTurn } from '../lib/channel-turns.js';
@@ -10,7 +11,20 @@ import type { AuditContext } from '../lib/event-emitter.js';
 import { foundOrThrow } from '../lib/service-error.js';
 import logger from '../lib/logger.js';
 
+interface ScheduleRevisions {
+  readonly enabled: number;
+  readonly cronExpression: number;
+}
+
+/** What is left out stays as it is stored. A revision is the one the setting was read at (D-697). */
+export interface PrunerScheduleChange {
+  readonly enabled?: boolean | undefined;
+  readonly cronExpression?: string | undefined;
+  readonly revisions?: { readonly [K in keyof ScheduleRevisions]?: number | undefined } | undefined;
+}
+
 export interface PrunerScheduleStatus extends PrunerSchedule {
+  readonly revisions: ScheduleRevisions;
   readonly lastRunAt: string | null;
   readonly lastRunResult: PrunerLastRunResult | null;
 }
@@ -31,10 +45,23 @@ async function readEnabled(): Promise<boolean> {
   return scheduleOf(foundOrThrow(await SettingsService.getByKey(PRUNER_ENABLED))?.value, null).enabled;
 }
 
-async function readSchedule(): Promise<PrunerSchedule> {
-  const enabled = foundOrThrow(await SettingsService.getByKey(PRUNER_ENABLED));
-  const cron = foundOrThrow(await SettingsService.getByKey(PRUNER_CRON));
-  return scheduleOf(enabled?.value, cron?.value);
+interface StoredSchedule {
+  readonly enabled: SettingDetail | null;
+  readonly cron: SettingDetail | null;
+}
+
+async function readStored(): Promise<StoredSchedule> {
+  return {
+    enabled: foundOrThrow(await SettingsService.getByKey(PRUNER_ENABLED)),
+    cron: foundOrThrow(await SettingsService.getByKey(PRUNER_CRON)),
+  };
+}
+
+function shown({ enabled, cron }: StoredSchedule): Pick<PrunerScheduleStatus, 'enabled' | 'cronExpression' | 'revisions'> {
+  return {
+    ...scheduleOf(enabled?.value, cron?.value),
+    revisions: { enabled: enabled?.revision ?? NEVER_SAVED_REVISION, cronExpression: cron?.revision ?? NEVER_SAVED_REVISION },
+  };
 }
 
 /** A job may come from a schedule that should be gone, or have been sent before the pruner was turned off. */
@@ -72,7 +99,7 @@ async function startInTurn(boss: PgBoss): Promise<void> {
   }
 
   // After the worker: when this fails, a schedule an earlier start stored still runs.
-  const { enabled, cronExpression } = await readSchedule();
+  const { enabled, cronExpression } = shown(await readStored());
 
   if (enabled) {
     await boss.schedule(PRUNER_JOB, cronExpression, {});
@@ -109,33 +136,38 @@ export class PrunerSchedulerService {
 
   static async getStatus(): Promise<Result<PrunerScheduleStatus>> {
     return tryCatch(async () => {
-      return { ...(await readSchedule()), lastRunAt, lastRunResult };
+      return { ...shown(await readStored()), lastRunAt, lastRunResult };
     });
   }
 
   static async updateSchedule(
-    { enabled, cronExpression }: PrunerSchedule,
+    { enabled, cronExpression, revisions }: PrunerScheduleChange,
     context?: AuditContext,
   ): Promise<Result<PrunerScheduleStatus>> {
     return tryCatch(async () => {
+      // Before the save: a read that fails after it would report a change that is stored as failed.
+      const before = await readStored();
       const saved = await SettingsService.bulkUpsert([
-        {
+        ...(enabled === undefined ? [] : [{
           key: PRUNER_ENABLED,
           value: String(enabled),
-          type: 'boolean',
+          type: 'boolean' as const,
           description: 'Enable automatic data pruning',
           category: 'pruner',
-        },
-        {
+          revision: revisions?.enabled,
+        }]),
+        ...(cronExpression === undefined ? [] : [{
           key: PRUNER_CRON,
           value: cronExpression,
-          type: 'string',
+          type: 'string' as const,
           description: 'Cron expression for data pruner schedule',
           category: 'pruner',
-        },
+          revision: revisions?.cronExpression,
+        }]),
       ], context);
       if (!saved.ok) throw saved.error;
-      return { enabled, cronExpression, lastRunAt, lastRunResult };
+      const savedRow = (key: string): SettingDetail | undefined => saved.value.find((row) => row.key === key);
+      return { ...shown({ enabled: savedRow(PRUNER_ENABLED) ?? before.enabled, cron: savedRow(PRUNER_CRON) ?? before.cron }), lastRunAt, lastRunResult };
     });
   }
 

@@ -2,13 +2,14 @@
 
 ## Schedule Status
 - [ ] GET /api/v1/admin/prune/schedule returns current status
-- [ ] Status includes enabled, cronExpression, lastRunAt, lastRunResult
+- [ ] Status includes enabled, cronExpression, the revisions of both, lastRunAt, lastRunResult
 - [ ] Requires settings:read permission
 - [ ] Returns 401 without authentication
 
 ## Update Schedule
 - [ ] PUT /api/v1/admin/prune/schedule updates the schedule
-- [ ] Updates pruner.enabled and pruner.cron_expression settings
+- [ ] Updates pruner.enabled and pruner.cron_expression settings, and leaves the one that is not sent as it is *(automated: edit-revisions.itest.ts)*
+- [ ] A revision that is not the stored one is refused with 409, and changes nothing *(automated: edit-revisions.itest.ts)*
 - [ ] Enabling schedule creates pg-boss cron job
 - [ ] Disabling schedule removes pg-boss cron job *(automated: pruner-schedule.itest.ts)*
 - [ ] When the queue refuses the change, the request fails and the settings stay as they were *(automated: pruner-schedule.itest.ts)*
@@ -36,6 +37,7 @@
 - [ ] Cron expression text field editable
 - [ ] Save Schedule button persists changes
 - [ ] An unsaved change stays when a run ends or the schedule is read again *(automated: pruner-schedule-form.test.tsx)*
+- [ ] After somebody else changed the same field, the save is refused, what was typed stays, and the value stored now is shown *(automated: pruner-schedule-form.test.tsx)*
 - [ ] Without `settings:read` the section names the permission and has no form
 - [ ] Success alert shown after save
 - [ ] Run Now button says what it deletes, and prunes once that is confirmed *(automated: PrunerSection.test.tsx)*

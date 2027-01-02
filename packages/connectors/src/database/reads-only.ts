@@ -100,7 +100,7 @@ const NO_QUERY = /^[\s(]*(call|insert|update|delete|merge|execute|show|fetch)\b/
 const AFTER_WITH = /\)\s*(?:select|table|values|(insert|update|delete|merge)\b)/i;
 /** These stand between a recursive WITH query and what follows it. */
 const AFTER_RECURSION = /\b(?:search|cycle)\b/i;
-const HAS_OWN_LOCK = /\bfor\s+(?:update|share)\b/i;
+const HAS_OWN_LOCK = /\b(?:for\s+(?:update|share)|lock\s+in\s+share\s+mode)\b/i;
 
 /** `code` with what is in parentheses blank. */
 function outsideParentheses(code: string): string {

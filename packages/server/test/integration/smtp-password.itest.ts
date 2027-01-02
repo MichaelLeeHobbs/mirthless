@@ -201,14 +201,15 @@ describeIntegration('the stored SMTP password (real Postgres)', () => {
     }
   });
 
-  it('records that it was cleared', async () => {
+  it('records that it was cleared, and only when there was one', async () => {
     const actor = randomUUID();
     await mods.pool.query("INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, 'not-a-hash')", [actor, `itest-${actor}`, `${actor}@example.test`]);
     users.push(actor);
     await Settings.upsert(host('evil.example.test'), { userId: actor, ipAddress: null });
+    await Settings.upsert(host('none-to-clear.example.test'), { userId: actor, ipAddress: null });
 
     await expect.poll(async () => (await mods.pool.query<{ attributes: unknown }>(
-      "SELECT attributes FROM events WHERE user_id = $1 AND name = 'SETTINGS_CHANGED'", [actor],
-    )).rows.map((r) => r.attributes)).toEqual([{ key: 'smtp.host', cleared: 'smtp.auth_pass' }]);
+      "SELECT attributes FROM events WHERE user_id = $1 AND name = 'SETTINGS_CHANGED' ORDER BY attributes->>'cleared'", [actor],
+    )).rows.map((r) => r.attributes)).toEqual([{ key: 'smtp.host', cleared: 'smtp.auth_pass' }, { key: 'smtp.host' }]);
   });
 });
