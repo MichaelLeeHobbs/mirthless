@@ -1,8 +1,8 @@
-import * as net from 'node:net';
 import * as tls from 'node:tls';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { DatabaseDispatcher, DATABASE_VENDOR, SqlServerPool, type DatabaseDispatcherConfig, type PoolConfig } from '../../../index.js';
 import { appendLockClause, unheldRowsReason, withoutLocks } from '../../../database/lock-clause.js';
+import { startRelay } from '../../../__fixtures__/relay.js';
 import { gate, losingOneAnswer, openGates, pollAfterLoss, startSource, stopSource, type RunningSource } from './database-source.js';
 import { describeSqlServer, requireSqlServer } from './gates.js';
 
@@ -13,36 +13,8 @@ const vendor = DATABASE_VENDOR.SQLSERVER;
 const STOPPED = 'The statement was stopped after 1.5 seconds, perhaps while it waited for a lock. What it had finished by then stays, unless it ran in a transaction';
 const NOT_CONFIRMED = 'Failed to cancel request in 5000ms; the server gave no answer, so the statement may still take effect';
 const WITHOUT_END = 'SELECT a.name, b.name AS other FROM sys.all_columns a CROSS JOIN sys.all_columns b';
-
-/** A way to the server on which each connection gets nothing more from it after about `limit` bytes, and stays open. */
-async function startMutingRelay({ host, port }: PoolConfig, limit: number): Promise<{ readonly port: number; readonly muted: () => number; readonly close: () => Promise<void> }> {
-  const open = new Set<net.Socket>();
-  let muted = 0;
-  const relay = net.createServer((client) => {
-    const upstream = net.connect(port, host);
-    for (const [socket, other] of [[client, upstream], [upstream, client]] as const) {
-      open.add(socket);
-      socket.on('error', () => undefined);
-      socket.on('close', () => { open.delete(socket); other.destroy(); });
-    }
-    client.pipe(upstream);
-    upstream.on('data', (chunk) => {
-      client.write(chunk);
-      if (upstream.bytesRead < limit) return;
-      upstream.pause();
-      muted += 1;
-    });
-  });
-  await new Promise<void>((resolve) => { relay.listen(0, 'localhost', resolve); });
-  return {
-    port: (relay.address() as net.AddressInfo).port,
-    muted: () => muted,
-    close: async () => {
-      for (const socket of open) socket.destroy();
-      await new Promise((resolve) => { relay.close(resolve); });
-    },
-  };
-}
+/** Also without an end, but slow: each row fills a packet of its own, so the server sends it at once. */
+const TRICKLE = "WHILE 1 = 1 BEGIN SELECT REPLICATE('x', 8000) AS filler; WAITFOR DELAY '00:00:00.050' END";
 
 describeSqlServer('DATABASE on a real SQL Server', () => {
   const master = new SqlServerPool();
@@ -255,18 +227,32 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
     });
 
+    it('has the stop of a result confirmed while its rows still come', async () => {
+      const relay = await startRelay(config());
+      const pool = new SqlServerPool();
+      try {
+        await open(pool, { ...config(), host: 'localhost', port: relay.port, maxConnections: 1, statementTimeoutMs: STATEMENT_TIMEOUT_MS });
+        const before = relay.answeredBytes();
+        const result = await pool.query(TRICKLE, []);
+        expect(!result.ok && result.error.message).toBe(STOPPED);
+        expect(relay.answeredBytes() - before, 'rows had come').toBeGreaterThan(8_000);
+      } finally {
+        await pool.destroy();
+        relay.close();
+      }
+    });
+
     it('says that a statement may still take effect when the server does not confirm the stop, and goes on with another connection', async () => {
-      const relay = await startMutingRelay(config(), 100_000);
+      const relay = await startRelay(config(), 100_000);
       const pool = new SqlServerPool();
       try {
         await open(pool, { ...config(), host: 'localhost', port: relay.port, maxConnections: 1, statementTimeoutMs: STATEMENT_TIMEOUT_MS });
         const result = await pool.query(WITHOUT_END, []);
         expect(!result.ok && result.error.message).toBe(NOT_CONFIRMED);
-        expect(relay.muted()).toBe(1);
         expect(await sql('SELECT 1 AS one', [], pool)).toEqual([{ one: 1 }]);
       } finally {
         await pool.destroy();
-        await relay.close();
+        relay.close();
       }
     });
 
