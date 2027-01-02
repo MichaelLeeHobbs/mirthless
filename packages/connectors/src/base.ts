@@ -99,6 +99,9 @@ export type SourceFatalHandler = (error: Error) => void;
  */
 export type SourceHealthHandler = (failure: Error | null) => void;
 
+/** Called for messages that are gone while the source is stopping or no longer runs, when its health is not reported (D-707). */
+export type SourceLossHandler = (loss: Error) => void;
+
 export const INPUT_STATE = {
   /** Every message with the id has ended, and each destination that failed has delivered since. */
   DONE: 'DONE',
@@ -117,6 +120,8 @@ export interface SourceConnectorRuntime extends ConnectorLifecycle {
   setDispatcher(dispatcher: MessageDispatcher): void;
   /** Only sources that poll, or that connect to their partner, have it. */
   setHealthHandler?(handler: SourceHealthHandler): void;
+  /** Only sources that may hold the one copy of a message have it. */
+  setLossHandler?(handler: SourceLossHandler): void;
   /** Only sources that can stop themselves have it. */
   setFatalHandler?(handler: SourceFatalHandler): void;
   /** Only sources whose messages name an input that they remove have it. */

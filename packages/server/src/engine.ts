@@ -854,6 +854,9 @@ export class EngineManager {
     // arrives after an undeploy and redeploy must not stop the new one.
     source.setFatalHandler?.((error) => { void this.stopAfterSourceFailure({ channelId: channel.id, runtime, error, raiseAlert }); });
     alertOnOutages(source, { channelId: channel.id, runtime, raiseAlert });
+    source.setLossHandler?.((loss) => {
+      void raiseAlert({ channelId: channel.id, errorTypes: ['SOURCE_CONNECTOR'], errorMessage: `The source lost messages: ${loss.message}`, timestamp: Date.now() });
+    });
     source.setInputLookup?.((correlationIds) => inputStates(channel.id, correlationIds));
 
     const configMapRecord: Record<string, unknown> = {};
