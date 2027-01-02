@@ -1,9 +1,10 @@
 // Group membership, partition assignment and offset storage stay with the broker and the client (D-261).
 
 import { Admin, Consumer, findErrorBy, Producer, ProduceAcks, type SASLOptions } from '@platformatic/kafka';
-import { isIP } from 'node:net';
+import { isIP, type LookupFunction, type Socket } from 'node:net';
 import type { ConnectionOptions as TlsConnectionOptions } from 'node:tls';
 import { RefusedError } from '../base.js';
+import { connectTo, type SocketTarget } from '../checked-socket.js';
 import { nestedErrorMessages } from '../nested-errors.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
 
@@ -24,6 +25,8 @@ export interface KafkaConnectionConfig {
   readonly saslMechanism: KafkaSaslMechanism;
   readonly saslUsername: string;
   readonly saslPassword: string;
+  /** Gives the addresses of each broker, also of those that the cluster names, or refuses it. Without it the system's lookup does. */
+  readonly lookup?: LookupFunction;
 }
 
 const KAFKA_REQUEST_TIMEOUT_MS = 30_000;
@@ -55,12 +58,15 @@ export function clientOptions(config: KafkaConnectionConfig): {
   tls?: TlsConnectionOptions;
   tlsServerName?: false;
   sasl?: SASLOptions;
+  socketFactory?: (target: SocketTarget & { readonly signal: AbortSignal }) => Promise<Socket>;
 } {
+  const { lookup } = config;
   const bootstrapBrokers = parseBrokers(config.brokers);
   return {
     clientId: config.clientId,
     bootstrapBrokers,
     timeout: KAFKA_REQUEST_TIMEOUT_MS,
+    ...(lookup === undefined ? {} : { socketFactory: ({ host, port, signal }) => connectTo({ host, port }, lookup, { signal }) }),
     ...(config.tls ? { tls: toNodeTls(config.tls), ...(canNameAll(bootstrapBrokers) ? {} : { tlsServerName: false }) } : {}),
     ...(config.saslMechanism === KAFKA_SASL_MECHANISM.NONE
       ? {}

@@ -1,6 +1,7 @@
 // database-sqlserver.itest.ts runs the same against a real SQL Server.
 
 import { EventEmitter } from 'node:events';
+import type { LookupFunction } from 'node:net';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { PoolConfig } from '../connection-pool.js';
 
@@ -159,6 +160,45 @@ describe('SqlServerPool', () => {
 
       expect(connections[0]?.config).toMatchObject({ server: 'db', options: { instanceName: 'LAB' } });
       expect(connections[0]?.config.options).not.toHaveProperty('port');
+    });
+
+    describe('to a named instance with a lookup of its own', () => {
+      const lookup: LookupFunction = (_host, _options, done) => { done(null, [{ address: 'fd00::5', family: 6 }, { address: '10.0.0.5', family: 4 }]); };
+      const instance = { host: 'db\\LAB', lookup, tls: true };
+      const at = (address: string, refusal: Error) => ({ config }: FakeConnection): Error | undefined => (config.server === address ? refusal : undefined);
+
+      it('asks an address for the port, and checks the certificate against the name', async () => {
+        await created(instance);
+
+        expect(connections.map(({ config }) => config)).toMatchObject([{ server: 'fd00::5', options: { instanceName: 'LAB', serverName: 'db', connectTimeout: 5_000 } }]);
+      });
+
+      it.each(['EINSTLOOKUP', 'ESOCKET', 'ETIMEOUT'])('goes on to the next address when there is no connection to one (%s)', async (code) => {
+        login = at('fd00::5', coded('no answer', code));
+        await created(instance);
+
+        expect(connections.map(({ config }) => config.server)).toEqual(['fd00::5', '10.0.0.5']);
+      });
+
+      it('goes on to no other address when the server refuses the login', async () => {
+        login = at('fd00::5', coded('Login failed', 'ELOGIN'));
+
+        expect(failureOf(await new SqlServerPool().create({ ...CONFIG, ...instance })).message).toBe('Login failed');
+        expect(connections).toHaveLength(1);
+      });
+
+      it('says what is wrong with each address when there is a connection to none', async () => {
+        login = ({ config }) => coded(`no answer from ${config.server}`, 'ETIMEOUT');
+
+        expect(failureOf(await new SqlServerPool().create({ ...CONFIG, ...instance })).message).toBe('no answer from fd00::5; no answer from 10.0.0.5');
+      });
+
+      it('asks nobody when the lookup refuses the server', async () => {
+        const refuses: LookupFunction = (host, _options, done) => { done(new Error(`${host} is refused`), '', 0); };
+
+        expect(failureOf(await new SqlServerPool().create({ ...CONFIG, ...instance, lookup: refuses })).message).toBe('db is refused');
+        expect(connections).toHaveLength(0);
+      });
     });
 
     it.each<[string, Partial<PoolConfig>, (connection: FakeConnection) => Error | undefined, string]>([

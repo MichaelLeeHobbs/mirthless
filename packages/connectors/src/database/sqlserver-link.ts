@@ -1,6 +1,8 @@
 // One connection to SQL Server.
 
-import { Connection, Request, TYPES, type ConnectionConfiguration } from 'tedious';
+import { isIP, type LookupFunction, type Socket } from 'node:net';
+import { Connection, Request, TYPES, type ConnectionConfiguration, type ConnectionOptions } from 'tedious';
+import { addressesOf, connectTo, type SocketTarget } from '../checked-socket.js';
 import type { PoolConfig, QueryResult } from './connection-pool.js';
 import { SNAPSHOT_CONFLICT } from './connection-pool.js';
 import { codeOnly } from './lock-clause.js';
@@ -11,6 +13,8 @@ const STOP_MS = 5_000;
 const SNAPSHOT_UPDATE_CONFLICT = 3_960;
 /** The code of the error for a statement after SQL Server ended the transaction, as it does for some errors. */
 export const TRANSACTION_ENDED = 'ETRANSACTIONENDED';
+/** Why there is no connection to an address, where the next one of the host may do. */
+const NO_CONNECTION: readonly unknown[] = ['EINSTLOOKUP', 'ESOCKET', 'ETIMEOUT'];
 /** What stops the wait for an answer without one. */
 const NO_ANSWER: readonly unknown[] = ['ESOCKET', 'ECLOSE', 'ETIMEOUT'];
 
@@ -114,7 +118,13 @@ class Answer {
   }
 }
 
-function connectionConfig({ host, port, database, user, password, tls, connectionTimeoutMs }: PoolConfig): ConnectionConfiguration {
+/** tedious calls it for the server and for one that the server sends it on to, with arguments that its types leave out. */
+function connector(lookup: LookupFunction, timeoutMs: number): NonNullable<ConnectionOptions['connector']> {
+  const connect = (target: SocketTarget, _lookup: unknown, signal: AbortSignal): Promise<Socket> => connectTo(target, lookup, { signal, timeoutMs });
+  return connect as unknown as NonNullable<ConnectionOptions['connector']>;
+}
+
+function connectionConfig({ host, port, database, user, password, tls, connectionTimeoutMs, lookup }: PoolConfig): ConnectionConfiguration {
   const [server = '', instanceName] = host.split('\\');
   if (user.includes('\\')) throw new Error('The username is a Windows login (DOMAIN\\user), which this connector cannot use. Give it a SQL Server login');
   return {
@@ -126,6 +136,7 @@ function connectionConfig({ host, port, database, user, password, tls, connectio
       encrypt: tls === true,
       trustServerCertificate: false,
       connectTimeout: connectionTimeoutMs,
+      ...(lookup === undefined ? {} : { connector: connector(lookup, connectionTimeoutMs) }),
       // It would end with the first rows; `send` has a limit of its own.
       requestTimeout: 0,
       cancelTimeout: STOP_MS,
@@ -142,6 +153,21 @@ function connectionConfig({ host, port, database, user, password, tls, connectio
 function connectFailure(err: Error, said: string | undefined): Error {
   if (err.message.startsWith('Server requires encryption')) return new Error('The server takes encrypted connections only. Turn on tls', { cause: err });
   return said === undefined || said === err.message ? err : new Error(said, { cause: err });
+}
+
+/**
+ * tedious asks the server by UDP for the port of an instance, and looks the host up by itself for that. So it gets an address,
+ * of several each in turn, and the name for the certificate. Undefined when it needs none.
+ */
+async function instanceConfigs(config: PoolConfig): Promise<readonly ConnectionConfiguration[] | undefined> {
+  const [server = '', instance] = config.host.split('\\');
+  if (config.lookup === undefined || instance === undefined || isIP(server) !== 0) return undefined;
+  const addresses = await addressesOf(server, config.lookup);
+  const connectionTimeoutMs = Math.ceil(config.connectionTimeoutMs / addresses.length);
+  return addresses.map(({ address }) => {
+    const byAddress = connectionConfig({ ...config, host: `${address}\\${instance}`, connectionTimeoutMs });
+    return { ...byAddress, options: { ...byAddress.options, serverName: server } };
+  });
 }
 
 /** Of several, the first says what went wrong, and the others what came of it. */
@@ -164,7 +190,21 @@ export class SqlServerLink {
 
   /** `stopMs` is how long a statement may take. */
   static async open(config: PoolConfig, stopMs: number): Promise<SqlServerLink> {
-    const connection = new Connection(connectionConfig(config));
+    const configs = await instanceConfigs(config) ?? [connectionConfig(config)];
+    const failures: Error[] = [];
+    for (const each of configs) {
+      try {
+        return await SqlServerLink.connect(each, stopMs);
+      } catch (err) {
+        if (configs.length === 1 || !(err instanceof Error) || !NO_CONNECTION.includes((err as { readonly code?: unknown }).code)) throw err;
+        failures.push(err);
+      }
+    }
+    throw new Error(failures.map(({ message }) => message).join('; '), { cause: failures.at(-1) });
+  }
+
+  private static async connect(config: ConnectionConfiguration, stopMs: number): Promise<SqlServerLink> {
+    const connection = new Connection(config);
     // A loss between two statements: the next one finds the connection closed. Without a listener it ends the process.
     connection.on('error', () => undefined);
     let said: string | undefined;

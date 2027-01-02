@@ -56,8 +56,9 @@ hold DB credentials). Note this is *stricter* than today: connector passwords
 currently sit unencrypted in connector-config JSONB, so encrypted Data Sources set
 the pattern to backport later.
 
-**No SSRF host-blocking here** (unlike `httpFetch`): internal databases are the whole
-point, and the admin gate is the control.
+**No SSRF host-blocking in `dbQuery`** (unlike `httpFetch`): internal databases are the whole
+point, and the admin gate is the control. The connection test of a data source does refuse
+loopback and other reserved addresses (D-701).
 
 ## Bridge semantics
 

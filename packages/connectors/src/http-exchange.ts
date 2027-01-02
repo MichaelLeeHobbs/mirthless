@@ -13,7 +13,7 @@ import { unreadAnswer } from './encoding.js';
 import { partnerAnswer, type ConnectorMessage, type ConnectorResponse } from './base.js';
 import { answerHeaders } from './http-headers.js';
 import type { ConnectorLogger } from './logger.js';
-import { connectFailureText } from './nested-errors.js';
+import { withReason } from './nested-errors.js';
 import type { TlsClientOptions } from './tls.js';
 
 /**
@@ -116,7 +116,7 @@ function isParseError(err: Error): boolean {
 /** Node's own error for an abort does not say that the send took too long. */
 function failureOf(err: Error, signal: AbortSignal): unknown {
   if (signal.aborted) return signal.reason;
-  return err.message === '' ? new Error(connectFailureText(err), { cause: err }) : err;
+  return withReason(err);
 }
 
 function agentFor(secure: boolean, fresh: boolean): http.Agent {

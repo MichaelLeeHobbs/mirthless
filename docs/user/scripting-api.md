@@ -408,7 +408,9 @@ These globals exist **only when the host enables them** for the channel (they ar
 otherwise, so guard with `typeof`). They are `async` — `await` them. Outbound HTTP is
 subject to SSRF protection: requests to loopback, private, link-local (including cloud
 metadata at 169.254.169.254), CGNAT and other reserved addresses are blocked, both as IP
-literals and when a DNS name resolves to one. Redirects are **not** followed (the 3xx response
+literals and when a DNS name resolves to one. Where the server goes through a proxy, a name that
+it cannot look up itself is blocked too, unless the administrator allows those
+([deployment](../ops/deployment.md#behind-an-outbound-proxy)). Redirects are **not** followed (the 3xx response
 is returned to your script), and response bodies are capped at 10 MB. To reach an internal
 system, either use a destination connector or have the server administrator list the host in
 `SCRIPT_HTTP_ALLOWED_HOSTS` (comma separated host names or IP addresses, matched exactly).
