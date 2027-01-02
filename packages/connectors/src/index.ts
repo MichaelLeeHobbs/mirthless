@@ -17,7 +17,8 @@ export { asWritten } from './address.js';
 export { readAnswer } from './answer.js';
 export { answerHeadersWithCookies } from './http-headers.js';
 export { askStatus, exchange, type Answer as HttpAnswer, type OutboundRequest } from './http-exchange.js';
-export { nestedErrorMessages } from './nested-errors.js';
+export { connectFailureText, nestedErrorMessages } from './nested-errors.js';
+export { addressesOf, connectTo } from './checked-socket.js';
 export { unreadAnswer } from './encoding.js';
 
 export { createConnectorLogger, errorInfo, type ConnectorLogger } from './logger.js';

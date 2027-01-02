@@ -7,7 +7,7 @@
 ## Prerequisites
 - Logged in as admin (or a role with `datasources:*`)
 - `CONTENT_ENCRYPTION_KEY` configured (required to store credentials)
-- A reachable PostgreSQL, MySQL or SQL Server database to point at (the app DB works for a smoke test)
+- A reachable PostgreSQL, MySQL or SQL Server database to point at (the app DB works for a smoke test, by the LAN address of its machine or its Compose service name: a test refuses `localhost`)
 
 ## API Tests
 
