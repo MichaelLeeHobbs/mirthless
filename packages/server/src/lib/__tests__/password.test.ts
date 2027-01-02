@@ -46,11 +46,30 @@ describe('password hashing', () => {
     expect(await verifyPassword(`${'a1'.repeat(63)}a2`, LONG_COST_4)).toBe(false);
   });
 
-  it('verifies a long password against the bcrypt hash it was stored as before', async () => {
-    const password = 'a1'.repeat(64);
+  it.each([72, 73, 128])('takes no password of %i bytes for a plain bcrypt hash, which says nothing of what follows byte 72', async (length) => {
+    const password = 'a1'.repeat(64).slice(0, length);
 
-    expect(await verifyPassword(password, await bcrypt.hash(password, 4))).toBe(true);
-    expect(await verifyPassword(`b${password}`, await bcrypt.hash(password, 4))).toBe(false);
+    expect(await verifyPassword(password, await bcrypt.hash(password, 4))).toBe(false);
+  });
+
+  it('verifies the longest password that plain bcrypt reads to its end only with every character of it', async () => {
+    const password = `${'a'.repeat(70)}1`;
+    const hash = await hashPassword(password);
+
+    expect(hash).toMatch(/^\$2b\$/);
+    expect(await verifyPassword(password, hash)).toBe(true);
+    expect(await verifyPassword(`${password}x`, hash)).toBe(false);
+    expect(await verifyPassword(`${password.slice(0, -1)}2`, hash)).toBe(false);
+  });
+
+  it.each(['Broken-horse-4', 'a1'.repeat(40)])('has no hash for a password with half of a character pair, and matches none with it (#%#)', async (start) => {
+    await expect(hashPassword(`${start}\uD83D`)).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    const hash = await hashPassword(`${start}\uFFFD`);
+
+    for (const half of ['\uD83D', '\uDE00']) expect(await verifyPassword(start + half, hash)).toBe(false);
+    expect(await verifyPassword(`${start}\uFFFD`, hash)).toBe(true);
+    const whole = await hashPassword(`${start}\u{1F600}`);
+    expect(await verifyPassword(`${start}\u{1F600}`, whole)).toBe(true);
   });
 
   it('leaves the event loop free while several comparisons run', async () => {

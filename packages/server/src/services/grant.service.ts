@@ -36,6 +36,12 @@ export interface GrantActor {
   readonly ipAddress?: string | null;
 }
 
+export interface AdminAccount {
+  readonly id: string;
+  readonly username: string;
+  readonly enabled: boolean;
+}
+
 export interface AdminLossCheck {
   readonly userId: string;
   /** The user is being disabled or deleted. */
@@ -466,10 +472,13 @@ export class GrantService {
     }
   }
 
-  /** Takes the access lock. What it returns says whether a user holds the admin role now. */
-  static async adminCheck(tx: AuditTransaction): Promise<(userId: string) => Promise<boolean>> {
+  /** Takes the access lock. The people who hold the admin role now, disabled ones too. */
+  static async lockAdmins(tx: AuditTransaction): Promise<readonly AdminAccount[]> {
     const adminRoleId = await lockAccess(tx);
-    return (userId) => holdsAdmin(tx, adminRoleId, userId);
+    return tx.selectDistinct({ id: users.id, username: users.username, enabled: users.enabled }).from(assignments)
+      .innerJoin(users, eq(users.id, assignments.userId))
+      .where(and(eq(assignments.roleId, adminRoleId), eq(users.kind, USER_KIND.PERSON), isLiveAssignment()))
+      .orderBy(asc(users.username));
   }
 
   static heldRoleNames(tx: AuditTransaction, userId: string): Promise<readonly string[]> {

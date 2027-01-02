@@ -14,8 +14,8 @@ What a single change needs from you is in the sections below, and for newer chan
   (`docker/server-entrypoint.sh`) runs `node packages/server/migrate.mjs` on every
   start, *before* the server boots. It migrates as the table owner (`MIGRATION_DATABASE_URL`), then grants the server's own role (`DATABASE_URL`) and checks it; see [Database roles](#database-roles). Migrations are **fail-loud** — if a migration
   or the role step errors, the container exits and the server never serves against a half-migrated
-  schema or as the wrong role. It then runs an idempotent seed unless `SEED_ON_START=false`. The seed creates the admin user,
-  roles, permissions and default settings only; demo channels and data are seeded only when
+  schema or as the wrong role. It then runs an idempotent seed unless `SEED_ON_START=false`. The seed creates the admin user
+  (only in a database without accounts), the Default channel group and default settings only; demo channels and data are seeded only when
   `SEED_DEMO_DATA=true`.
 - **Roles:** a user's permissions come from their role in code at every request, so an upgrade that changes a role applies to existing users at once. Check the matrix in [Access control](../user/access-control.md#role-and-permission-matrix) after upgrading.
 - **Local / non-Docker:** run `pnpm db:migrate` yourself before `pnpm start` /
@@ -42,7 +42,7 @@ On every start the migration step, as the owner, creates the server role if it i
 | Only `SELECT, INSERT` on `events` | The audit trail is appended and read, never rewritten or deleted row by row |
 | `EXECUTE` on `purge_events(integer)` | **Purge Old Events** on the Events page. This owner function (migration 0016) deletes only events at least one day old, the minimum the API allows, so a stolen connection cannot erase recent events |
 | `EXECUTE` on `purge_deleted_channel(uuid)` | **Deleted channels** on the Data pruner page. Only a table's owner may empty it at once. This owner function (migration 0029) empties the five message tables of one channel that is deleted, and nothing else |
-| `USAGE` on every sequence in `public` | `nextval()` for the serial ids |
+| `USAGE` on every sequence in `public` | `nextval()` for the serial ids, and for the order of sign-ins and ended sessions (D-704) |
 | `EXECUTE` on `create_channel_partitions(uuid)` | Only a table's owner may add a partition to it. This owner function (migration 0016) creates the six message partitions of a channel that exists, and nothing else |
 | Default privileges for tables and sequences the owner creates later | The partitions that function creates, and the next migration's tables, get the same grants at once |
 | Ownership of schema `pgboss` and everything in it | The job queue (pg-boss, which runs the scheduled data pruner) creates, migrates and maintains its own tables while the server runs. Migration 0016 creates the schema, so the role needs no `CREATE` on the database. The schema holds no PHI, and owning it gives no rights outside it. On an install whose server ran as the owner, the step hands over the tables pg-boss made, jobs included |
@@ -832,7 +832,7 @@ An update of a data source that changes its database type, host, port, database,
 - Someone whose account is locked is no longer told so, or for how long. An administrator finds the reason of each refusal in the audit log (`USER_LOGIN_FAILED`; for a lock `invalid_password_locked` and then `account_locked`), and can use Unlock on the Users page at any time. That page shows whether an account is disabled, not whether it is locked.
 - When the server cannot check the sign-in, because of the database for example, the route answers 503 instead of 401. It still counts as a failed attempt of the client address.
 
-Every character of a password now counts. bcrypt reads 72 bytes (72 characters, fewer with accents or symbols outside ASCII), so a password of 72 bytes or more was checked by its first 72. Every existing password keeps working as it did. People with a password that long should set it again, under Change Password; it can be the same one. The server cannot tell who they are. After a downgrade, a password of 72 bytes or more set on the new version does not work, and another admin has to reset it: before a downgrade, make sure that one admin has a shorter one.
+Every character of a password now counts. bcrypt reads 72 bytes (72 characters, fewer with accents or symbols outside ASCII), so a password of 72 bytes or more was checked by its first 72. A password that long which was set before no longer signs in, and [has to be set again](upgrade-notes/d704-long-passwords.md) (D-704). Every shorter one keeps working. After a downgrade, a password of 72 bytes or more set on the new version does not work, and another admin has to reset it: before a downgrade, make sure that one admin has a shorter one.
 
 ## Wrong current passwords count towards the account lock (D-415)
 

@@ -19,6 +19,10 @@ describe('a signed value', () => {
     expect(readSignedValue('another-purpose', signValue('a-purpose', { who: 'pat' }, 1_000), schema)).toBeNull();
   });
 
+  it('is refused when it has another form, as one from before an upgrade may', () => {
+    expect(readSignedValue('a-purpose', signValue('a-purpose', { name: 'pat' }, 1_000), schema)).toBeNull();
+  });
+
   it('is refused when it is altered, not signed, or missing', () => {
     const text = signValue('a-purpose', { who: 'pat' }, 1_000);
     const [payload = '', signature = ''] = text.split('.');

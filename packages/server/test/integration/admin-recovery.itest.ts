@@ -3,12 +3,13 @@
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcrypt';
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import { describeIntegration, loadServerModules, userWithRole, type ServerModules } from './_setup.js';
 
 const SERVER_DIR = fileURLToPath(new URL('../../', import.meta.url));
 const PASSWORD = 'Correct-horse-1';
 const RUN_LIMIT_MS = 120_000;
+const PRINTED_PASSWORD = /^ {4}(\S+)$/m;
 
 interface Account { readonly id: string; readonly username: string }
 interface Run { readonly code: number; readonly stdout: string; readonly stderr: string }
@@ -71,7 +72,7 @@ describeIntegration('letting an administrator back in from the server (real Post
     const run = await command(admin.username);
 
     expect(run.code, run.stderr).toBe(0);
-    const password = /^ {4}(\S+)$/m.exec(run.stdout)?.[1] ?? '';
+    const password = PRINTED_PASSWORD.exec(run.stdout)?.[1] ?? '';
     const signedIn = await AuthService.login(admin.username, password);
     expect(signedIn.ok && signedIn.value.user.mustChangePassword).toBe(true);
     expect((await AuthService.login(admin.username, PASSWORD)).ok).toBe(false);
@@ -83,8 +84,12 @@ describeIntegration('letting an administrator back in from the server (real Post
     expect(await stored(other)).toEqual(untouched);
   }, RUN_LIMIT_MS);
 
-  it('changes nobody who is not an administrator, or does not exist', async () => {
+  it('changes nobody who is not an administrator, or does not exist, and names the administrators', async () => {
     const viewer = await account('viewer', ', enabled = false');
+    const admin = await account('admin');
+    const disabled = await account('admin', ', enabled = false');
+    const lapsed = await account('admin');
+    await mods.pool.query(`UPDATE assignments SET expires_at = now() - interval '1 minute' WHERE user_id = $1`, [lapsed.id]);
     const before = await stored(viewer);
 
     const run = await command(viewer.username);
@@ -92,24 +97,32 @@ describeIntegration('letting an administrator back in from the server (real Post
 
     expect(run.code).toBe(1);
     expect(run.stderr).toContain('Nothing was changed.');
-    expect(run.stderr).toContain('does not hold the admin role');
+    expect(run.stderr).toContain(`${viewer.username} does not hold the admin role`);
+    const named = run.stderr.split(/\r?\n/).filter((line) => line.startsWith('    ')).map((line) => line.trim());
+    expect(named).toEqual(expect.arrayContaining([admin.username, `${disabled.username} (disabled)`]));
+    expect(named.join()).not.toContain(lapsed.username);
+    expect(named.join()).not.toContain(viewer.username);
     expect(await stored(viewer)).toEqual(before);
     expect(unknown.error).toHaveProperty('code', 'NOT_FOUND');
+    expect(unknown.error?.message).toContain(admin.username);
   }, RUN_LIMIT_MS);
 
-  it('changes nothing when the audit log cannot record it', async () => {
-    const { AuditService } = await import('../../src/services/audit.service.js');
-    // An enabled account, so that the record of the recovery is the only one.
-    const admin = await account('admin', `, locked_until = now() + interval '10 minutes'`);
+  it.each(['USER_ENABLED_CHANGED', 'ADMIN_RECOVERED'])('AUTH-BRK-06: changes nothing when the audit log cannot record %s, and says so', async (action) => {
+    const admin = await account('admin', `, enabled = false, locked_until = now() + interval '10 minutes'`);
+    await mods.pool.query(`INSERT INTO user_identities (user_id, issuer, subject) VALUES ($1, 'https://login.hospital.example', $2)`, [admin.id, admin.username]);
     const before = await stored(admin);
-    const down = vi.spyOn(AuditService, 'recordInTx').mockRejectedValue(new Error('the audit log is full'));
+    await mods.pool.query(`CREATE FUNCTION itest_refuse_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`);
+    await mods.pool.query(`CREATE TRIGGER itest_refuse_record BEFORE INSERT ON audit_log FOR EACH ROW WHEN (NEW.action = '${action}') EXECUTE FUNCTION itest_refuse_record()`);
 
-    const result = await recoverAdmin(admin.username);
-    down.mockRestore();
+    const run = await command(admin.username).finally(() => mods.pool.query('DROP FUNCTION itest_refuse_record() CASCADE'));
 
-    expect(result.ok).toBe(false);
+    expect(run.code).toBe(1);
+    expect(run.stdout).not.toMatch(PRINTED_PASSWORD);
+    expect(run.stderr).toContain('Nothing was changed. The audit log could not record this');
+    expect(run.stderr).not.toContain('may have taken effect');
     expect(await stored(admin)).toEqual(before);
-  });
+    expect(await recordsOf(admin)).toEqual([]);
+  }, RUN_LIMIT_MS);
 
   it('does not say that nothing was changed when the database failed', async () => {
     const run = await command('admin', { DATABASE_URL: 'postgresql://nobody:nothing@127.0.0.1:1/none' });
