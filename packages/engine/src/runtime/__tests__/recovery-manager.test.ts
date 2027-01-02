@@ -37,7 +37,9 @@ function makeStore(
       },
     ),
     markProcessed: vi.fn().mockResolvedValue(ok(undefined)),
-    finishSource: vi.fn().mockResolvedValue(ok(undefined)),
+    hasSourceError: vi.fn().mockResolvedValue(ok(false)),
+    finalizeMessage: vi.fn().mockResolvedValue(ok(undefined)),
+    endFailed: vi.fn().mockResolvedValue(ok(undefined)),
   };
 }
 
@@ -64,13 +66,13 @@ describe('RecoveryManager, for one message', () => {
     const { store, done } = finish(routed, vi.fn(), redispatch);
     expect(await done).toBe(true);
     expect(redispatch).toHaveBeenCalledOnce();
-    expect(store.markProcessed).toHaveBeenCalledOnce();
+    expect(store.finalizeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 1, 'SENT');
   });
 
   it('has it left when a destination was left, or it could not be closed', async () => {
     expect(await finish(routed, vi.fn(), vi.fn().mockResolvedValue(fail('no database'))).done).toBe(false);
     const { store, done } = finish(routed, vi.fn(), vi.fn().mockResolvedValue(ok('SENT')));
-    vi.mocked(store.markProcessed).mockResolvedValue(fail('no database'));
+    vi.mocked(store.finalizeMessage).mockResolvedValue(fail('no database'));
     expect(await done).toBe(false);
   });
 
@@ -167,8 +169,8 @@ describe('RecoveryManager', () => {
 
     expect(result.ok && result.value).toMatchObject({ recovered: 0, errors: 0, skipped: 2 });
     expect(redispatch).not.toHaveBeenCalled();
-    expect(store.finishSource).toHaveBeenCalledWith(CHANNEL_ID, 3, 'SENT');
-    expect(store.markProcessed).toHaveBeenCalledWith(CHANNEL_ID, 3);
+    expect(store.finalizeMessage).toHaveBeenCalledWith(CHANNEL_ID, 3, 'SENT');
+    expect(store.markProcessed).not.toHaveBeenCalled();
   });
 
   it('skips SENT/FILTERED/ERROR status connectors', async () => {
@@ -217,7 +219,9 @@ describe('RecoveryManager', () => {
       getUnprocessedMessages: vi.fn().mockResolvedValue(ok(msgs)),
       getConnectorMessages: vi.fn().mockResolvedValue(fail('db error')),
       markProcessed: vi.fn().mockResolvedValue(ok(undefined)),
-      finishSource: vi.fn().mockResolvedValue(ok(undefined)),
+      hasSourceError: vi.fn(),
+      finalizeMessage: vi.fn().mockResolvedValue(ok(undefined)),
+      endFailed: vi.fn().mockResolvedValue(ok(undefined)),
       runsOf: () => ({ count: vi.fn(), end: vi.fn() }),
     };
     const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
@@ -264,7 +268,9 @@ describe('RecoveryManager', () => {
       getUnprocessedMessages: vi.fn().mockResolvedValue(fail('db down')),
       getConnectorMessages: vi.fn(),
       markProcessed: vi.fn(),
-      finishSource: vi.fn(),
+      hasSourceError: vi.fn(),
+      finalizeMessage: vi.fn(),
+      endFailed: vi.fn().mockResolvedValue(ok(undefined)),
       runsOf: () => ({ count: vi.fn(), end: vi.fn() }),
     };
     const reprocess = vi.fn();
@@ -293,8 +299,8 @@ describe('RecoveryManager', () => {
     const result = await new RecoveryManager(store, vi.fn(), redispatch).recover(CHANNEL_ID, RUNNING);
 
     expect(result.ok && result.value).toMatchObject(counts);
-    expect(store.finishSource).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 8, outcome === 'ERROR' ? 'ERROR' : 'SENT');
-    expect(store.markProcessed).toHaveBeenCalledWith(CHANNEL_ID, 8);
+    expect(store.finalizeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 8, outcome === 'ERROR' ? 'ERROR' : 'SENT');
+    expect(store.markProcessed).not.toHaveBeenCalled();
   });
 
   it('goes on with the other destinations after one it could not record, and leaves the message unprocessed', async () => {
@@ -307,7 +313,7 @@ describe('RecoveryManager', () => {
 
     expect(redispatch.mock.calls.map((c: unknown[]) => c[1])).toEqual([row(9, 1, 'RECEIVED'), row(9, 2, 'RECEIVED')]);
     expect(result.ok && result.value).toMatchObject({ recovered: 1, errors: 1 });
-    expect(store.finishSource).not.toHaveBeenCalled();
+    expect(store.finalizeMessage).not.toHaveBeenCalled();
     expect(store.markProcessed).not.toHaveBeenCalled();
   });
 
@@ -395,7 +401,7 @@ describe('RecoveryManager', () => {
 
     expect(reprocess).not.toHaveBeenCalled();
     expect(redispatch).toHaveBeenCalledWith(CHANNEL_ID, row(21, 2, 'RECEIVED'), undefined);
-    expect(store.markProcessed).toHaveBeenCalledWith(CHANNEL_ID, 21);
+    expect(store.finalizeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 21, 'SENT');
   });
 
   it('marks a message processed when every connector is already final', async () => {
@@ -408,7 +414,7 @@ describe('RecoveryManager', () => {
 
     await mgr.recover(CHANNEL_ID, RUNNING);
 
-    expect(store.markProcessed).toHaveBeenCalledWith(CHANNEL_ID, 22);
+    expect(store.finalizeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 22, 'SENT');
   });
 
   it('gives a routed source its final status: SENT when every destination delivered', async () => {
@@ -424,20 +430,92 @@ describe('RecoveryManager', () => {
 
     await new RecoveryManager(store, vi.fn(), redispatch).recover(CHANNEL_ID, RUNNING);
 
-    expect(store.finishSource).toHaveBeenCalledWith(CHANNEL_ID, 30, 'SENT');
-    expect(store.markProcessed).toHaveBeenCalledWith(CHANNEL_ID, 30);
+    expect(store.finalizeMessage).toHaveBeenCalledWith(CHANNEL_ID, 30, 'SENT');
   });
 
-  it('gives a routed source ERROR when a destination ended in error', async () => {
-    const msgs: UnprocessedMessage[] = [{ messageId: 31, channelId: CHANNEL_ID, interruptedRuns: 0 }];
-    const conns = new Map<number, ConnectorMessageRecord[]>([
-      [31, [row(31, 0, 'TRANSFORMED'), row(31, 1, 'SENT'), row(31, 2, 'ERROR')]],
-    ]);
-    const store = makeStore(msgs, conns);
+  it('gives a routed source ERROR when a destination failed in recovery, whose redispatch has raised the alert', async () => {
+    const store = makeStore([{ messageId: 31, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map());
+    vi.mocked(store.getConnectorMessages)
+      .mockResolvedValueOnce(ok([row(31, 0, 'TRANSFORMED'), row(31, 1, 'SENT'), row(31, 2, 'RECEIVED')]))
+      .mockResolvedValueOnce(ok([row(31, 0, 'TRANSFORMED'), row(31, 1, 'SENT'), row(31, 2, 'ERROR')]));
+
+    await new RecoveryManager(store, vi.fn(), vi.fn().mockResolvedValue(ok('ERROR'))).recover(CHANNEL_ID, RUNNING);
+
+    expect(store.finalizeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 31, 'ERROR');
+    expect(store.endFailed).not.toHaveBeenCalled();
+  });
+
+  const SOURCE = ['SOURCE_CONNECTOR', 'PREPROCESSOR_SCRIPT', 'SOURCE_FILTER', 'SOURCE_TRANSFORMER'];
+  const POSTPROCESSOR = ['POSTPROCESSOR_SCRIPT', 'SOURCE_CONNECTOR'];
+  const DESTINATION = ['DESTINATION_CONNECTOR', 'DESTINATION_FILTER', 'DESTINATION_TRANSFORMER'];
+  it.each([
+    ['its postprocessor', true, 'SENT', POSTPROCESSOR],
+    ['a destination', false, 'ERROR', DESTINATION],
+    ['both', true, 'ERROR', [...POSTPROCESSOR, ...DESTINATION]],
+  ])('ends a routed message as one that had failed, with an alert of each type it may have, when before the stop it failed in %s (#947)', async (_where, sourceError, destination, types) => {
+    const store = makeStore([{ messageId: 33, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[33, [row(33, 0, 'TRANSFORMED'), row(33, 1, destination)]]]));
+    vi.mocked(store.hasSourceError).mockResolvedValue(ok(sourceError));
 
     await new RecoveryManager(store, vi.fn(), vi.fn()).recover(CHANNEL_ID, RUNNING);
 
-    expect(store.finishSource).toHaveBeenCalledWith(CHANNEL_ID, 31, 'ERROR');
+    expect(store.endFailed).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 33, types);
+    expect(store.finalizeMessage).not.toHaveBeenCalled();
+  });
+
+  it('ends a message as one that had failed when one destination failed before the stop and another in recovery (#947)', async () => {
+    const store = makeStore([{ messageId: 38, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[38, [row(38, 0, 'TRANSFORMED'), row(38, 1, 'ERROR'), row(38, 2, 'RECEIVED')]]]));
+
+    await new RecoveryManager(store, vi.fn(), vi.fn().mockResolvedValue(ok('ERROR'))).recover(CHANNEL_ID, RUNNING);
+
+    expect(store.endFailed).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 38, DESTINATION);
+  });
+
+  it('leaves a message unprocessed when whether it had failed cannot be read (#947)', async () => {
+    const store = makeStore([{ messageId: 34, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[34, [row(34, 0, 'TRANSFORMED'), row(34, 1, 'SENT')]]]));
+    vi.mocked(store.hasSourceError).mockResolvedValue(fail('no database'));
+
+    const result = await new RecoveryManager(store, vi.fn(), vi.fn()).recover(CHANNEL_ID, RUNNING);
+
+    expect(result.ok && result.value.errors).toBe(1);
+    expect(store.finalizeMessage).not.toHaveBeenCalled();
+    expect(store.markProcessed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['before its destinations were recorded', [row(35, 0, 'RECEIVED')], SOURCE],
+    ['after they were', [row(35, 0, 'RECEIVED'), row(35, 1, 'RECEIVED')], SOURCE],
+    ['once its source was done, and it had no destination', [row(35, 0, 'TRANSFORMED')], POSTPROCESSOR],
+  ])('closes a message that had failed %s as ERROR, and does not run it again (#947)', async (_when, connectors, types) => {
+    const store = makeStore([{ messageId: 35, channelId: CHANNEL_ID, interruptedRuns: 0 }], new Map([[35, connectors]]));
+    vi.mocked(store.hasSourceError).mockResolvedValue(ok(true));
+    const [reprocess, redispatch] = [vi.fn().mockResolvedValue(ok('RAN')), vi.fn().mockResolvedValue(ok('SENT'))];
+
+    const result = await new RecoveryManager(store, reprocess, redispatch).recover(CHANNEL_ID, RUNNING);
+
+    expect(reprocess).not.toHaveBeenCalled();
+    expect(redispatch).not.toHaveBeenCalled();
+    expect(store.runs.count).not.toHaveBeenCalled();
+    expect(store.endFailed).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 35, types);
+    expect(store.finalizeMessage).not.toHaveBeenCalled();
+    expect(result.ok && result.value).toMatchObject({ recovered: 0, errors: 1 });
+  });
+
+  it('has a failed message left when its end cannot be saved (#947)', async () => {
+    const store = makeStore([], new Map([[36, [row(36, 0, 'RECEIVED')]]]));
+    vi.mocked(store.hasSourceError).mockResolvedValue(ok(true));
+    vi.mocked(store.endFailed).mockResolvedValue(fail('db down'));
+
+    expect(await new RecoveryManager(store, vi.fn(), vi.fn()).finishMessage(CHANNEL_ID, 36, RUNNING)).toBe(false);
+  });
+
+  it('does not run a message again when whether it had failed cannot be read (#947)', async () => {
+    const store = makeStore([], new Map([[37, [row(37, 0, 'RECEIVED')]]]));
+    vi.mocked(store.hasSourceError).mockResolvedValue(fail('no database'));
+    const reprocess = vi.fn().mockResolvedValue(ok('RAN'));
+
+    expect(await new RecoveryManager(store, reprocess, vi.fn()).finishMessage(CHANNEL_ID, 37, RUNNING)).toBe(false);
+    expect(reprocess).not.toHaveBeenCalled();
+    expect(store.endFailed).not.toHaveBeenCalled();
   });
 
   it('does not touch a source that already has its final status', async () => {
@@ -449,7 +527,7 @@ describe('RecoveryManager', () => {
 
     await new RecoveryManager(store, vi.fn(), vi.fn()).recover(CHANNEL_ID, RUNNING);
 
-    expect(store.finishSource).not.toHaveBeenCalled();
+    expect(store.finalizeMessage).not.toHaveBeenCalled();
     expect(store.markProcessed).toHaveBeenCalledWith(CHANNEL_ID, 32);
   });
 
@@ -459,7 +537,7 @@ describe('RecoveryManager', () => {
       [33, [row(33, 0, 'TRANSFORMED'), row(33, 1, 'SENT')]],
     ]);
     const store = makeStore(msgs, conns);
-    vi.mocked(store.finishSource).mockResolvedValue(fail('db down'));
+    vi.mocked(store.finalizeMessage).mockResolvedValue(fail('db down'));
 
     const result = await new RecoveryManager(store, vi.fn(), vi.fn()).recover(CHANNEL_ID, RUNNING);
 
@@ -592,7 +670,7 @@ describe('RecoveryManager', () => {
       await new RecoveryManager(store, vi.fn(), redispatch).recover(CHANNEL_ID, RUNNING);
 
       expect(redispatch.mock.calls).toEqual([[CHANNEL_ID, row(1, 2, 'RECEIVED'), TOO_OFTEN], [CHANNEL_ID, row(1, 3, 'RECEIVED'), TOO_OFTEN]]);
-      expect(store.markProcessed).toHaveBeenCalledOnce();
+      expect(store.finalizeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 1, 'SENT');
       expect(store.runs.end).toHaveBeenCalledExactlyOnceWith(1, true);
     });
 
@@ -613,7 +691,7 @@ describe('RecoveryManager', () => {
       await new RecoveryManager(store, vi.fn(), vi.fn()).recover(CHANNEL_ID, RUNNING);
 
       expect(store.runs.count).not.toHaveBeenCalled();
-      expect(store.markProcessed).toHaveBeenCalledOnce();
+      expect(store.finalizeMessage).toHaveBeenCalledExactlyOnceWith(CHANNEL_ID, 1, 'SENT');
     });
 
     it.each([

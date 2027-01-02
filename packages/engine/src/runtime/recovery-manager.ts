@@ -1,4 +1,5 @@
 import { tryCatch, type Result } from '@galvanigraph/core-util';
+import type { RaisedErrorType } from '../alerts/alert-evaluator.js';
 import type { RedispatchOutcome } from './destination-redispatcher.js';
 import { INTERRUPTED_TOO_OFTEN, MAX_INTERRUPTIONS, type RunCounter } from './run-limit.js';
 
@@ -23,12 +24,17 @@ export interface RecoveryStore {
    */
   getUnprocessedMessages(channelId: string, afterMessageId: number, limit: number): Promise<Result<readonly UnprocessedMessage[]>>;
   getConnectorMessages(channelId: string, messageId: number): Promise<Result<readonly ConnectorMessageRecord[]>>;
+  /** For a message whose source has its final status. */
   markProcessed(channelId: string, messageId: number): Promise<Result<void>>;
+  /** Why the message failed is stored with its source, as the pipeline does before it gives the source its ERROR. */
+  hasSourceError(channelId: string, messageId: number): Promise<Result<boolean>>;
+  /** The source's final status, its count and the processed mark: all of them or none. */
+  finalizeMessage(channelId: string, messageId: number, status: 'SENT' | 'ERROR'): Promise<Result<void>>;
   /**
-   * Give the source connector its final status, as the pipeline would have at
-   * the end of the message: ERROR when a destination failed, SENT otherwise.
+   * The same, as ERROR, for a message that had failed before the stop: nobody may have been alerted to it yet.
+   * Where it failed is not stored, so `errorTypes` has every type that the alert may be set for.
    */
-  finishSource(channelId: string, messageId: number, status: 'SENT' | 'ERROR'): Promise<Result<void>>;
+  endFailed(channelId: string, messageId: number, errorTypes: readonly RaisedErrorType[]): Promise<Result<void>>;
   runsOf(channelId: string): RunCounter;
 }
 
@@ -68,6 +74,10 @@ interface RunOutcome extends MessageOutcome {
   readonly finished: boolean;
 }
 
+const SOURCE_FAILURE: readonly RaisedErrorType[] = ['SOURCE_CONNECTOR', 'PREPROCESSOR_SCRIPT', 'SOURCE_FILTER', 'SOURCE_TRANSFORMER'];
+const FAILURE_ONCE_ROUTED: readonly RaisedErrorType[] = ['POSTPROCESSOR_SCRIPT', 'SOURCE_CONNECTOR'];
+const DESTINATION_FAILURE: readonly RaisedErrorType[] = ['DESTINATION_CONNECTOR', 'DESTINATION_FILTER', 'DESTINATION_TRANSFORMER'];
+
 const PAGE_SIZE = 200;
 const CONCURRENCY = 5;
 
@@ -87,6 +97,10 @@ function nextToRun(messages: readonly UnprocessedMessage[], from: number): reado
 function stoppedBeforeRouting(connectors: readonly ConnectorMessageRecord[]): boolean {
   const source = connectors.find((c) => c.metaDataId === 0);
   return source?.status === 'RECEIVED' || (source?.status === 'TRANSFORMED' && !connectors.some((c) => c.metaDataId > 0));
+}
+
+function hasFailedDestination(connectors: readonly ConnectorMessageRecord[]): boolean {
+  return connectors.some((c) => c.metaDataId > 0 && c.status === 'ERROR');
 }
 
 export class RecoveryManager {
@@ -144,7 +158,8 @@ export class RecoveryManager {
 
   /**
    * A message the crash hit before routing is run again from its raw content, and the
-   * pipeline finishes it. Otherwise each destination still RECEIVED is redispatched, and
+   * pipeline finishes it, but for one that had failed: its sender may know, and have sent it again.
+   * Otherwise each destination still RECEIVED is redispatched, and
    * the message is closed once every destination has an outcome. One that server stops interrupted
    * too often is not run: what is left of it ends in ERROR.
    */
@@ -158,6 +173,15 @@ export class RecoveryManager {
     if (connectors.length === 0) return { recovered: 0, errors: 0, skipped: 0, left: false };
     const unrouted = stoppedBeforeRouting(connectors);
     if (!unrouted && !connectors.some((c) => c.status === 'RECEIVED')) return this.finishRouted({ channelId, messageId, connectors }, stop);
+    if (unrouted) {
+      const failed = await this.store.hasSourceError(channelId, messageId);
+      if (!failed.ok) return { recovered: 0, errors: 1, skipped: 0, left: true };
+      if (failed.value) {
+        const received = connectors.some((c) => c.metaDataId === 0 && c.status === 'RECEIVED');
+        const closed = await this.store.endFailed(channelId, messageId, received ? SOURCE_FAILURE : FAILURE_ONCE_ROUTED);
+        return { recovered: 0, errors: 1, skipped: 0, left: !closed.ok };
+      }
+    }
 
     const runs = this.store.runsOf(channelId);
     const begun = await runs.count(messageId);
@@ -206,9 +230,9 @@ export class RecoveryManager {
   /**
    * A source that had routed the message (TRANSFORMED) never reached its final
    * status because the server stopped first; give it one now, from the
-   * destinations as they stand after recovery, so the message does not sit in
-   * the browser looking unfinished. A queued destination is the queue's from
-   * here on, as it is when the pipeline ends.
+   * destinations as they stand after recovery and from what had failed before
+   * the stop, so the message does not sit in the browser looking unfinished.
+   * A queued destination is the queue's from here on, as it is when the pipeline ends.
    */
   private async closeMessage(
     channelId: string,
@@ -216,14 +240,17 @@ export class RecoveryManager {
     before: readonly ConnectorMessageRecord[],
   ): Promise<boolean> {
     const source = before.find((c) => c.metaDataId === 0);
-    if (source?.status === 'TRANSFORMED') {
-      const now = await this.store.getConnectorMessages(channelId, messageId);
-      if (!now.ok) return false;
-      const failed = now.value.some((c) => c.metaDataId > 0 && c.status === 'ERROR');
-      const finished = await this.store.finishSource(channelId, messageId, failed ? 'ERROR' : 'SENT');
-      if (!finished.ok) return false;
-    }
-    const marked = await this.store.markProcessed(channelId, messageId);
-    return marked.ok;
+    if (source?.status !== 'TRANSFORMED') return (await this.store.markProcessed(channelId, messageId)).ok;
+    const now = await this.store.getConnectorMessages(channelId, messageId);
+    if (!now.ok) return false;
+    const sourceError = await this.store.hasSourceError(channelId, messageId);
+    if (!sourceError.ok) return false;
+    const failedBefore = [
+      ...(sourceError.value ? FAILURE_ONCE_ROUTED : []),
+      ...(hasFailedDestination(before) ? DESTINATION_FAILURE : []),
+    ];
+    if (failedBefore.length > 0) return (await this.store.endFailed(channelId, messageId, failedBefore)).ok;
+    // The redispatch of a destination that failed just now has raised its alert.
+    return (await this.store.finalizeMessage(channelId, messageId, hasFailedDestination(now.value) ? 'ERROR' : 'SENT')).ok;
   }
 }

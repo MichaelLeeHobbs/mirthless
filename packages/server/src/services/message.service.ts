@@ -6,7 +6,7 @@ import { emitToRoomCoalesced } from '../lib/socket.js';
 import { storedText } from '../lib/content-crypto.js';
 import { ServiceError } from '../lib/service-error.js';
 import type { MessageRun } from '../lib/runs-under-way.js';
-import type { ContentRow, MessageOrigin, NewMessage } from '@galvanigraph/engine';
+import { FINAL_STAT, type ContentRow, type FinalStatus, type MessageOrigin, type NewMessage } from '@galvanigraph/engine';
 import {
   messages,
   connectorMessages,
@@ -56,6 +56,12 @@ interface Received extends NewMessage {
 
 type StatField = 'received' | 'filtered' | 'sent' | 'errored';
 
+/** Of a channel that encrypts what it stores, already encrypted. */
+export interface StoredText {
+  readonly content: string;
+  readonly isEncrypted: boolean;
+}
+
 // Both events are coalesced per room (D-306): listeners only refetch, so the payload
 // carries only what stays true for every event a window collapses.
 
@@ -98,6 +104,26 @@ async function lockUnrouted(tx: Parameters<Parameters<typeof db.transaction>[0]>
     throw new ServiceError('CONFLICT', `Message ${String(messageId)} cannot be run again: it has been routed, finished or deleted`);
   }
   return message;
+}
+
+async function putContent(on: Pick<DbTransaction, 'insert'>, row: typeof messageContent.$inferInsert): Promise<void> {
+  const { content, dataType, isEncrypted } = row;
+  await on.insert(messageContent).values(row).onConflictDoUpdate({
+    target: [messageContent.channelId, messageContent.messageId, messageContent.metaDataId, messageContent.contentType],
+    set: { content, dataType, isEncrypted },
+  });
+}
+
+async function countOne(on: Pick<DbTransaction, 'execute'>, channelId: string, metaDataId: number, serverId: string, field: StatField): Promise<void> {
+  const lifetimeField = `${field}_lifetime` as const;
+  await on.execute(sql`
+        INSERT INTO message_statistics (channel_id, meta_data_id, server_id, ${sql.raw(field)}, ${sql.raw(lifetimeField)})
+        VALUES (${channelId}, ${metaDataId}, ${serverId}, 1, 1)
+        ON CONFLICT (channel_id, meta_data_id, server_id)
+        DO UPDATE SET
+          ${sql.raw(field)} = message_statistics.${sql.raw(field)} + 1,
+          ${sql.raw(lifetimeField)} = message_statistics.${sql.raw(lifetimeField)} + 1
+      `);
 }
 
 function mustBeThere(updated: readonly unknown[], messageId: number, metaDataId: number): void {
@@ -194,20 +220,7 @@ export class MessageService {
     dataType: string,
     encrypted?: boolean,
   ): Promise<Result<void>> {
-    return tryCatch(async () => {
-      await db.insert(messageContent).values({
-        channelId,
-        messageId,
-        metaDataId,
-        contentType,
-        content,
-        dataType,
-        isEncrypted: encrypted ?? false,
-      }).onConflictDoUpdate({
-        target: [messageContent.channelId, messageContent.messageId, messageContent.metaDataId, messageContent.contentType],
-        set: { content, dataType, isEncrypted: encrypted ?? false },
-      });
-    });
+    return tryCatch(() => putContent(db, { channelId, messageId, metaDataId, contentType, content, dataType, isEncrypted: encrypted ?? false }));
   }
 
   /** Nothing to remove is a success. */
@@ -439,16 +452,7 @@ export class MessageService {
     field: StatField,
   ): Promise<Result<void>> {
     return tryCatch(async () => {
-      const lifetimeField = `${field}_lifetime` as const;
-      await db.execute(sql`
-        INSERT INTO message_statistics (channel_id, meta_data_id, server_id, ${sql.raw(field)}, ${sql.raw(lifetimeField)})
-        VALUES (${channelId}, ${metaDataId}, ${serverId}, 1, 1)
-        ON CONFLICT (channel_id, meta_data_id, server_id)
-        DO UPDATE SET
-          ${sql.raw(field)} = message_statistics.${sql.raw(field)} + 1,
-          ${sql.raw(lifetimeField)} = message_statistics.${sql.raw(lifetimeField)} + 1
-      `);
-
+      await countOne(db, channelId, metaDataId, serverId, field);
       emitStatsUpdate();
     });
   }
@@ -601,19 +605,39 @@ export class MessageService {
     });
   }
 
+  /** Why the message failed is stored with its source. */
+  static async hasSourceError(channelId: string, messageId: number): Promise<Result<boolean>> {
+    return tryCatch(async () => {
+      const found = await db.select({ messageId: messageContent.messageId }).from(messageContent).where(and(
+        eq(messageContent.channelId, channelId),
+        eq(messageContent.messageId, messageId),
+        eq(messageContent.metaDataId, 0),
+        eq(messageContent.contentType, CONTENT_TYPE.PROCESSING_ERROR),
+      ));
+      return found.length > 0;
+    });
+  }
+
   /**
-   * Finishes as ERROR a message that stopped before it was routed and cannot be run again. Refused once it
-   * was routed, and for a message that is finished or gone. Its custom metadata stays: in a storage mode
-   * that keeps no content nothing else says which message it was.
+   * Finishes as ERROR, and counts, a message that stopped before it was routed and cannot be run again. Refused
+   * once it was routed, and for a message that is finished or gone. Its custom metadata stays: in a storage mode
+   * that keeps no content nothing else says which message it was. Such a mode gives no `reason`.
    */
-  static async failUnrouted(channelId: string, messageId: number): Promise<Result<void>> {
-    return tryCatch(() => db.transaction(async (tx) => {
-      await lockUnrouted(tx, channelId, messageId);
-      const connectors = and(eq(connectorMessages.channelId, channelId), eq(connectorMessages.messageId, messageId));
-      await tx.delete(connectorMessages).where(and(connectors, gt(connectorMessages.metaDataId, 0)));
-      await tx.update(connectorMessages).set({ status: 'ERROR' }).where(connectors);
-      await tx.update(messages).set({ processed: true, processedAt: new Date() }).where(and(eq(messages.channelId, channelId), eq(messages.id, messageId)));
-    }));
+  static async failUnrouted(
+    channelId: string, messageId: number, serverId: string, reason: StoredText | null,
+  ): Promise<Result<void>> {
+    return tryCatch(async () => {
+      await db.transaction(async (tx) => {
+        await lockUnrouted(tx, channelId, messageId);
+        const connectors = and(eq(connectorMessages.channelId, channelId), eq(connectorMessages.messageId, messageId));
+        await tx.delete(connectorMessages).where(and(connectors, gt(connectorMessages.metaDataId, 0)));
+        await tx.update(connectorMessages).set({ status: 'ERROR' }).where(connectors);
+        await tx.update(messages).set({ processed: true, processedAt: new Date() }).where(and(eq(messages.channelId, channelId), eq(messages.id, messageId)));
+        if (reason !== null) await putContent(tx, { channelId, messageId, metaDataId: 0, contentType: CONTENT_TYPE.PROCESSING_ERROR, dataType: 'TEXT', ...reason });
+        await countOne(tx, channelId, 0, serverId, 'errored');
+      });
+      emitStatsUpdate();
+    });
   }
 
   /**
@@ -899,13 +923,18 @@ export class MessageService {
     return { messageId, correlationId: result.rows[0]!.correlation_id };
   }
 
+  /** One statement, so that no reader and no crash finds the message processed without its final status (#947). */
   static async finalizeMessage(
     channelId: string,
     messageId: number,
     serverId: string,
+    status: FinalStatus,
   ): Promise<Result<void>> {
     return tryCatch(async () => {
-      await db.execute(sql`
+      const stat = sql.raw(FINAL_STAT[status]);
+      const lifetime = sql.raw(`${FINAL_STAT[status]}_lifetime`);
+      const sendDate = status === 'SENT' ? sql`, send_date = NOW()` : sql``;
+      const { rows } = await db.execute(sql`
         WITH update_message AS (
           UPDATE messages
           SET processed = true, processed_at = NOW()
@@ -913,18 +942,23 @@ export class MessageService {
         ),
         update_connector AS (
           UPDATE connector_messages
-          SET status = 'SENT', send_date = NOW()
+          SET status = ${status}${sendDate}
           WHERE channel_id = ${channelId} AND message_id = ${messageId} AND meta_data_id = 0
+          RETURNING message_id
+        ),
+        update_stats AS (
+          INSERT INTO message_statistics (channel_id, meta_data_id, server_id, ${stat}, ${lifetime})
+          VALUES (${channelId}, 0, ${serverId}, 1, 1)
+          ON CONFLICT (channel_id, meta_data_id, server_id)
+          DO UPDATE SET
+            ${stat} = message_statistics.${stat} + 1,
+            ${lifetime} = message_statistics.${lifetime} + 1
         )
-        INSERT INTO message_statistics (channel_id, meta_data_id, server_id, sent, sent_lifetime)
-        VALUES (${channelId}, 0, ${serverId}, 1, 1)
-        ON CONFLICT (channel_id, meta_data_id, server_id)
-        DO UPDATE SET
-          sent = message_statistics.sent + 1,
-          sent_lifetime = message_statistics.sent_lifetime + 1
+        SELECT message_id FROM update_connector
       `);
 
       emitStatsUpdate();
+      mustBeThere(rows, messageId, 0);
     });
   }
 }
