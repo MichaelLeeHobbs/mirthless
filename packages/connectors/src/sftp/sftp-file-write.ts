@@ -37,7 +37,7 @@ export class SftpFileWrite {
   private givenUp = false;
   /** Past the login and the folder: what the server answers from here on is about this file. */
   private writing = false;
-  /** Opened, or perhaps opened, under its final name: it may hold part of the message. */
+  /** Opened, or perhaps opened, under its final name: it may hold part of the message, or all when only the answer to the last step is missing. */
   private partial: string | null = null;
   /** The server has opened the file, so the write has begun. */
   private opened = false;
@@ -57,7 +57,7 @@ export class SftpFileWrite {
     return this.placed ? this.aside : null;
   }
 
-  /** Whether the file may hold part of the message behind what was there. */
+  /** Whether the file may hold part or all of the message behind what was there. */
   get appendBegan(): boolean {
     return this.target.appendMode && this.partial !== null && this.opened;
   }
@@ -226,7 +226,7 @@ export class SftpFileWrite {
 
   private filesLeft(): readonly string[] {
     const { target, setAside } = this;
-    if (this.partial !== null) return [`${this.partial} may hold part of this message`];
+    if (this.partial !== null) return [`${this.partial} may hold part or all of this message`];
     if (setAside !== null) return [`${target.path} may have been renamed to ${setAside.aside}, and ${setAside.temp} may hold this message`];
     if (this.tempRefused) return ['the server refused the temporary file or its rename: turn tempFileEnabled off if it allows none'];
     if (this.renaming) return [`${target.path} may hold this message`];

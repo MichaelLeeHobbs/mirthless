@@ -155,7 +155,7 @@ export class FileDispatcher implements DestinationConnectorRuntime {
       return null;
     } catch (err) {
       // Node's error for a write that stops part-way (a full disk) does not name the file.
-      const reason = `${stderr(err).message}; ${outputPath} may hold part of this message`;
+      const reason = `${stderr(err).message}; ${outputPath} may hold part or all of this message`;
       if (appendMode) return cutOffAppend(reason);
       throw new Error(reason, { cause: err });
     }

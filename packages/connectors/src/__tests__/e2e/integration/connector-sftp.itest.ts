@@ -320,7 +320,7 @@ describeSftp('SFTP files that change, and sources that stop (real SFTP server, #
     const sent = send('x'.repeat(10_000_000), { appendMode: true }, abort.signal);
     await vi.waitFor(async () => { expect((await raw.list(dir)).some((f) => f.name === 'out.txt' && f.size > 0)).toBe(true); }, { timeout: 30_000, interval: 5 });
     abort.abort();
-    expect(await sent).toContain(`${dir}/out.txt may hold part of this message, so it is not appended again`);
+    expect(await sent).toContain(`${dir}/out.txt may hold part or all of this message, so it is not appended again`);
   });
 
   it('writes an empty message and appends to a file', async () => {

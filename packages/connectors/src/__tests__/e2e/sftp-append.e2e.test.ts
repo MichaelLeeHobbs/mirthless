@@ -45,7 +45,21 @@ describe('an SFTP append that a destination with a queue makes (#978)', () => {
     const channel = await appendTo(server, id, queueMode);
 
     await vi.waitFor(() => { expect(statusOf(channel)).toBe('ERROR'); }, { timeout: 10_000, interval: 10 });
-    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toContain('/out/log.txt may hold part of this message, so it is not appended again');
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toContain('/out/log.txt may hold part or all of this message, so it is not appended again');
+  });
+
+  it('ends in ERROR, and does not go back on the queue, when a halt ends it after the file was opened', async () => {
+    server = await startSftpServer('/out');
+    let begun = (): void => undefined;
+    const writing = new Promise<void>((resolve) => { begun = resolve; });
+    server.rules.onWrite = () => { begun(); return new Promise<void>(() => undefined); };
+    const channel = await appendTo(server, '00000000-0000-0000-0000-0000sftpapp4', 'ALWAYS');
+    await writing;
+
+    expect((await channel.runtime.halt()).ok).toBe(true);
+
+    expect(statusOf(channel)).toBe('ERROR');
+    expect(channel.store.contentOf(1, 1, CONTENT_TYPE.ERROR)).toContain('may hold part or all of this message, so it is not appended again');
   });
 
   it('is sent again when the server did not open the file, and is then there once', async () => {

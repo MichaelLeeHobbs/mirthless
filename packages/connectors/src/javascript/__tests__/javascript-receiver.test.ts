@@ -349,74 +349,76 @@ describe('JavaScriptReceiver poll cycle', () => {
   });
 });
 
-describe('CONN-JS-01: what a poll lost is a failure of the source (#978)', () => {
-  const NO_MESSAGE = 'held no message and';
+describe('CONN-JS-01: what a poll lost is reported apart from whether the script worked (#978)', () => {
   const fails = async (): Promise<Result<DispatchResult>> => ({ ok: false as const, value: null, error: stderr(new Error('the store is away: DOE^JANE')) });
 
-  async function start(value: unknown, dispatch = makeDispatcher()): Promise<{ readonly health: (string | null)[]; readonly losses: string[] }> {
+  async function start(value: unknown, dispatch = makeDispatcher()): Promise<{ readonly health: (string | null)[]; readonly leftOut: (string | null)[]; readonly losses: string[] }> {
     const health: (string | null)[] = [];
+    const leftOut: (string | null)[] = [];
     const losses: string[] = [];
     receiver = new JavaScriptReceiver(makeConfig({ pollingIntervalMs: 1_000 }), makeMockLogger().logger);
     receiver.setHealthHandler((failure) => { health.push(failure?.message ?? null); });
+    receiver.setLeftOutHandler((items) => { leftOut.push(items?.message ?? null); });
     receiver.setLossHandler((loss) => { losses.push(loss.message); });
     receiver.setDispatcher(dispatch);
     receiver.setScriptRunner(makeScriptRunner(value));
     await receiver.onStart();
-    return { health, losses };
+    return { health, leftOut, losses };
   }
 
   it.each([
-    ['null and false in a list', ['a', null, false], `2 items that the script returned ${NO_MESSAGE} were skipped`],
-    ['an object without data, as a promise becomes', {}, `1 item that the script returned ${NO_MESSAGE} was skipped`],
-  ])('reports %s once, and not as a poll that worked', async (_what, value, text) => {
-    const { health, losses } = await start(value);
+    ['null and false in a list', ['a', null, false], '2 items that the script returned held no message and were skipped'],
+    ['an object without data, as a promise becomes', {}, '1 item that the script returned held no message and was skipped'],
+  ])('reports %s as left out by a script that worked', async (_what, value, text) => {
+    const { health, leftOut, losses } = await start(value);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(health).toEqual([`${text}. The server log has more`]);
+    expect(health).toEqual([null]);
+    expect(leftOut).toEqual([`${text}. The server log has more`]);
     expect(losses).toEqual([]);
   });
 
   it.each([
     ['nothing', null], ['empty text', ''], ['an empty list', []], ['empty text in a list', ['a', '']], ['messages', ['a', 'b']],
-  ])('reports a poll that returns %s as one that worked', async (_what, value) => {
-    const { health } = await start(value);
+  ])('reports a poll that returns %s as one that left nothing out', async (_what, value) => {
+    const { health, leftOut, losses } = await start(value);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(health).toEqual([null]);
+    expect({ health, leftOut, losses }).toEqual({ health: [null], leftOut: [null], losses: [] });
   });
 
   it.each([
     ['is refused', fails],
     ['throws', async (): Promise<Result<DispatchResult>> => { throw new Error('the store is away: DOE^JANE'); }],
-  ])('counts the messages whose dispatch %s, without the reason, which may quote one', async (_what, dispatch) => {
-    const { health } = await start(['a', 'b', null], dispatch);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(health).toEqual([
-      `1 item that the script returned ${NO_MESSAGE} was skipped; 2 messages that the script returned could not be recorded and are not sent again. The server log has more`,
-    ]);
+  ])('counts at each poll the messages whose dispatch %s, without the reason, which may quote one', async (_what, dispatch) => {
+    const { health, losses } = await start(['a', 'b'], dispatch);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const lost = '2 messages that the script returned could not be recorded and are not sent again. The server log has more';
+    expect(losses).toEqual([lost, lost]);
+    expect(health).toEqual([null, null]);
   });
 
   it('leaves a message that is recorded with an error to the alert of the channel', async () => {
-    const { health } = await start('a', makeDispatcher(() => ({ messageId: 1, status: 'ERROR' })));
+    const { health, losses } = await start('a', makeDispatcher(() => ({ messageId: 1, status: 'ERROR' })));
     await vi.advanceTimersByTimeAsync(1_000);
     expect(health).toEqual([null]);
+    expect(losses).toEqual([]);
   });
 
-  it('reports a later poll that loses nothing as one that worked', async () => {
-    const { health } = await start(['a', null]);
+  it('says so when a later poll leaves nothing out', async () => {
+    const { leftOut } = await start(['a', null]);
     await vi.advanceTimersByTimeAsync(1_000);
     receiver!.setScriptRunner(makeScriptRunner('b'));
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(health).toEqual([expect.stringContaining(NO_MESSAGE), null]);
+    expect(leftOut).toEqual([expect.stringContaining('held no message'), null]);
   });
 
-  it('reports what is lost while the source stops as a loss, as its health is not reported then', async () => {
+  it('reports what is lost while the source stops', async () => {
     let refuse = (): void => undefined;
     const gate = new Promise<void>((resolve) => { refuse = resolve; });
-    const { health, losses } = await start('a', async () => { await gate; return fails(); });
+    const { losses } = await start('a', async () => { await gate; return fails(); });
     await vi.advanceTimersByTimeAsync(1_000);
     const stopped = receiver!.onStop();
     refuse();
     await stopped;
-    expect(health).toEqual([]);
     expect(losses).toEqual([expect.stringContaining('1 message that the script returned could not be recorded and is not sent again')]);
   });
 });

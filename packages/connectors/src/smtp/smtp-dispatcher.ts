@@ -110,9 +110,12 @@ const LOGIN_REQUIRED = 530;
 /** The mail server's answer that it does not take this message, or null for any other failure. */
 export function refusedMail(err: unknown): RefusedError | null {
   if (!(err instanceof Error) || !('responseCode' in err) || !('command' in err)) return null;
-  const { responseCode, command } = err;
+  const { responseCode, command, response }: SendFailure = err;
   if (typeof responseCode !== 'number' || responseCode < FIRST_PERMANENT_REPLY || responseCode === LOGIN_REQUIRED || !MESSAGE_COMMANDS.includes(command)) return null;
-  return new RefusedError(err.message, { cause: err });
+  const what = command === 'DATA' ? 'email' : 'sender';
+  return new RefusedError(`The mail server refused the ${what} (${String(responseCode)}); the response has its answer`, {
+    cause: err, answer: typeof response === 'string' ? response : '',
+  });
 }
 
 /** Who of so many recipients got nothing, and why. */

@@ -488,7 +488,7 @@ describe('an SFTP destination writes under a temporary name', () => {
     server.rules.failWritesAfter = { matches: () => true, bytes: 100_000 };
     const { ok, error } = await send(BIG, { tempFileEnabled: false });
     expect(ok).toBe(false);
-    expect(error).toContain('/out/latest.hl7 may hold part of this message');
+    expect(error).toContain('/out/latest.hl7 may hold part or all of this message');
   });
 
   it('is not read by an SFTP source, even one that reads dotfiles', async () => {
@@ -511,7 +511,20 @@ describe('an SFTP append that is cut off', () => {
     const { ok, error, final } = await send(BIG, { appendMode: true }, cutOff());
     expect(ok).toBe(false);
     expect(final).toBe(true);
-    expect(error).toContain('/out/latest.hl7 may hold part of this message, so it is not appended again');
+    expect(error).toContain('/out/latest.hl7 may hold part or all of this message, so it is not appended again');
+  });
+
+  it('says that all of it may be there when only the answer to the close is missing (#978)', async () => {
+    server.put('/out/latest.hl7', 'earlier\n');
+    server.rules.unanswered = (event) => {
+      if (event !== 'CLOSE') return false;
+      server.dropClients();
+      return true;
+    };
+    const { error, final } = await send(BIG, { appendMode: true });
+    expect(server.text('/out/latest.hl7')).toBe(`earlier\n${BIG}`);
+    expect(final).toBe(true);
+    expect(error).toContain('/out/latest.hl7 may hold part or all of this message, so it is not appended again');
   });
 
   it('may be replaced again when it is a replacement', async () => {
@@ -519,7 +532,7 @@ describe('an SFTP append that is cut off', () => {
     const { ok, error, final } = await send(BIG, { tempFileEnabled: false });
     expect(ok).toBe(false);
     expect(final).toBe(false);
-    expect(error).toContain('/out/latest.hl7 may hold part of this message');
+    expect(error).toContain('/out/latest.hl7 may hold part or all of this message');
   });
 
   it('may be appended again when the server does not open the file', async () => {

@@ -225,9 +225,11 @@ describe('CPI-DST-22: an SMTP destination whose mail server refuses the email it
     return dispatcher.send({ channelId: 'c', messageId: 1, metaDataId: 1, content, dataType: 'RAW' }, AbortSignal.timeout(10_000));
   };
 
-  it('gives the refusal of the content as its answer', async () => {
+  it('gives the refusal of the content as its answer, with the words of the server only there (#978)', async () => {
     mailServer = await startRefusingSmtpServer();
-    expect((await send('REFUSE')).value).toEqual({ status: 'ERROR', content: '', answered: true, errorMessage: expect.stringContaining('554 5.7.1 content refused') as string });
+    expect((await send('REFUSE')).value).toEqual({
+      status: 'ERROR', content: '554 5.7.1 content refused', errorMessage: 'The mail server refused the email (554); the response has its answer',
+    });
   });
 
   it.each([

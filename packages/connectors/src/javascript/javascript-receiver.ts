@@ -1,5 +1,5 @@
 import { plural, settleUnlessAborted, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
-import type { SourceConnectorRuntime, SourceHealthHandler, SourceLossHandler, MessageDispatcher, RawMessage } from '../base.js';
+import type { SourceConnectorRuntime, SourceHealthHandler, SourceLeftOutHandler, SourceLossHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure } from '../base.js';
 import { isMessageObject, scriptReturnText } from '@galvanigraph/engine';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
@@ -31,6 +31,7 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
   private readonly logger: ConnectorLogger;
   private dispatcher: MessageDispatcher | null = null;
   private health: SourceHealthHandler = () => undefined;
+  private leftOut: SourceLeftOutHandler = () => undefined;
   private loss: SourceLossHandler = () => undefined;
   private scriptRunner: ScriptRunner | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -56,6 +57,10 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
 
   setHealthHandler(handler: SourceHealthHandler): void {
     this.health = handler;
+  }
+
+  setLeftOutHandler(handler: SourceLeftOutHandler): void {
+    this.leftOut = handler;
   }
 
   setLossHandler(handler: SourceLossHandler): void {
@@ -126,10 +131,9 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
     try {
       const run = this.waiting.length === 0 ? await this.executeScript(halted) : NOTHING_RUN;
       if (run.messages.length > 0) this.waiting = [...run.messages].reverse();
+      if (run.worked) this.reportWorked(halted, run.noMessage);
       const unrecorded = await this.sendWaiting(halted);
-      const loss = lossOf(run.noMessage, unrecorded);
-      if (loss !== null) this.reportLoss(halted, loss);
-      else if (run.worked) this.reportHealth(halted, null);
+      if (unrecorded > 0) this.loss(unrecordedLoss(unrecorded));
     } catch (err) {
       // Log it: otherwise a broken script leaves the channel STARTED yet silently producing nothing.
       this.logger.error(errorInfo(err), 'JavaScript source poll cycle failed');
@@ -145,9 +149,10 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
     if (this.isRunning(halted)) this.health(failure);
   }
 
-  private reportLoss(halted: AbortSignal, loss: Error): void {
-    if (this.isRunning(halted)) this.health(loss);
-    else this.loss(loss);
+  private reportWorked(halted: AbortSignal, noMessage: number): void {
+    if (!this.isRunning(halted)) return;
+    this.health(null);
+    this.leftOut(noMessage > 0 ? noMessageLeftOut(noMessage) : null);
   }
 
   /** How many of them could not be recorded. */
@@ -232,13 +237,13 @@ function emptyTexts(value: unknown): number {
   return Array.isArray(value) ? value.filter((item) => item === '').length : 0;
 }
 
-/** Counts only: the text goes into alerts, and what a script returned may be PHI. */
-function lossOf(noMessage: number, unrecorded: number): Error | null {
-  const parts = [
-    ...(noMessage > 0 ? [`${plural(noMessage, 'item')} that the script returned held no message and ${noMessage === 1 ? 'was' : 'were'} skipped`] : []),
-    ...(unrecorded > 0 ? [`${plural(unrecorded, 'message')} that the script returned could not be recorded and ${unrecorded === 1 ? 'is' : 'are'} not sent again`] : []),
-  ];
-  return parts.length === 0 ? null : new Error(`${parts.join('; ')}. The server log has more`);
+/** Counts only, here and below: the text goes into alerts, and what a script returned may be PHI. */
+function noMessageLeftOut(count: number): Error {
+  return new Error(`${plural(count, 'item')} that the script returned held no message and ${count === 1 ? 'was' : 'were'} skipped. The server log has more`);
+}
+
+function unrecordedLoss(count: number): Error {
+  return new Error(`${plural(count, 'message')} that the script returned could not be recorded and ${count === 1 ? 'is' : 'are'} not sent again. The server log has more`);
 }
 
 /** '' when the item holds no message. */

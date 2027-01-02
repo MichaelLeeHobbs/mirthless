@@ -379,7 +379,7 @@ describe('FileDispatcher', () => {
       expect(warnings.map((w) => w.obj['file'])).toEqual(count === 1 ? [mockWriteFile.mock.calls[0]![0]] : []);
     });
 
-    const PARTLY_WRITTEN = `ENOSPC: no space left on device, write; ${path.join(path.resolve('/data/outbound'), '42.txt')} may hold part of this message`;
+    const PARTLY_WRITTEN = `ENOSPC: no space left on device, write; ${path.join(path.resolve('/data/outbound'), '42.txt')} may hold part or all of this message`;
     const fullDisk = (): Error => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', syscall: 'write' });
 
     it('does not append again when an append is cut off, and names the file that may hold part of the message (#978)', async () => {
