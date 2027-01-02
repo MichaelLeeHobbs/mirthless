@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import bcrypt from 'bcrypt';
 import type { IssuedApiKey } from '@galvanigraph/core-models';
 import type { PoolClient } from 'pg';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { INTEGRATION_WAIT_MS } from '../time-budgets.js';
 import { isTestDatabaseConfigured } from './_test-database.js';
 
@@ -73,6 +73,17 @@ export async function loadServerModules() {
 }
 
 export type ServerModules = Awaited<ReturnType<typeof loadServerModules>>;
+
+/**
+ * Nobody waits for what `emitEvent` and `emitAuditEvent` write. The function this gives waits for all of it that began after
+ * this call: a test that compares whole tables before and after calls it ahead of each look (#944).
+ */
+export async function trackRecords(): Promise<() => Promise<void>> {
+  const { EventService } = await import('../../src/services/event.service.js');
+  const { AuditService } = await import('../../src/services/audit.service.js');
+  const writers = [vi.spyOn(EventService, 'create'), vi.spyOn(AuditService, 'record')];
+  return async () => { await Promise.all(writers.flatMap(({ mock }) => mock.results.map(({ value }): unknown => value))); };
+}
 
 /**
  * `create_channel_partitions` refuses an id with no channel row, so a suite
