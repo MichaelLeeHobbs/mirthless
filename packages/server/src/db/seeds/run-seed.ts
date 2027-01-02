@@ -5,20 +5,19 @@
 
 import { config as loadEnv } from 'dotenv';
 import pg from 'pg';
-import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { eq, sql } from 'drizzle-orm';
 
 import { DEFAULT_GROUP_NAME } from '@galvanigraph/core-models';
 import * as schema from '../schema/index.js';
 import { defaultSettings } from './settings.js';
 import { demoDataEnabled } from './seed-options.js';
+import type { DbTransaction } from '../../lib/db.js';
 import { hashPassword } from '../../lib/password.js';
 import '../../lib/query-error.js';
 
 loadEnv({ path: '../../.env', quiet: true });
 loadEnv({ path: '.env', quiet: true });
-
-type SeedTransaction = Parameters<Parameters<NodePgDatabase<typeof schema>['transaction']>[0]>[0];
 
 const ADMIN_USERNAME = 'admin';
 const ADMIN_EMAIL = 'admin@galvanigraph.local';
@@ -35,13 +34,13 @@ function seedSslConfig(): false | { rejectUnauthorized: boolean; ca?: string } {
 }
 
 /** Only in a database without accounts (D-705): later, who exists and what they hold is the administrators' to say, and this runs at every start. */
-async function seedFirstAdmin(tx: SeedTransaction): Promise<void> {
+async function seedFirstAdmin(tx: DbTransaction): Promise<void> {
   // eslint-disable-next-line no-console
   console.log('\nSeeding the first administrator...');
   const [anyUser] = await tx.select({ id: schema.users.id }).from(schema.users).limit(1);
   if (anyUser) {
     // eslint-disable-next-line no-console
-    console.log('  = accounts exist, so none is created and none is changed');
+    console.log(`  = accounts exist, so no "${ADMIN_USERNAME}" was created and no account was changed`);
     return;
   }
 

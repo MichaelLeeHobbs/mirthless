@@ -35,27 +35,70 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 ## When no administrator can sign in
 
-Someone with access to the server's shell can let one administrator back in, by username. With the production Compose file, run this in the repository's folder on the host:
+Someone with access to the server's shell can let one administrator back in, by username. The steps are for an install with the production Compose file.
 
-```bash
-docker compose -f docker/docker-compose.prod.yml exec server node packages/server/dist/commands/recover-admin.js <username>
-```
+**Write this down beforehand**, where it can be found when nobody can sign in, and change it whenever one of these changes:
 
-It enables and unlocks that account, removes its [single sign-on links](#single-sign-on), ends its sessions and prints a one-time password, which the person must change when they sign in. It works while the server runs, and changes no other account. It refuses a user who does not hold the admin role, and then lists the usernames that do, and marks the disabled ones. Find out why an account was disabled before you let its owner back in. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in; when that cannot be written, nothing is changed and the command says so. Running it again helps only once the audit log can be written. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover <username>`.
-
-If the sign-in page then says that there were too many attempts, the new password is still good: the wrong ones typed before count against the network address for up to 15 minutes, and the command cannot clear that count. Wait, or sign in from another address. If the command says that it failed and may have taken effect, run it again.
-
-API keys that the administrator made keep working. If the account was misused, and the password not just forgotten, look at those too.
-
-To be ready for it, write this down beforehand, where it can be found when nobody can sign in:
-
+- a copy of this section, with its commands;
 - the host that the server runs on, and how to reach it;
 - the repository's folder on that host;
-- who may open a shell there and run Docker;
+- who may open a shell there, run Docker and read the file `.env` in that folder;
 - the address of the console (`FRONTEND_URL`);
 - the username of an administrator, better two. The first start makes one named `admin`; if you removed its roles, name another.
 
-Keep it up to date: change it whenever the administrators, the host or the people who may open a shell on it change. It needs no password, because the command makes one.
+The note needs no password, because the command makes one.
+
+**Then, when nobody can sign in:**
+
+1. Open a shell on the host, and go to the repository's folder.
+2. See what is running:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml ps -a
+   ```
+
+   `db`, `server` and `web` must each have a status that begins with `Up`. If they do, go to step 4.
+3. If one has `Exited`, find out whether someone stopped it on purpose, for a restore for example. If not, start it, and do step 2 again. This starts the channels too.
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml start
+   ```
+
+   If `server` has `Restarting`, or does not stay `Up`, this shows why:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml logs --tail 50 server
+   ```
+
+4. Let the administrator in. Put the username from the note in place of `USERNAME`:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml exec server node packages/server/dist/commands/recover-admin.js USERNAME
+   ```
+
+   It prints a one-time password. If it prints something else, see [below](#when-the-command-gives-no-password).
+5. Open the address of the console in a browser. Enter the username and the new password, and choose **Sign In**. Do not use a single sign-on button under it: the command removed that link from the account.
+6. The console asks for a new password at once. Enter the one-time password as the current one, then your own twice: at least 8 characters, with a letter and a digit.
+7. The dashboard opens. The messages of all channels are under **Traffic**.
+
+The command enables and unlocks that account, removes its [single sign-on links](#single-sign-on) and ends its sessions. It changes no other account. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in. Find out why an account was disabled before you let its owner back in. API keys that the administrator made keep working: if the account was misused, and the password not just forgotten, look at those too. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover USERNAME`.
+
+If the sign-in page says that there were too many attempts, the new password is still good: the wrong ones typed before count against the network address for up to 15 minutes, and the command cannot clear that count. Wait, or sign in from another address.
+
+### When the command gives no password
+
+- **There is no such user, or the user does not hold the admin role.** The command lists the usernames that hold it, and marks the disabled ones. Run it again with one of those.
+- **"This failed, and may have taken effect all the same."** Run it again: that is safe, and prints a new password. If it fails again, the code at the end of the line says why, as below.
+- **"Nobody holds the admin role."** There is no safe step to offer here. No command gives the role to anyone, and neither does a restart. The console refuses to take the role from the last administrator, so the database was most likely changed by hand. Do not put the role back that way: the access history would not show who gave it. What is left is to [restore a backup of the database](../ops/backup-restore.md#restore-with-pg_restore) from before, which loses every message received since. That is for whoever answers for the data to decide, not for whoever is on call. Until then, the channels keep running, and anyone who can still sign in and holds a role that reads messages can read them.
+- **"The audit log could not record this."** Nothing was changed, and it fails again until the audit log can be written. Until then the console refuses to show messages too, because a read has to be recorded first. The code at the end of the line says why:
+  - `(42501)`, no permission: restart the server, which gives its database role its rights again. The channels stop while it restarts. Then run the command again.
+
+    ```bash
+    docker compose --env-file .env -f docker/docker-compose.prod.yml restart server
+    ```
+
+  - `(53100)`, the disk is full: free space on the disk that holds the database, then run the command again. Do not delete anything from the database's own folder.
+  - Anything else: give the line to whoever runs the database, with the page about the [audit log](../ops/audit-log.md).
 
 ## Single sign-on
 

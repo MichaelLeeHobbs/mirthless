@@ -24,9 +24,10 @@ describeIntegration('starting again on a seeded database (real Postgres)', () =>
     });
   });
 
-  async function seeded(): Promise<void> {
+  async function seeded(): Promise<string> {
     const run = await seed();
     expect(run.code, run.output).toBe(0);
+    return run.output;
   }
 
   const idOfSeeded = async (): Promise<string> => (await mods.pool.query<{ id: string }>('SELECT id FROM users WHERE username = $1', [SEED.username])).rows[0]!.id;
@@ -84,7 +85,7 @@ describeIntegration('starting again on a seeded database (real Postgres)', () =>
   it('AUTH-USR-12: creates no account beside those of a database that has none named admin', async () => {
     const { userId } = await adminActor(mods.pool);
 
-    await seeded();
+    expect(await seeded()).toContain('no "admin" was created');
 
     expect((await mods.pool.query('SELECT id FROM users')).rows).toEqual([{ id: userId }]);
   }, RUN_LIMIT_MS);
