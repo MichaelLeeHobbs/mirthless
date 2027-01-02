@@ -291,6 +291,8 @@ interface Sent {
   readonly error: string;
   /** Only when it failed: whether the server answered so. */
   readonly answered?: boolean;
+  /** Only when it failed: whether a queue must not send it again. */
+  readonly final?: boolean;
 }
 
 async function send(
@@ -299,11 +301,11 @@ async function send(
   const d = new SftpDispatcher(destinationConfig(overrides));
   expect((await d.onStart()).ok).toBe(true);
   const result = await d.send(makeMessage(content), signal);
-  if (!result.ok) return { ok: false, error: result.error.message, answered: false };
-  const { status, content: stored, errorMessage = '', answered = false } = result.value;
+  if (!result.ok) return { ok: false, error: result.error.message, answered: false, final: false };
+  const { status, content: stored, errorMessage = '', answered = false, final = false } = result.value;
   if (status === 'SENT') return { ok: true, error: '' };
   expect(stored).toBe('');
-  return { ok: false, error: errorMessage, answered };
+  return { ok: false, error: errorMessage, answered, final };
 }
 
 const BIG = 'x'.repeat(300_000);
@@ -486,7 +488,7 @@ describe('an SFTP destination writes under a temporary name', () => {
     server.rules.failWritesAfter = { matches: () => true, bytes: 100_000 };
     const { ok, error } = await send(BIG, { tempFileEnabled: false });
     expect(ok).toBe(false);
-    expect(error).toContain('/out/latest.hl7 may hold part of this message');
+    expect(error).toContain('/out/latest.hl7 may hold part or all of this message');
   });
 
   it('is not read by an SFTP source, even one that reads dotfiles', async () => {
@@ -503,11 +505,56 @@ describe('an SFTP append that is cut off', () => {
   it.each([
     ['the server stops taking the write', (): AbortSignal => { server.rules.failWritesAfter = { matches: () => true, bytes: 100_000 }; return new AbortController().signal; }],
     ['the send is given up', (): AbortSignal => { const c = new AbortController(); server.rules.onWrite = () => { c.abort(); }; return c.signal; }],
-  ])('names the file that may hold part of the message (%s)', async (_label, cutOff) => {
+    ['the connection is lost', (): AbortSignal => { server.rules.onWrite = () => server.dropClients(); return new AbortController().signal; }],
+  ])('is not appended again, and names the file that may hold part of the message (%s) (#978)', async (_label, cutOff) => {
     server.put('/out/latest.hl7', 'earlier\n');
-    const { ok, error } = await send(BIG, { appendMode: true }, cutOff());
+    const { ok, error, final } = await send(BIG, { appendMode: true }, cutOff());
     expect(ok).toBe(false);
-    expect(error).toContain('/out/latest.hl7 may hold part of this message');
+    expect(final).toBe(true);
+    expect(error).toContain('/out/latest.hl7 may hold part or all of this message, so it is not appended again');
+  });
+
+  it('says that all of it may be there when only the answer to the close is missing (#978)', async () => {
+    server.put('/out/latest.hl7', 'earlier\n');
+    server.rules.unanswered = (event) => {
+      if (event !== 'CLOSE') return false;
+      server.dropClients();
+      return true;
+    };
+    const { error, final } = await send(BIG, { appendMode: true });
+    expect(server.text('/out/latest.hl7')).toBe(`earlier\n${BIG}`);
+    expect(final).toBe(true);
+    expect(error).toContain('/out/latest.hl7 may hold part or all of this message, so it is not appended again');
+  });
+
+  it('may be replaced again when it is a replacement', async () => {
+    server.rules.failWritesAfter = { matches: () => true, bytes: 100_000 };
+    const { ok, error, final } = await send(BIG, { tempFileEnabled: false });
+    expect(ok).toBe(false);
+    expect(final).toBe(false);
+    expect(error).toContain('/out/latest.hl7 may hold part or all of this message');
+  });
+
+  it('may be appended again when the server does not open the file', async () => {
+    server.rules.denyNewFiles = true;
+    const { ok, error, final } = await send('M', { appendMode: true });
+    expect(ok).toBe(false);
+    expect(final).toBe(false);
+    expect(error).not.toContain('may hold');
+  });
+
+  it('may be appended again when it is given up before the server opened the file, which it then never writes', async () => {
+    const abort = new AbortController();
+    server.put('/out/latest.hl7', 'earlier\n');
+    server.rules.unanswered = (request) => {
+      if (request === 'OPEN') abort.abort();
+      return request === 'OPEN';
+    };
+    const { ok, error, final } = await send('M', { appendMode: true }, abort.signal);
+    expect(ok).toBe(false);
+    expect(final).toBe(false);
+    expect(error).not.toContain('may hold');
+    expect(server.text('/out/latest.hl7')).toBe('earlier\n');
   });
 
   it('appends under the final name', async () => {
@@ -517,8 +564,9 @@ describe('an SFTP append that is cut off', () => {
   });
 
   it('names no file when nothing could be written', async () => {
-    const { ok, error } = await send('M', { appendMode: true, port: 1 });
+    const { ok, error, final } = await send('M', { appendMode: true, port: 1 });
     expect(ok).toBe(false);
+    expect(final).toBe(false);
     expect(error).not.toContain('may hold');
   });
 });

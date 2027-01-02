@@ -1,11 +1,11 @@
 // Connects per send so a stale connection is never reused across queue retries.
 
 import { tryCatch, type Result } from '@galvanigraph/core-util';
-import { attemptSend, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
+import { attemptSend, isRefused, partnerAnswer, type DestinationConnectorRuntime, type ConnectorMessage, type ConnectorResponse } from '../base.js';
 import { createConnectorLogger, type ConnectorLogger } from '../logger.js';
 import { withTimeoutSignal } from '../timeout.js';
 import { SftpFileWrite } from './sftp-file-write.js';
-import { resolveOutputFilename, unknownPlaceholders, unknownPlaceholderMessage } from '../file/file-dispatcher.js';
+import { cutOffAppend, resolveOutputFilename, unknownPlaceholders, unknownPlaceholderMessage } from '../file/file-dispatcher.js';
 import { joinRemote } from './sftp-receiver.js';
 import {
   createSsh2SftpClient,
@@ -77,8 +77,8 @@ export class SftpDispatcher implements DestinationConnectorRuntime {
 
       const client = this.createClient(this.config);
       try {
-        await this.write(client, remotePath, message.content, signal);
-        return { status: 'SENT' as const, content: remotePath };
+        const cutOff = await this.write(client, remotePath, message.content, signal);
+        return cutOff ?? { status: 'SENT' as const, content: remotePath };
       } finally {
         if (signal.aborted) client.destroy();
         else await client.end();
@@ -86,7 +86,8 @@ export class SftpDispatcher implements DestinationConnectorRuntime {
     });
   }
 
-  private async write(client: SftpClient, remotePath: string, content: string, signal: AbortSignal): Promise<void> {
+  /** Null once the file is in place. */
+  private async write(client: SftpClient, remotePath: string, content: string, signal: AbortSignal): Promise<ConnectorResponse | null> {
     const { remoteDirectory, appendMode, tempFileEnabled } = this.config;
     const write = new SftpFileWrite(client, { directory: remoteDirectory, path: remotePath, appendMode, tempFileEnabled });
     const done = write.run(Buffer.from(content, 'utf8'));
@@ -94,10 +95,15 @@ export class SftpDispatcher implements DestinationConnectorRuntime {
       await withTimeoutSignal(done, SEND_TIMEOUT_MS, 'SFTP send', signal);
     } catch (err) {
       const failure = await write.giveUp(done, err);
-      if (failure !== null) throw failure;
+      if (failure !== null) {
+        if (!write.appendBegan) throw failure;
+        const cutOff = cutOffAppend(failure.message);
+        return isRefused(failure) ? partnerAnswer(cutOff) : cutOff;
+      }
     }
     const left = write.oldFileLeft;
     if (left !== null) this.logger.warn({ file: left }, 'SFTP file replaced, but the old one may be left under its temporary name');
+    return null;
   }
 
   async onStop(): Promise<Result<void>> {

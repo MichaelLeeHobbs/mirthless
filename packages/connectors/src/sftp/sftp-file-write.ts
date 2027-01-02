@@ -37,8 +37,10 @@ export class SftpFileWrite {
   private givenUp = false;
   /** Past the login and the folder: what the server answers from here on is about this file. */
   private writing = false;
-  /** Opened, or perhaps opened, under its final name: it may hold part of the message. */
+  /** Opened, or perhaps opened, under its final name: it may hold part of the message, or all when only the answer to the last step is missing. */
   private partial: string | null = null;
+  /** The server has opened the file, so the write has begun. */
+  private opened = false;
   private temp: string | null = null;
   private renaming = false;
   /** The server answered that it takes no temporary file, or does not rename it. */
@@ -53,6 +55,11 @@ export class SftpFileWrite {
   /** The old file, when the new one is in place and it is not known to be gone. */
   get oldFileLeft(): string | null {
     return this.placed ? this.aside : null;
+  }
+
+  /** Whether the file may hold part or all of the message behind what was there. */
+  get appendBegan(): boolean {
+    return this.target.appendMode && this.partial !== null && this.opened;
   }
 
   async run(data: Buffer): Promise<void> {
@@ -76,6 +83,11 @@ export class SftpFileWrite {
     this.givenUp = true;
     if (this.renaming && await this.endsWell(done)) return null;
     if (this.placed) return null;
+    if (this.target.appendMode && !this.opened) {
+      // An answer to the open that comes now would still start the write.
+      this.client.destroy();
+      this.partial = null;
+    }
     const left = [...this.filesLeft(), ...await this.removeTemp()];
     const message = cause instanceof Error ? cause.message : String(cause);
     const text = [message, ...left].join('; ');
@@ -123,12 +135,11 @@ export class SftpFileWrite {
 
   /** The error when the server answered that it does not open the file, so nothing is in it. Rejects with any other. */
   private async refusedToOpen(write: (onOpen: () => void) => Promise<void>): Promise<unknown> {
-    let open = false;
     try {
-      await write(() => { open = true; });
+      await write(() => { this.opened = true; });
       return null;
     } catch (err) {
-      if (open || statusOf(err) === undefined) throw err;
+      if (this.opened || statusOf(err) === undefined) throw err;
       return err;
     }
   }
@@ -215,7 +226,7 @@ export class SftpFileWrite {
 
   private filesLeft(): readonly string[] {
     const { target, setAside } = this;
-    if (this.partial !== null) return [`${this.partial} may hold part of this message`];
+    if (this.partial !== null) return [`${this.partial} may hold part or all of this message`];
     if (setAside !== null) return [`${target.path} may have been renamed to ${setAside.aside}, and ${setAside.temp} may hold this message`];
     if (this.tempRefused) return ['the server refused the temporary file or its rename: turn tempFileEnabled off if it allows none'];
     if (this.renaming) return [`${target.path} may hold this message`];

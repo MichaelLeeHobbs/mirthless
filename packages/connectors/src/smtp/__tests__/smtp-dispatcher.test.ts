@@ -319,11 +319,13 @@ describe('SmtpDispatcher.send', () => {
   }
 
   it.each([
-    ['the content', { code: 'EMESSAGE', responseCode: 554, command: 'DATA' }],
-    ['the sender', { code: 'EENVELOPE', responseCode: 553, command: 'MAIL FROM' }],
-  ])('CPI-DST-22: gives a refusal of %s as the answer of the mail server (#768)', async (_what, props) => {
+    ['the email', { code: 'EMESSAGE', responseCode: 554, command: 'DATA', response: '554 no <ward@example.com>' }],
+    ['the sender', { code: 'EENVELOPE', responseCode: 553, command: 'MAIL FROM', response: '553 no <ward@example.com>' }],
+  ])('CPI-DST-22: gives a refusal of %s as the answer of the mail server, and its code only in the error (#768, #978)', async (what, props) => {
     const result = await failingWith(props);
-    expect(result.ok && result.value).toEqual({ status: 'ERROR', content: '', errorMessage: 'Message failed: 554 5.7.1 Refused', answered: true });
+    expect(result.ok && result.value).toEqual({
+      status: 'ERROR', content: props.response, errorMessage: `The mail server refused ${what} (${String(props.responseCode)}); the response has its answer`,
+    });
   });
 
   it.each([

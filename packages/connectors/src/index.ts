@@ -1,6 +1,7 @@
 export type {
   ConnectorLifecycle,
   SourceConnectorRuntime,
+  SourceHealthHandler,
   DestinationConnectorRuntime,
   MessageDispatcher,
   RawMessage,
