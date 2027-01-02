@@ -1530,6 +1530,19 @@ describe('EmailReceiver and what a poll lists (#413)', () => {
     expect(client.markRead).toHaveBeenCalledExactlyOnceWith(1);
   });
 
+  it('neither dispatches nor deletes an email that another channel dispatched after the listing', async () => {
+    const client = makeMockClient([makeMessage({ uid: 1 })]);
+    client.read.mockResolvedValue(makeMessage({ uid: 1, dispatched: true }));
+    const { dispatched, log } = await startWith(client, { postAction: EMAIL_POST_ACTION.DELETE });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(dispatched).toEqual([]);
+    expect(client.deleteMessage).not.toHaveBeenCalled();
+    expect(client.markRead).not.toHaveBeenCalled();
+    expect(log.warnings.map((w) => w.msg)).toEqual([expect.stringContaining('Emails not deleted')]);
+  });
+
   it('leaves another channel\'s dispatched email alone when its own subject filter leaves it out', async () => {
     const client = makeMockClient([makeMessage({ uid: 1, dispatched: true, subject: 'Newsletter' })]);
     await startWith(client, { subjectFilter: 'ORU', postAction: EMAIL_POST_ACTION.MARK_READ });
