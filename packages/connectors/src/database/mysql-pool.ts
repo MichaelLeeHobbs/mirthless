@@ -5,6 +5,7 @@ import * as net from 'node:net';
 import { checkServerIdentity, type PeerCertificate } from 'node:tls';
 import mysql from 'mysql2/promise';
 import { plural, settleWithin, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
+import { withReason } from '../nested-errors.js';
 import { TimeoutError, withTimeout } from '../timeout.js';
 import { STOPPED_STATEMENT_TIMEOUT_MS, leftOpen, type DatabasePool, type PoolConfig, type QueryResult, type ReadingTx, type TakingTx, type TxQuery } from './connection-pool.js';
 import { DATABASE_VENDOR } from './database-vendor.js';
@@ -107,10 +108,12 @@ function serverKey({ tls, serverPublicKey = '' }: PoolConfig): { readonly server
  * address it connects to, and Node then checks for "localhost", unless the socket under the TLS
  * one has the `_host` that Node gives it for a name.
  */
-function tlsOptions({ host, port }: PoolConfig): mysql.ConnectionOptions {
-  const ssl = { rejectUnauthorized: true, verifyIdentity: true };
-  if (net.isIP(host) === 0) return { ssl };
-  return { ssl, stream: () => Object.assign(net.connect({ host, port, noDelay: true, keepAlive: true }), { _host: host }) };
+function socketOptions({ host, port, tls, lookup }: PoolConfig): mysql.ConnectionOptions {
+  const ssl = tls === true ? { ssl: { rejectUnauthorized: true, verifyIdentity: true } } : {};
+  const named = tls === true && net.isIP(host) !== 0 ? { _host: host } : undefined;
+  if (named === undefined && lookup === undefined) return ssl;
+  const target = { host, port, noDelay: true, keepAlive: true, ...(lookup === undefined ? {} : { lookup }) };
+  return { ...ssl, stream: () => Object.assign(net.connect(target), named) };
 }
 
 /** Undefined when it failed for another reason. */
@@ -158,7 +161,7 @@ export class MysqlPool implements DatabasePool {
         user: config.user,
         password: config.password,
         connectTimeout: config.connectionTimeoutMs,
-        ...(config.tls === true ? tlsOptions(config) : {}),
+        ...socketOptions(config),
         ...serverKey(config),
         authPlugins: { [ED25519_PLUGIN]: ed25519Login(config.password) },
         // A mode that mysql2 asks for when it connects. A reset takes it back, and then COUNT (*) is a syntax error.
@@ -196,7 +199,7 @@ export class MysqlPool implements DatabasePool {
     if (!this.pool) throw new Error('Pool not initialized — call create() first');
     const connection = await this.acquire(this.pool).catch((err: unknown) => {
       const text = (err as { code?: unknown } | null)?.code === KEY_NEEDED ? KEY_NEEDED_TEXT : wrongNameText(err, String(this.options.host));
-      throw text === undefined ? err : new Error(text, { cause: err });
+      throw text === undefined ? withReason(err) : new Error(text, { cause: err });
     });
     const underlying = underlyingOf(connection);
     clearTimeout(this.idle.get(underlying));
