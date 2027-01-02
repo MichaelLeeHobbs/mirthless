@@ -1,4 +1,3 @@
-import * as net from 'node:net';
 import { it, expect, afterEach, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { Admin } from '@platformatic/kafka';
@@ -26,6 +25,7 @@ import { mllpSource, sendMllp } from '../support/tcp-helpers.js';
 import { nestedTables, nestedTablesJson } from '../../../__fixtures__/nested-headers.js';
 import { describeKafka, requireKafka, describeAmqp, requireAmqp, describeAmqpTls, requireAmqpTls } from './gates.js';
 import { freePort } from '../../../__fixtures__/free-port.js';
+import { startRelay } from '../../../__fixtures__/relay.js';
 
 const RUN = randomUUID().slice(0, 8);
 const WAIT = { timeout: 30_000, interval: 100 };
@@ -71,56 +71,6 @@ function heldSink(): { readonly sink: CaptureDestination; readonly reached: Prom
     return sent;
   });
   return { sink, reached, letGo: () => { letGo(); } };
-}
-
-interface Relay {
-  readonly port: number;
-  /** From now on neither side hears from the other, as of a partner whose machine hangs. */
-  freeze(): void;
-  /** From now on what a client sends does not arrive, and it still hears from its partner. */
-  holdClients(): void;
-  heldBytes(): number;
-  /** That have not closed, or ended their side. */
-  openClients(): number;
-  close(): void;
-}
-
-async function startRelay(target: { readonly host: string; readonly port: number }): Promise<Relay> {
-  const clients = new Set<net.Socket>();
-  const partners = new Set<net.Socket>();
-  let frozen = false;
-  let holding = false;
-  let held = 0;
-  const server = net.createServer({ allowHalfOpen: true }, (client) => {
-    const partner = net.connect(target.port, target.host);
-    clients.add(client);
-    partners.add(partner);
-    client.on('close', () => { clients.delete(client); });
-    client.on('error', () => undefined);
-    partner.on('error', () => undefined);
-    client.on('data', (data) => {
-      if (holding) held += data.length;
-      else if (!frozen) partner.write(data);
-    });
-    partner.on('data', (data) => { if (!frozen) client.write(data); });
-    client.on('end', () => {
-      clients.delete(client);
-      if (!frozen) partner.end();
-    });
-    partner.on('close', () => { if (!frozen) client.destroy(); });
-  });
-  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
-  return {
-    port: (server.address() as net.AddressInfo).port,
-    freeze: () => { frozen = true; },
-    holdClients: () => { holding = true; },
-    heldBytes: () => held,
-    openClients: () => clients.size,
-    close: () => {
-      for (const socket of [...clients, ...partners]) socket.destroy();
-      server.close();
-    },
-  };
 }
 
 const ECHO_SOURCE_MAP = `return JSON.stringify({
