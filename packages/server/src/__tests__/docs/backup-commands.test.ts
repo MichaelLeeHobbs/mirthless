@@ -3,12 +3,14 @@
 // GitHub Actions also runs the scripts and the commands as the pages print them. Elsewhere
 // that needs BACKUP_DOCS_DOCKER=1, since it starts a container.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 import { REPO_ROOT, readRepoFile } from '../../../test/markdown.js';
 
 const BACKUP_PAGE = 'docs/ops/backup-restore.md';
@@ -116,10 +118,13 @@ describe.skipIf(!RUN_DOCKER)('the documented backups, run against Postgres', { t
   const check = (file: string): Run => sh(`sh docker/check-dump.sh "${backups}/${file}"`);
   /** Runs a command with `docker` replaced by a shell script, in which $DOCKER is the real one, and without its pauses. */
   function withDocker(script: string, command: string): Run {
+    return sh(replacingDocker(script, command));
+  }
+  function replacingDocker(script: string, command: string): string {
     mkdirSync(path('bin'), { recursive: true });
     writeFileSync(path('bin/docker'), `#!/bin/sh\necho "$1" >> "$0.calls"\n${script}\n`, { mode: 0o755 });
     writeFileSync(path('bin/sleep'), '#!/bin/sh\n', { mode: 0o755 });
-    return sh(`DOCKER=$(command -v docker) && export DOCKER && bin=$(cd "${backups}/bin" && pwd) && PATH="$bin:$PATH" && ${command}`);
+    return `DOCKER=$(command -v docker) && export DOCKER && bin=$(cd "${backups}/bin" && pwd) && PATH="$bin:$PATH" && ${command}`;
   }
   function checkWithDocker(script: string): Run {
     writeFileSync(path('any.dump'), 'x');
@@ -309,7 +314,7 @@ describe.skipIf(!RUN_DOCKER)('the documented backups, run against Postgres', { t
     writeFileSync(path('any.dump'), Buffer.alloc(2_500_000));
 
     const run = withDocker(
-      `echo "$1 $3" >> "$0.names"; [ "$1" = run ] || exit 0; trap '' TERM; exec tail -f /dev/null`,
+      `echo "$1 $3" >> "$0.names"; trap '' TERM; exec tail -f /dev/null`,
       `TIMEOUT=$(PATH=\${PATH#*:} command -v timeout) && export TIMEOUT && sh docker/check-dump.sh "${backups}/any.dump"`,
     );
 
@@ -322,6 +327,47 @@ describe.skipIf(!RUN_DOCKER)('the documented backups, run against Postgres', { t
     const names = calls.filter((call) => call.startsWith('run ')).map((call) => call.slice(4));
     expect(new Set(names).size).toBe(3);
     expect(calls).toEqual(names.flatMap((name) => [`run ${name}`, `rm ${name}`]));
+  });
+
+  it.skipIf(process.platform === 'win32').each([
+    ['sh', 'run', 'SIGINT', 'its process group'],
+    ['bash', 'run', 'SIGINT', 'its process group'],
+    ['sh', 'run', 'SIGTERM', 'it alone'],
+    ['bash', 'run', 'SIGTERM', 'it alone'],
+    ['sh', 'rm', 'SIGINT', 'its process group'],
+    ['bash', 'rm', 'SIGINT', 'its process group'],
+  ] as const)('the check, run by %s and stopped during docker %s by a %s to %s, tries no more and leaves no client and no container (#914)', async (shell, during, signal, target) => {
+    writeFileSync(path('any.dump'), 'x');
+    const docker = `echo "$$ $1 $3" >> "$0.clients"; case $1 in ${during}) ${during === 'run' ? 'exec tail -f /dev/null' : '/bin/sleep 1'} ;; *) exit 1 ;; esac`;
+    const clients = (): readonly string[][] => (existsSync(path('bin/docker.clients')) ? readFileSync(path('bin/docker.clients'), 'utf8').trim().split('\n').map((line) => line.split(' ')) : []);
+    const script = spawn('sh', ['-c', replacingDocker(docker, `exec ${shell} docker/check-dump.sh "${backups}/any.dump"`)], { cwd: REPO_ROOT, detached: true, stdio: 'ignore' });
+    const ended = once(script, 'exit');
+    const pid = script.pid ?? 0;
+    expect(pid).toBeGreaterThan(0);
+    try {
+      await vi.waitFor(() => { expect(clients().at(-1)?.[1]).toBe(during); }, UNIT_WAIT);
+      process.kill(target === 'it alone' ? pid : -pid, signal);
+
+      expect(await ended).toEqual([1, null]);
+      const [first, ...later] = clients();
+      expect(first?.[1]).toBe('run');
+      expect(later.length).toBeGreaterThan(0);
+      expect(later.map(([, ...call]) => call)).toEqual(later.map(() => ['rm', first?.[2]]));
+      await vi.waitFor(() => { expect(() => process.kill(Number(first?.[0]), 0)).toThrow('ESRCH'); }, UNIT_WAIT);
+    } finally {
+      for (const client of [[String(-pid)], ...clients()]) {
+        try { process.kill(Number(client[0]), 'SIGKILL'); } catch { /* It has ended. */ }
+      }
+    }
+  });
+
+  it('the check says so when there is no timeout command (#914)', () => {
+    writeFileSync(path('any.dump'), 'x');
+
+    const run = withDocker('exit 125', `shell=$(command -v sh) && PATH="$bin" && "$shell" docker/check-dump.sh "${backups}/any.dump"`);
+
+    expect(run).toEqual({ status: 2, output: `The check could not be run: there is no timeout command (GNU coreutils) on the PATH. This says nothing about ${backups}/any.dump\n` });
+    expect(existsSync(path('bin/docker.calls'))).toBe(false);
   });
 
   it('the check refuses an empty dump without Docker (#914)', () => {

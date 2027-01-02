@@ -65,7 +65,7 @@ The read-back finds a file that is cut short or garbled, and one without Galvani
 sh docker/check-dump.sh /backups/galvanigraph-20260712-020000.dump
 ```
 
-This reads the dump back as `backup.sh` does and restores nothing. Use it on custom-format dumps (`-F c`). It needs the `postgres:17-alpine` image, and the `timeout` command, which every Linux distribution has (on macOS it comes with GNU coreutils). If Docker can't run the check, loses its connection while it runs, or has not finished in time, the check is tried again, three times in all with 10 seconds between. The dump is read twice, and each time Docker has 10 minutes and a second more for each megabyte of the dump. After that it exits 2, which says nothing about the dump. It says `NOT OK` and exits 1 only when `pg_restore` itself could not read the dump, or the dump lacks GalvaniGraph's tables.
+This reads the dump back as `backup.sh` does and restores nothing. Use it on custom-format dumps (`-F c`). It needs the `postgres:17-alpine` image, and the `timeout` command, which every Linux distribution has (on macOS it comes with GNU coreutils, and the `PATH` of a cron job has to name its folder). If Docker can't run the check, loses its connection while it runs, or has not finished in time, the check is tried again, three times in all with 10 seconds between. The dump is read twice, and each time Docker has 10 minutes and a second more for each megabyte of the dump. After that it exits 2, which says nothing about the dump. It says `NOT OK` and exits 1 only when `pg_restore` itself could not read the dump, or the dump lacks GalvaniGraph's tables.
 
 Don't use `pg_restore`'s exit status alone. It reads some damaged files as an empty archive, exits 0, and restores nothing.
 
