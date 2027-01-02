@@ -468,12 +468,13 @@ describe('CONN-DST-08: what a queue does not send again (#977)', () => {
   });
 
   it('a partner that always names the message before gets each message once', async () => {
-    let before = 'NONE';
-    const { send, received, connections } = await partner((id, socket) => { answering(ack('AA', before))(id, socket); before = id; });
+    let before = 'A';
+    const { send, received, connections } = await partner((id, socket) => { answering(ack('AA', before))(id, socket); before = id; }, { responseTimeout: 200 });
 
-    for (const id of ['A', 'B', 'C']) expect(await send(id)).toMatchObject({ status: 'ERROR', final: true, errorMessage: expect.stringContaining('different message') });
+    expect(await send('A')).toMatchObject({ status: 'SENT' });
+    for (const id of ['B', 'C']) expect(await send(id)).toMatchObject({ status: 'ERROR', final: true, errorMessage: expect.stringContaining('different message') });
     expect(received).toEqual(['A', 'B', 'C']);
-    expect(connections).toHaveLength(3);
+    expect(connections).toHaveLength(2);
   });
 
   it('one answer after CA is left out, and a further one is for another message', async () => {
