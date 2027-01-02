@@ -42,7 +42,7 @@ On every start the migration step, as the owner, creates the server role if it i
 | Only `SELECT, INSERT` on `events` | The audit trail is appended and read, never rewritten or deleted row by row |
 | `EXECUTE` on `purge_events(integer)` | **Purge Old Events** on the Events page. This owner function (migration 0016) deletes only events at least one day old, the minimum the API allows, so a stolen connection cannot erase recent events |
 | `EXECUTE` on `purge_deleted_channel(uuid)` | **Deleted channels** on the Data pruner page. Only a table's owner may empty it at once. This owner function (migration 0029) empties the five message tables of one channel that is deleted, and nothing else |
-| `USAGE` on every sequence in `public` | `nextval()` for the serial ids |
+| `USAGE` on every sequence in `public` | `nextval()` for the serial ids, and for the order of sign-ins and ended sessions (D-704) |
 | `EXECUTE` on `create_channel_partitions(uuid)` | Only a table's owner may add a partition to it. This owner function (migration 0016) creates the six message partitions of a channel that exists, and nothing else |
 | Default privileges for tables and sequences the owner creates later | The partitions that function creates, and the next migration's tables, get the same grants at once |
 | Ownership of schema `pgboss` and everything in it | The job queue (pg-boss, which runs the scheduled data pruner) creates, migrates and maintains its own tables while the server runs. Migration 0016 creates the schema, so the role needs no `CREATE` on the database. The schema holds no PHI, and owning it gives no rights outside it. On an install whose server ran as the owner, the step hands over the tables pg-boss made, jobs included |

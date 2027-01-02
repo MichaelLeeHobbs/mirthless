@@ -38,7 +38,7 @@ function grantStatements(role: string, database: string): readonly string[] {
     // The audit trail is appended and read, never rewritten or deleted row by
     // row; Purge Old Events goes through purge_events(), which keeps the minimum age.
     `REVOKE UPDATE, DELETE ON TABLE public.events FROM ${role}`,
-    // nextval() for serial and bigserial ids.
+    // nextval() for serial and bigserial ids, and for sign_in_marks (D-704).
     `GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ${role}`,
     // Revoking from PUBLIC again covers a restore made with --no-privileges,
     // which drops the migration's own REVOKE.
