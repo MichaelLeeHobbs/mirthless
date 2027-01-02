@@ -9,8 +9,8 @@ const LIFETIME_MS = 10 * 60 * 1000;
 
 /** The session whose person is checked, and when that began. */
 const checkedSessionSchema = z.object({ userId: z.string(), sessionId: z.string(), startedAt: z.number() });
-/** `session`: null for a sign-in. */
-const checksSchema = z.object({ state: z.string(), nonce: z.string(), verifier: z.string(), issuer: z.string(), session: checkedSessionSchema.nullable() });
+/** `mark`: what `markSignIn` gave when it began. `session`: null for a sign-in. */
+const checksSchema = z.object({ state: z.string(), nonce: z.string(), verifier: z.string(), issuer: z.string(), mark: z.number(), session: checkedSessionSchema.nullable() });
 const identitySchema = z.object({ issuer: z.string(), subject: z.string() });
 
 export type Checks = z.infer<typeof checksSchema>;

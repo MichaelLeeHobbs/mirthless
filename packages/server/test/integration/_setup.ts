@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import bcrypt from 'bcrypt';
 import type { IssuedApiKey } from '@galvanigraph/core-models';
 import type { PoolClient } from 'pg';
 import { describe, expect, vi } from 'vitest';
@@ -138,6 +139,25 @@ export async function userWithRole(pool: ServerModules['pool'], role: string | n
     `INSERT INTO sessions (user_id, refresh_token, expires_at, checked_at) VALUES ($1, $2, now() + interval '1 hour', now()) RETURNING id`, [id, `itest-${randomUUID()}`],
   );
   return { id, token: signAccessToken({ userId: id, sessionId: session.rows[0]!.id }) };
+}
+
+export interface PasswordSession {
+  readonly token: string;
+  /** With the refresh token. */
+  readonly cookie: string;
+}
+
+/** Gives the user this password and signs them in with it over the API. */
+export async function signInByPassword(pool: ServerModules['pool'], base: string, userId: string, password: string): Promise<PasswordSession> {
+  const { rows } = await pool.query<{ username: string }>('UPDATE users SET password_hash = $2 WHERE id = $1 RETURNING username', [userId, await bcrypt.hash(password, 4)]);
+  const res = await fetch(`${base}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: rows[0]!.username, password }) });
+  expect(res.status).toBe(200);
+  const { data } = await res.json() as { data: { accessToken: string } };
+  return { token: data.accessToken, cookie: res.headers.getSetCookie().map((line) => line.split(';')[0]).join('; ') };
+}
+
+export async function renewalStatus(base: string, { cookie }: PasswordSession): Promise<number> {
+  return (await fetch(`${base}/api/v1/auth/refresh`, { method: 'POST', headers: { cookie } })).status;
 }
 
 /** The caller deletes it. */

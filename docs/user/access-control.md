@@ -19,7 +19,7 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 ## Signing in
 
-**Password rules.** 8 to 128 characters, with at least one letter and at least one digit. The same rule applies when an admin creates a user, when an admin resets a password, and when users change their own. Changing your own password always needs the current one; there is no way to reset it yourself, so an admin who forgot theirs needs another admin to reset it, or [the command on the server](#when-no-administrator-can-sign-in). Every character counts, except in a password of 72 bytes or more set before the version that brought this ([upgrade notes](../ops/upgrade.md#every-failed-sign-in-gets-the-same-answer-and-long-passwords-count-in-full-d-417)): it works as before, by its first 72 bytes, until it is set again.
+**Password rules.** 8 to 128 characters, with at least one letter and at least one digit. The same rule applies when an admin creates a user, when an admin resets a password, and when users change their own. Changing your own password always needs the current one; there is no way to reset it yourself, so an admin who forgot theirs needs another admin to reset it, or [the command on the server](#when-no-administrator-can-sign-in). Every character counts. A password with half of a character in it, such as a part of an emoji that was cut in two, is refused when it is set. A password of 72 bytes or more that was set before the version that brought this does not sign in until [it is set again](../ops/upgrade-notes/d704-long-passwords.md).
 
 **A failed login always gets the same answer**, 401 `INVALID_CREDENTIALS`, which says that the username or password is wrong or that the account is locked or disabled. It does not say which, also when the password is right, and the same password check is done in each case. Whoever cannot sign in asks an admin, who finds the reason of each refusal in the audit log. The Users page shows whether an account is disabled; it does not show a lock, but Unlock can be used at any time. When the server cannot check the login it answers 503.
 
@@ -27,7 +27,7 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 **Login rate limit.** `POST /api/v1/auth/login` allows 5 failed attempts per client address per 15 minutes, counted from the first failure, and only when `NODE_ENV=production`. Successful logins do not count, however many come at once: at most 5 from one address are checked at a time, fewer when some have failed, and up to 50 more wait up to 15 seconds for their turn. One that cannot wait, or waited that long, is answered 429 and may try again in a few seconds. A login whose client hangs up before the answer counts as failed, and so does one that takes more than 30 seconds, until it succeeds; one whose client hangs up while it waits does not. A login this limit refuses is answered 429 with a `Retry-After` header. In any other `NODE_ENV` the limit is 1000. The client address comes from Express's `trust proxy` setting, which `TRUST_PROXY` sets. Behind a proxy, set it to the number of proxies in front of the server (the production example uses `1` for the bundled nginx). If it is `false` behind a proxy, every client has the proxy's address and shares one limit, so five failures from anyone block every login for 15 minutes. If it trusts more hops than there are proxies, a client can choose its own address with `X-Forwarded-For` and avoid the limit. Token refreshes have their own, looser limit (300 per 15 minutes in production).
 
-**Forced password change.** The seed creates the first admin (`admin`) with a forced password change. Until that user changes the password, every API call except changing their own password (`POST /api/v1/users/me/password`) and logging out returns 403, and Socket.IO connections are refused. A user created by an admin, and a user whose password an admin resets, are not forced to change it.
+**Forced password change.** The first start creates the first admin (`admin`) with a forced password change. It does so only in a database without accounts: a later start creates no account and gives none a role, so what administrators change about `admin` stays as they left it. Until that user changes the password, every API call except changing their own password (`POST /api/v1/users/me/password`) and logging out returns 403, and Socket.IO connections are refused. A user created by an admin, and a user whose password an admin resets, are not forced to change it.
 
 **Every rejected login is audited** as `USER_LOGIN_FAILED`, with the reason (unknown user, wrong password, locked, disabled, an account without a password, or a password changed while it was being checked) and the client address. A refused change of one's own password is audited as `PASSWORD_CHANGE_FAILED`, in the same way.
 
@@ -35,19 +35,70 @@ This page describes who can sign in to GalvaniGraph, how sessions work, how to c
 
 ## When no administrator can sign in
 
-Someone with access to the server's shell can let one administrator back in, by username. With the production Compose file, run this in the repository's folder on the host:
+Someone with access to the server's shell can let one administrator back in, by username. The steps are for an install with the production Compose file.
 
-```bash
-docker compose -f docker/docker-compose.prod.yml exec server node packages/server/dist/commands/recover-admin.js <username>
-```
+**Write this down beforehand**, where it can be found when nobody can sign in, and change it whenever one of these changes:
 
-It enables and unlocks that account, removes its [single sign-on links](#single-sign-on), ends its sessions and prints a one-time password, which the person must change when they sign in. It works while the server runs, refuses a user who does not hold the admin role, and changes no other account. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in; when that cannot be written, nothing is changed. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover <username>`.
+- a copy of this section, with its commands;
+- the host that the server runs on, and how to reach it;
+- the repository's folder on that host;
+- who may open a shell there, run Docker and read the file `.env` in that folder;
+- the address of the console (`FRONTEND_URL`);
+- the username of an administrator, better two. The first start makes one named `admin`; if you removed its roles, name another.
 
-If the sign-in page then says that there were too many attempts, the new password is still good: the wrong ones typed before count against the network address for up to 15 minutes, and the command cannot clear that count. Wait, or sign in from another address. If the command says that it failed and may have taken effect, run it again.
+The note needs no password, because the command makes one.
 
-API keys that the administrator made keep working. If the account was misused, and the password not just forgotten, look at those too.
+**Then, when nobody can sign in:**
 
-To be ready for it, a site needs to know beforehand who may open a shell on the server, and the username of an administrator. Write both down where they can be found when nobody can sign in. The seed makes one named `admin`.
+1. Open a shell on the host, and go to the repository's folder.
+2. See what is running:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml ps -a
+   ```
+
+   `db`, `server` and `web` must each have a status that begins with `Up`. If they do, go to step 4.
+3. If one has `Exited`, find out whether someone stopped it on purpose, for a restore for example. If not, start it, and do step 2 again. This starts the channels too.
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml start
+   ```
+
+   If `server` has `Restarting`, or does not stay `Up`, this shows why:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml logs --tail 50 server
+   ```
+
+4. Let the administrator in. Put the username from the note in place of `USERNAME`:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml exec server node packages/server/dist/commands/recover-admin.js USERNAME
+   ```
+
+   It prints a one-time password. If it prints something else, see [below](#when-the-command-gives-no-password).
+5. Open the address of the console in a browser. Enter the username and the new password, and choose **Sign In**. Do not use a single sign-on button under it: the command removed that link from the account.
+6. The console asks for a new password at once. Enter the one-time password as the current one, then your own twice: at least 8 characters, with a letter and a digit.
+7. The dashboard opens. The messages of all channels are under **Traffic**.
+
+The command enables and unlocks that account, removes its [single sign-on links](#single-sign-on) and ends its sessions. It changes no other account. The audit log gets an `ADMIN_RECOVERED` record without a user, since nobody was signed in. Find out why an account was disabled before you let its owner back in. API keys that the administrator made keep working: if the account was misused, and the password not just forgotten, look at those too. In a development checkout the command is `pnpm --filter @galvanigraph/server admin:recover USERNAME`.
+
+If the sign-in page says that there were too many attempts, the new password is still good: the wrong ones typed before count against the network address for up to 15 minutes, and the command cannot clear that count. Wait, or sign in from another address.
+
+### When the command gives no password
+
+- **There is no such user, or the user does not hold the admin role.** The command lists the usernames that hold it, and marks the disabled ones. Run it again with one of those.
+- **"This failed, and may have taken effect all the same."** Run it again: that is safe, and prints a new password. If it fails again, the code at the end of the line says why, as below.
+- **"Nobody holds the admin role."** There is no safe step to offer here. No command gives the role to anyone, and neither does a restart. The console refuses to take the role from the last administrator, so the database was most likely changed by hand. Do not put the role back that way: the access history would not show who gave it. What is left is to [restore a backup of the database](../ops/backup-restore.md#restore-with-pg_restore) from before, which loses every message received since. That is for whoever answers for the data to decide, not for whoever is on call. Until then, the channels keep running, and anyone who can still sign in and holds a role that reads messages can read them.
+- **"The audit log could not record this."** Nothing was changed, and it fails again until the audit log can be written. Until then the console refuses to show messages too, because a read has to be recorded first. The code at the end of the line says why:
+  - `(42501)`, no permission: restart the server, which gives its database role its rights again. The channels stop while it restarts. Then run the command again.
+
+    ```bash
+    docker compose --env-file .env -f docker/docker-compose.prod.yml restart server
+    ```
+
+  - `(53100)`, the disk is full: free space on the disk that holds the database, then run the command again. Do not delete anything from the database's own folder.
+  - Anything else: give the line to whoever runs the database, with the page about the [audit log](../ops/audit-log.md).
 
 ## Single sign-on
 
@@ -75,6 +126,7 @@ People can sign in with their account at an OpenID Connect provider, such as Mic
 
 - **Someone disabled at the provider keeps the session that is open here**, until it ends or you end it. Disable them here too: that works at once.
 - **A new password does not remove a link.** When someone else may have used an account, look at its links as well. Removing one ends the account's sessions.
+- **Whatever ends all sessions of a user ends their single sign-on under way too.** One that began before is refused when it comes back from the provider, and the sign-in page asks the person to sign in again. An own password change does this as well, and keeps only the session it was made in. An ordinary sign-out does not.
 - **The lock after wrong passwords does not stop a single sign-on**, and a single sign-on does not end it.
 - **A client secret expires.** At Entra after 24 months at most. From that day nobody can sign in this way until a new one is entered, so write the date down. Those who have a password here can still use it; [those who have none](#single-sign-on) cannot sign in at all.
 - **When the issuer changes, everyone needs a new link**, because the old ones are for the old issuer. The client secret has to be entered again too. Whoever has no password here cannot sign in until then, and not at all while single sign-on is off.

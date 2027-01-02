@@ -80,6 +80,12 @@ describe('single sign-on', () => {
     expect(screen.getByRole('button', { name: 'Copy ID' })).toBeTruthy();
   });
 
+  it('tells a person whose sign-in was ended meanwhile to sign in again', () => {
+    server(ON);
+    open('/login?sso=ended');
+    expect(screen.getByRole('alert').textContent).toMatch(/not signed in.*Sign in again/);
+  });
+
   it('shows nothing of a reason it does not know', () => {
     server(ON);
     open('/login?sso=constructor');

@@ -344,6 +344,13 @@
       "when": 1798840726225,
       "tag": "0048_setting_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1798850674138,
+      "tag": "0049_sign_in_marks",
+      "breakpoints": true
     }
   ]
 }

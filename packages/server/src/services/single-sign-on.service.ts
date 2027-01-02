@@ -12,6 +12,7 @@ import logger from '../lib/logger.js';
 import { beginSignIn, finishSignIn, issuerNameOf, issuerProblem, providerErrorInfo, providerFailure, type Provider, type VerifiedIdentity } from '../lib/oidc.js';
 import { NO_PASSWORD } from '../lib/password.js';
 import { isRecent } from '../lib/recent-check.js';
+import { markSignIn } from '../lib/revoke-sessions.js';
 import { ServiceError } from '../lib/service-error.js';
 import type { CheckedSession, Checks } from '../lib/single-sign-on-cookies.js';
 import { AuditService } from './audit.service.js';
@@ -128,7 +129,7 @@ function refusals(action: RefusedAction, { ipAddress }: SessionMetadata, checked
   };
 }
 
-type Unverified = Exclude<SingleSignOnRefusal, 'unknown'>;
+type Unverified = Exclude<SingleSignOnRefusal, 'unknown' | 'ended'>;
 
 async function verifiedBy(provider: Provider, search: string, checks: Checks, refuse: Refuse): Promise<VerifiedIdentity | Unverified> {
   const address = new URL(redirectUri());
@@ -167,10 +168,11 @@ const CHECK_PREFIX = 'check.';
 const CHECK_ID = /^check\.[\w-]{1,100}$/;
 
 async function begin(provider: InUse, session: CheckedSession | null): Promise<StartedSignIn> {
+  const mark = await markSignIn();
   const [askEachTime, prefix] = session === null ? [provider.askEachTime, ''] : [true, CHECK_PREFIX];
   const { url, checks } = await beginSignIn(provider, redirectUri(), askEachTime, prefix)
     .catch((err: unknown) => { throw new ServiceError('UNAVAILABLE', 'The sign-in provider cannot be used right now', undefined, { cause: err }); });
-  return { url, checks: { ...checks, issuer: provider.issuer, session } };
+  return { url, checks: { ...checks, issuer: provider.issuer, mark, session } };
 }
 
 /** What the clock of a provider may be off. */
@@ -218,15 +220,20 @@ async function isLinked(userId: string, issuer: string): Promise<boolean> {
   return link !== undefined;
 }
 
-async function openFor(verified: VerifiedIdentity, refuse: Refuse, metadata: SessionMetadata): Promise<LoginResult | RefusedSignIn> {
+const NOT_OPENED = {
+  account_disabled: SINGLE_SIGN_ON_REFUSAL.REFUSED,
+  sessions_ended: SINGLE_SIGN_ON_REFUSAL.ENDED,
+} as const;
+
+async function openFor(verified: VerifiedIdentity, mark: number, refuse: Refuse, metadata: SessionMetadata): Promise<LoginResult | RefusedSignIn> {
   const identity = identityOf(verified);
   const askedAt = verified.authenticatedAt;
-  const opened = await AuthService.signInLinked(identity, askedAt !== null && isAhead(askedAt) ? null : askedAt, metadata);
+  const opened = await AuthService.signInLinked({ identity, checkedAt: askedAt !== null && isAhead(askedAt) ? null : askedAt, mark }, metadata);
   if (!opened.ok) throw opened.error;
   if ('refused' in opened.value) {
     const { refused, userId } = opened.value;
     refuse(refused, { userId, identity });
-    return refused === 'unknown_identity' ? { refused: SINGLE_SIGN_ON_REFUSAL.UNKNOWN, identity } : { refused: SINGLE_SIGN_ON_REFUSAL.REFUSED };
+    return refused === 'unknown_identity' ? { refused: SINGLE_SIGN_ON_REFUSAL.UNKNOWN, identity } : { refused: NOT_OPENED[refused] };
   }
   const { user } = opened.value;
   emitAuditEvent({
@@ -340,7 +347,7 @@ export class SingleSignOnService {
     const refuse = refusals(AUDIT_ACTION.USER_LOGIN_FAILED, metadata);
     const finished = await tryCatch(async (): Promise<LoginResult | RefusedSignIn> => {
       const person = await personBack(search, checks, refuse);
-      return typeof person === 'string' ? { refused: person } : openFor(person, refuse, metadata);
+      return typeof person === 'string' ? { refused: person } : openFor(person, checks.mark, refuse, metadata);
     });
     if (!finished.ok) refuse('server_error');
     return finished;

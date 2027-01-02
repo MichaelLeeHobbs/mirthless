@@ -2,7 +2,7 @@ import { checkOwnPassword } from '../lib/own-password.js';
 import { hashPassword, NO_PASSWORD } from '../lib/password.js';
 import { revokeSessions } from '../lib/revoke-sessions.js';
 import { tryCatch, type Result } from 'stderr-lib';
-import { eq, and, ne, asc, sql, type SQL } from 'drizzle-orm';
+import { eq, and, asc, sql, type SQL } from 'drizzle-orm';
 import type { AssignmentInput, AssignmentView, CreateUserInput, UpdateUserInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
 import { emitAuditEvent, emitEvent, type AuditContext } from '../lib/event-emitter.js';
@@ -10,7 +10,7 @@ import { changedSince, lockedOutError, stillAsChecked, type ChangedSince } from 
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { heldRoleNamesSql, loadUserStanding, roleLabel } from '../lib/principal.js';
 import { db } from '../lib/db.js';
-import { users, sessions } from '../db/schema/index.js';
+import { users } from '../db/schema/index.js';
 import { GrantService, lockAccessFor, type GrantActor } from './grant.service.js';
 import { AUDIT_ACTION, PERMISSIONS, USER_KIND, type TakenOverKey } from '@galvanigraph/core-models';
 import { ApiKeyService } from './api-key.service.js';
@@ -114,11 +114,7 @@ async function replaceOwnPassword(
     .returning({ id: users.id });
   if (replaced.length === 0) return changedSince(tx, user.id, now);
 
-  if (currentSessionId === undefined) {
-    await revokeSessions(tx, user.id);
-  } else {
-    await tx.delete(sessions).where(and(eq(sessions.userId, user.id), ne(sessions.id, currentSessionId)));
-  }
+  await revokeSessions(tx, user.id, currentSessionId);
   return null;
 }
 
