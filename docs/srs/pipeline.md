@@ -99,7 +99,7 @@ How a message moves through a channel: its stages and statuses, the destinations
 | PIPE-LIF-03 | On a stop, the system shall take no new message and shall not report the channel stopped until every message already being processed has a final status and its waiting sender its answer, unless a person halts the channel or the server is stopping (OPS-RUN-05). | P1 | Test | Proposed |
 
 - PIPE-LIF-01: source: docs/design/02-engine.md "Stop Sequence"; D-342; #390 (a TCP source gives live messages 5 s; other sources differ). The least time is from code. Server shutdown is in Operations.
-- PIPE-LIF-02: source: D-342. A database query, a file write, a DICOM send, a JavaScript destination's script and a send to another channel cannot be ended and run to their end (D-342).
+- PIPE-LIF-02: source: D-342. A database query, a file write, a DICOM send, a JavaScript destination's script and a send to another channel cannot be ended and run to their end (D-342). An SFTP append whose file is open when a halt ends it does not go back on the queue, which would append the message again: it ends in error (D-707, #978).
 - PIPE-LIF-03: source: srs-debate 2026-11-24, finding C17 (chair, so that Pipeline agrees with CONN-SRC-13). PIPE-LIF-01 gave at least 5 seconds. Replaces PIPE-LIF-01: when this row is accepted, that row becomes Superseded by PIPE-LIF-03.
 
 ## Recovery after a server stop (REC)

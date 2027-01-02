@@ -17,8 +17,7 @@ if (username === undefined || more.length > 0) {
   } else {
     const { error } = recovered;
     // Any other failure may be a lost answer to a commit that the database made.
-    const refused = isServiceError(error, 'NOT_FOUND') || isServiceError(error, 'FORBIDDEN');
-    console.error(refused ? `Nothing was changed. ${error.message}` : `This failed, and may have taken effect all the same. Run it again: that is safe, and prints a new password. ${error.message}`);
+    console.error(isServiceError(error) ? `Nothing was changed. ${error.message}` : `This failed, and may have taken effect all the same. Run it again: that is safe, and prints a new password. ${error.message}`);
     process.exitCode = 1;
   }
 }

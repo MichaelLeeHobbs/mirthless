@@ -8,11 +8,15 @@ const OK_RESULT = { ok: true, value: undefined, error: null };
 const source = vi.hoisted(() => ({
   fatal: null as ((error: Error) => void) | null,
   health: null as ((failure: Error | null) => void) | null,
+  leftOut: null as ((leftOut: Error | null) => void) | null,
+  loss: null as ((loss: Error) => void) | null,
 }));
 const sourceMock = vi.hoisted(() => ({
   setDispatcher: vi.fn(),
   setFatalHandler: vi.fn(),
   setHealthHandler: vi.fn(),
+  setLeftOutHandler: vi.fn(),
+  setLossHandler: vi.fn(),
   onDeploy: vi.fn(),
   onStart: vi.fn(),
   onStop: vi.fn(),
@@ -104,6 +108,8 @@ beforeEach(() => {
   }
   sourceMock.setFatalHandler.mockImplementation((handler: (error: Error) => void) => { source.fatal = handler; });
   sourceMock.setHealthHandler.mockImplementation((handler: (failure: Error | null) => void) => { source.health = handler; });
+  sourceMock.setLeftOutHandler.mockImplementation((handler: (leftOut: Error | null) => void) => { source.leftOut = handler; });
+  sourceMock.setLossHandler.mockImplementation((handler: (loss: Error) => void) => { source.loss = handler; });
   ms.getLatestMessageId.mockResolvedValue(ok(0));
   ms.resetPending.mockResolvedValue(OK_RESULT);
   ms.waitingByDestination.mockResolvedValue(ok([]));
@@ -181,6 +187,49 @@ describe('a source that cannot poll, or has lost its partner (#417)', () => {
     expect(alerts.sendMail).toHaveBeenCalledTimes(1);
   });
 
+  const texts = (): unknown[] => alerts.sendMail.mock.calls.map((call) => call[2]);
+  const SCRIPT_FAILS = 'ALERT The source reports a failure, and goes on trying: connect ECONNREFUSED';
+  const LOSES = 'ALERT The source lost messages: 1 message';
+  const LEAVES_OUT = 'ALERT The source works, but left something out: 1 item';
+
+  it('raises one for each loss, and a failure after it is not hidden (#978)', async () => {
+    await running();
+    source.loss?.(new Error('1 message'));
+    await polls(null);
+    source.loss?.(new Error('1 message'));
+    await polls(DOWN, DOWN);
+    expect(texts()).toEqual([LOSES, LOSES, SCRIPT_FAILS]);
+  });
+
+  it('raises one for a loss in the middle of an outage (#978)', async () => {
+    await running();
+    await polls(DOWN, DOWN);
+    source.loss?.(new Error('1 message'));
+    await polls(DOWN);
+    expect(texts()).toEqual([SCRIPT_FAILS, LOSES]);
+  });
+
+  it('holds a loss back for the interval of the alert itself (#978)', async () => {
+    alertOnSourceErrors(60_000);
+    await running();
+    for (let i = 0; i < 3; i += 1) {
+      source.loss?.(new Error('1 message'));
+      await vi.advanceTimersByTimeAsync(40_000);
+    }
+    expect(texts()).toEqual([LOSES, LOSES]);
+  });
+
+  it('raises one for what each poll leaves out, apart from an outage before or after it (#978)', async () => {
+    await running();
+    const pollLeavingOut = async (): Promise<void> => { source.leftOut?.(new Error('1 item')); await polls(null); };
+    await polls(DOWN);
+    await pollLeavingOut();
+    await pollLeavingOut();
+    for (let i = 0; i < 13; i += 1) await pollLeavingOut();
+    await polls(DOWN);
+    expect(texts()).toEqual([SCRIPT_FAILS, LEAVES_OUT, SCRIPT_FAILS]);
+  });
+
   it('raises none once the channel is stopped, or while it stops', async () => {
     const { runtime } = await running();
     sourceMock.onStop.mockImplementation(async () => { source.health?.(DOWN); return OK_RESULT; });
@@ -189,6 +238,26 @@ describe('a source that cannot poll, or has lost its partner (#417)', () => {
     await polls(DOWN);
 
     expect(alerts.sendMail).not.toHaveBeenCalled();
+  });
+});
+
+describe('messages that a source loses as its channel goes (#978)', () => {
+  const LOST = new Error('2 messages were not sent');
+
+  it.each([
+    ['stops', 'onStop'],
+    ['is undeployed', 'onUndeploy'],
+  ] as const)('raise an alert when the channel %s', async (_when, hook) => {
+    const engine = new EngineManager('test-server');
+    await engine.deploy(BUNDLE);
+    await engine.getRuntime(CHANNEL_ID)!.runtime.start();
+    sourceMock[hook].mockImplementation(async () => { source.loss?.(LOST); return OK_RESULT; });
+
+    await engine.undeploy(CHANNEL_ID);
+
+    await vi.waitFor(() => { expect(alerts.sendMail).toHaveBeenCalledTimes(1); }, WAIT);
+    expect(alerts.sendMail.mock.calls[0]?.[2]).toBe('ALERT The source lost messages: 2 messages were not sent');
+    await engine.dispose();
   });
 });
 

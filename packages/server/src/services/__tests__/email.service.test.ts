@@ -256,7 +256,7 @@ describe('EmailService', () => {
     });
 
     it.each([
-      ['the mail server refuses the message for good', () => mockSendMail.mockRejectedValueOnce(Object.assign(new Error('554 refused as spam'), { responseCode: 554, command: 'DATA' })), true, '554'],
+      ['the mail server refuses the message for good', () => mockSendMail.mockRejectedValueOnce(Object.assign(new Error('554 refused as spam'), { responseCode: 554, command: 'DATA' })), true, '554 refused as spam'],
       ['the mail server is busy', () => mockSendMail.mockRejectedValueOnce(Object.assign(new Error('451 try again'), { responseCode: 451, command: 'DATA' })), false, '451'],
       ['some of the recipients were refused, since the others got it', () => mockSendMail.mockResolvedValueOnce({ messageId: 'x', rejected: ['left@example.com'] }), true, 'left@example.com'],
     ])('tells whether another try can help when %s (#336)', async (_when, answer, refused, text) => {
@@ -384,6 +384,9 @@ describe('EmailService', () => {
       vi.restoreAllMocks();
     });
 
+    /** What the transport hears of the recipients from, for any email. */
+    const RECIPIENT_LOG = { logger: expect.any(Object) as unknown, transactionLog: true };
+
     function transportOptions(): Record<string, unknown> {
       const spy = vi.mocked(nodemailer.createTransport);
       expect(spy).toHaveBeenCalledTimes(1);
@@ -397,6 +400,7 @@ describe('EmailService', () => {
 
       expect(result.ok).toBe(true);
       expect(transportOptions()).toEqual({
+        ...RECIPIENT_LOG,
         host: 'smtp.example.com',
         port: 465,
         secure: true,
@@ -418,7 +422,8 @@ describe('EmailService', () => {
       const result = await EmailService.sendMail(['admin@example.com'], 'Subj', 'Body');
 
       expect(result.ok).toBe(true);
-      expect(transportOptions()).toEqual({ host: 'smtp.example.com', port: 587, secure: false, requireTLS: false });
+      expect(transportOptions()).toEqual({
+        ...RECIPIENT_LOG, host: 'smtp.example.com', port: 587, secure: false, requireTLS: false });
     });
   });
 

@@ -187,7 +187,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 - CONN-FILE-07: source: docs/user/capabilities.md "File Reader and Writer, file scheme" (warned at import, as are subfolders, a size range and a rename on move, which have no row); docs/design/12-connector-parity-gap-analysis.md section 2.2.
 - CONN-FILE-08: source: srs-debate 2026-11-24, finding C25 (Customer 9; Scope keeps).
 - CONN-FILE-09: source: srs-debate 2026-11-24, finding C25 (Customer 9 at P1; Scope at P2). Mirth has an error folder; the importer warns today.
-- CONN-FILE-10: source: srs-debate 2026-11-24, finding C29 (Domain 10, reworded by Tester; Scope cut the "until a person clears it" clause).
+- CONN-FILE-10: source: srs-debate 2026-11-24, finding C29 (Domain 10, reworded by Tester; Scope cut the "until a person clears it" clause). D-707: the message ends in error, unqueued, once the file was opened; the file is not cut back (#978).
 - CONN-FILE-11: source: D-504, #709. Not SFTP: a server does not say that a file is in use.
 
 ## SFTP (SFTP)
@@ -236,7 +236,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 |---|---|---|---|---|
 | CONN-JS-01 | Every value a JavaScript source's script returns, apart from nothing or empty text, shall become a message or raise a source error that an alert can act on, whether the value is not text or its message could not be recorded. | P1 | Test | Proposed |
 
-- CONN-JS-01: source: docs/user/connector-reference.md "JAVASCRIPT: what it does"; AGENTS.md "Messages must never be silently lost". From code (`packages/connectors/src/javascript/javascript-receiver.ts`): an array item that is not text is dropped with no log line, and a message that could not be recorded is only logged.
+- CONN-JS-01: source: docs/user/connector-reference.md "JAVASCRIPT: what it does"; AGENTS.md "Messages must never be silently lost". From code (`packages/connectors/src/javascript/javascript-receiver.ts`): an item that holds no message is skipped with a warning in the log, and a message that could not be recorded, or is lost at an undeploy, is an error in the log; each also raises a source error (#978). D-707: a loss is reported each time, polls in a row that skip an item are one outage with one alert, apart from that of a script that fails, and empty text in an array raises none.
 
 ## Channel (CHN)
 
@@ -255,7 +255,7 @@ What a channel's source and destinations guarantee to the partner system on the 
 | CONN-SMTP-01 | The SMTP destination shall record a message as SENT only when the mail server accepted it for every recipient, and shall otherwise record an error that says how many were refused, with a response stored with the message that names the recipients refused and the recipients accepted. | P1 | Test | Proposed |
 | CONN-SMTP-02 | The SMTP destination shall send no email whose sender is not exactly one address, and shall record such a send as an error that is not retried. | P1 | Test | Proposed |
 
-- CONN-SMTP-01: source: `packages/connectors/src/smtp/smtp-dispatcher.ts` (an error when every recipient is refused; SENT with a count when some are), so the all-refused half is from code only; interfaces/connector.md CPI-DST-02 (a part refused is an error). CONN-DST-09 keeps it from being sent again. D-398: the addresses go into the response, not the error text, which also reaches alerts and the log; this narrows CPI-DST-02 for recipients. D-595: a recipient that cannot be read as an address counts as refused (#822).
+- CONN-SMTP-01: source: `packages/connectors/src/smtp/smtp-dispatcher.ts` (an error when every recipient is refused, and when some are), so the all-refused half is from code only; interfaces/connector.md CPI-DST-02 (a part refused is an error). CONN-DST-09 keeps it from being sent again. D-398: the addresses go into the response, not the error text, which also reaches alerts and the log; this narrows CPI-DST-02 for recipients. D-595: a recipient that cannot be read as an address counts as refused (#822). D-707: so does the error of an email that the server refused itself, also after some of its recipients (#978).
 - CONN-SMTP-02: source: #869, D-597; D-693 (a name that needs quotes gets them).
 
 ## Email (EML)
