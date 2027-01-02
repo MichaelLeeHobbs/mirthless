@@ -93,6 +93,12 @@ describe('configSchema', () => {
     expect(refused({ ...base, DATABASE_SSL: 'yes' })).toEqual(['DATABASE_SSL']);
   });
 
+  it('reads PROXY_ALLOW_UNRESOLVED_NAMES as a boolean that is off by default, and refuses anything but true and false', () => {
+    expect(configSchema.parse(base).PROXY_ALLOW_UNRESOLVED_NAMES).toBe(false);
+    expect(configSchema.parse({ ...base, PROXY_ALLOW_UNRESOLVED_NAMES: 'true' }).PROXY_ALLOW_UNRESOLVED_NAMES).toBe(true);
+    expect(refused({ ...base, PROXY_ALLOW_UNRESOLVED_NAMES: '1' })).toEqual(['PROXY_ALLOW_UNRESOLVED_NAMES']);
+  });
+
   it('reads PORT as a number and refuses one that is not', () => {
     expect(configSchema.parse({ ...base, PORT: '8080' }).PORT).toBe(8080);
     expect(refused({ ...base, PORT: 'http' })).toEqual(['PORT']);

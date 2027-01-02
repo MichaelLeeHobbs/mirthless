@@ -99,20 +99,10 @@ async function writeDestination(
 }
 
 async function finalizeSource(channelId: string, messageId: number, msg: SampleMessage): Promise<void> {
-  if (msg.outcome === 'SENT') {
-    must(await MessageService.finalizeMessage(channelId, messageId, SERVER_ID));
-    return;
-  }
-  if (msg.outcome === 'FILTERED') {
-    await setConnectorStatus(channelId, messageId, 0, 'FILTERED');
-    must(await MessageService.markProcessed(channelId, messageId));
-    return;
-  }
   if (msg.processingError !== undefined) {
     must(await MessageService.storeContent(channelId, messageId, 0, CONTENT_TYPE.PROCESSING_ERROR, msg.processingError, 'TEXT'));
   }
-  await setConnectorStatus(channelId, messageId, 0, 'ERROR');
-  must(await MessageService.markProcessed(channelId, messageId));
+  must(await MessageService.finalizeMessage(channelId, messageId, SERVER_ID, msg.outcome));
 }
 
 async function writeMessage(ctx: WriteCtx, msg: SampleMessage): Promise<void> {

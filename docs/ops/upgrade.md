@@ -1190,6 +1190,7 @@ This page takes no more notes on single changes (D-593). Each newer one is a fil
 3. Rebuild and restart. The server container migrates when it starts.
 
    ```bash
+   docker compose -f docker/docker-compose.prod.yml build --pull   # also gets the current Node.js image
    docker compose -f docker/docker-compose.prod.yml up -d --build
    ```
 

@@ -2,6 +2,7 @@ import { tryCatch, type Result } from 'stderr-lib';
 import { eq, asc } from 'drizzle-orm';
 import { changedLoginFields, DRIVER_VENDOR, type CreateDataSourceInput, type DbDriver, type TestDataSourceInput, type UpdateDataSourceInput } from '@galvanigraph/core-models';
 import { ServiceError } from '../lib/service-error.js';
+import { assertDatabaseAllowed, testLookup } from '../lib/test-address.js';
 import { uniqueConstraint } from '../lib/pg-error.js';
 import { emitSuccessEvent, type AuditContext } from '../lib/event-emitter.js';
 import { db } from '../lib/db.js';
@@ -199,6 +200,7 @@ export class DataSourceService {
   static async testConnection(input: TestDataSourceInput): Promise<Result<void>> {
     const { createPool } = await import('@galvanigraph/connectors');
     return tryCatch(async () => {
+      await assertDatabaseAllowed(input.host);
       const pool = createPool(DRIVER_VENDOR[input.driver]);
       const created = await pool.create({
         host: input.host,
@@ -212,6 +214,7 @@ export class DataSourceService {
         idleTimeoutMs: 5_000,
         connectionTimeoutMs: 8_000,
         statementTimeoutMs: 8_000,
+        lookup: testLookup,
       });
       try {
         if (!created.ok) throw new Error(created.error.message);

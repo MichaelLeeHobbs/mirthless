@@ -206,6 +206,9 @@ describeIntegration('A channel that answers on receipt (real Postgres)', () => {
     unwrap(await deployment.halt(id, actor));
     await mods.pool.query("UPDATE connector_messages SET status = 'RECEIVED', interrupted_runs = -1 WHERE channel_id = $1 AND meta_data_id = 0", [id]);
     await mods.pool.query('UPDATE messages SET processed = false, processed_at = NULL WHERE channel_id = $1', [id]);
+    // Of the halt. A server that dies leaves none, and a message that has one is not run again (D-695).
+    const { rowCount } = await mods.pool.query('DELETE FROM message_content WHERE channel_id = $1 AND content_type = $2', [id, CONTENT_TYPE.PROCESSING_ERROR]);
+    expect(rowCount).toBe(1);
     await held.end(lock, 'ROLLBACK');
     await shutdown.undeployAll(engineMod.getEngine(), silent);
 
