@@ -1,7 +1,7 @@
 export * from './sandbox/index.js';
 export { BatchProcessor, BATCH_MODE } from './batch/index.js';
 export type { BatchConfig, BatchMode, BatchJsOptions } from './batch/index.js';
-export { groupDestinationChains, MessageProcessor, receivedContent } from './pipeline/message-processor.js';
+export { FINAL_STAT, groupDestinationChains, MessageProcessor, receivedContent } from './pipeline/message-processor.js';
 export { parseForSandbox, type DataTypeOptions, type TypedText } from './pipeline/data-type-handler.js';
 export { parseFailureReason } from './pipeline/parse-failure.js';
 export { diffMap } from './runtime/map-diff.js';
@@ -20,6 +20,7 @@ export type {
   ReceiptStore,
   NewMessage,
   PipelineInput,
+  FinalStatus,
   ProcessedMessage,
   ReceivedMessage,
   DestinationResult,
