@@ -1,12 +1,13 @@
 // Queues, exchanges and bindings are the broker administrator's: check them, never declare them (D-266).
 
 import dns from 'node:dns';
-import { isIP } from 'node:net';
+import { isIP, type LookupFunction } from 'node:net';
 import { checkServerIdentity } from 'node:tls';
 import { connect, type Channel, type ChannelModel, type ConfirmChannel, type ConsumeMessage, type Options, type SocketOptions } from 'amqplib';
 import { isPlainObject, settleWithin } from '@galvanigraph/core-util';
 import { RefusedError } from '../base.js';
 import { STOP_CLOSE_MS } from '../client-lifecycle.js';
+import { withReason } from '../nested-errors.js';
 import { TimeoutError } from '../timeout.js';
 import { serverName, type TlsClientOptions } from '../tls.js';
 
@@ -18,6 +19,8 @@ export interface AmqpConnectionConfig {
   readonly password: string;
   /** Undefined connects in plaintext. */
   readonly tls?: TlsClientOptions | undefined;
+  /** Gives the addresses of the host, or refuses it. Without it the system's lookup does. */
+  readonly lookup?: LookupFunction;
 }
 
 const CONNECT_TIMEOUT_MS = 30_000;
@@ -42,6 +45,7 @@ export function socketOptions(config: AmqpConnectionConfig): SocketOptions {
   return {
     timeout: CONNECT_TIMEOUT_MS,
     clientProperties: { connection_name: AMQP_CONNECTION_NAME },
+    ...(config.lookup === undefined ? {} : { lookup: config.lookup }),
     ...(tls
       ? {
         rejectUnauthorized: tls.rejectUnauthorized !== false,
@@ -55,14 +59,18 @@ export function socketOptions(config: AmqpConnectionConfig): SocketOptions {
 }
 
 async function open(config: AmqpConnectionConfig): Promise<ChannelModel> {
-  const { host } = config;
+  return connectAs(config).catch((err: unknown) => { throw withReason(err); });
+}
+
+async function connectAs(config: AmqpConnectionConfig): Promise<ChannelModel> {
+  const { host, lookup = dns.lookup } = config;
   const options = socketOptions(config);
   if (!config.tls || isIP(host) !== 0 || options.servername !== undefined) return connect(connectOptions(config), options);
   // amqplib names the broker by its `hostname` when there is no `servername`, so it gets neither, and the lookup and the check know the host.
   // Never a `socket` of our own: Node can crash when TLS wraps one that is still trying the addresses of its host.
   return connect({ ...connectOptions(config), hostname: '' }, {
     ...options,
-    lookup: (_hostname, options, done) => { dns.lookup(host, options, done); },
+    lookup: (_hostname, options, done) => { lookup(host, options, done); },
     checkServerIdentity: (_hostname, certificate) => checkServerIdentity(host, certificate),
   });
 }

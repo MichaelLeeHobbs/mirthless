@@ -70,7 +70,7 @@ In this file, the reference host is one machine with 4 CPU cores and 16 GB of me
 - OPS-UPG-05: source: #340 (preflight check); docs/ops/upgrade.md "Stricter connector properties" prints queries to run by hand.
 - OPS-UPG-06: source: docs/ops/upgrade.md opening rule ("never point an old binary at a database migrated by a newer version") and docs/ops/backup-restore.md (newer dump on an older binary is not supported). The docs ask the operator; that the product enforces it is a drafter's inference.
 - OPS-UPG-07: source: #340 (rollback test); docs/ops/upgrade.md "Rollback" (forward-only migrations, restore the dump). There is no down migration, and this row does not ask for one.
-- OPS-UPG-08: source: ROADMAP V7; #340 (published policy); doc 18 themes UPG1 and UPG2. Conflict: D-007 says Node 22, the images and the package's engine range say 24 or later; the number belongs in the release statement, so no number is kept here.
+- OPS-UPG-08: source: ROADMAP V7; #340 (published policy); doc 18 themes UPG1 and UPG2. Conflict: D-007 says Node 22, the package's engine range says 24.19 or later of that line, or 26.5 or later (D-701); the number belongs in the release statement, so no number is kept here.
 
 ## Availability (HA)
 
