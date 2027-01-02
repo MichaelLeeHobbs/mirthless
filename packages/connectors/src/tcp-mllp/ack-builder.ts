@@ -34,9 +34,16 @@ function buildFallbackAck(ackCode: AckCode, textMessage?: string): string {
 
 export interface AckClassification {
   readonly accepted: boolean;
+  /** The partner did answer, and not with an accept for this message. Left out for an answer that cannot be read as either. */
+  readonly refused?: true;
   readonly ackCode: string;
+  /** MSA-2, when it has one. */
+  readonly controlId?: string;
   readonly errorMessage?: string;
 }
+
+const ACCEPTS: ReadonlySet<string> = new Set(['AA', 'CA']);
+const REFUSES: ReadonlySet<string> = new Set(['AE', 'AR', 'CE', 'CR']);
 
 /**
  * A positive acknowledgement that names a different message is a failure: on a
@@ -52,25 +59,31 @@ export function classifyAckResponse(response: string, sent?: SentControlId): Ack
   }
 
   const ackCode = extracted.code.toUpperCase();
-  if (ackCode === 'AA' || ackCode === 'CA') {
-    const ackedId = extracted.controlId ?? '';
-    if (sent && ackedId !== '' && ackedId !== sent.whole && ackedId !== sent.first) {
-      return {
-        accepted: false,
-        ackCode,
-        errorMessage: `Acknowledgement is for a different message (MSA-2=${ackedId}, sent ${sent.whole})`,
-      };
-    }
-    return { accepted: true, ackCode };
+  const read = { ackCode, ...(extracted.controlId ? { controlId: extracted.controlId } : {}) };
+  const text = extracted.text ? `: ${extracted.text}` : '';
+  if (!ACCEPTS.has(ackCode) && !REFUSES.has(ackCode)) {
+    return { ...read, accepted: false, errorMessage: ackCode === '' ? 'Acknowledgement missing MSA-1' : `Acknowledgement with an unknown code (MSA-1=${ackCode})${text}` };
   }
-  if (ackCode === '') {
-    return { accepted: false, ackCode, errorMessage: 'Acknowledgement missing MSA-1' };
+  if (sent && namesAnother(read.controlId, sent)) {
+    return {
+      ...read,
+      accepted: false,
+      refused: true,
+      errorMessage: `Acknowledgement is for a different message (MSA-1=${ackCode}, MSA-2=${read.controlId ?? ''}, sent ${sent.whole}), so it is not known whether the partner has this one${text}`,
+    };
   }
-  return {
-    accepted: false,
-    ackCode,
-    errorMessage: `Negative acknowledgement (MSA-1=${ackCode})${extracted.text ? `: ${extracted.text}` : ''}`,
-  };
+  return ACCEPTS.has(ackCode) ? { ...read, accepted: true }
+    : { ...read, accepted: false, refused: true, errorMessage: `Negative acknowledgement (MSA-1=${ackCode})${text}` };
+}
+
+/** Whether an MSA-2 names the message that was sent. */
+export function namesMessage(ackedId: string | undefined, sent: SentControlId): boolean {
+  return ackedId === sent.whole || ackedId === sent.first;
+}
+
+/** An empty MSA-2 names no message. */
+export function namesAnother(ackedId: string | undefined, sent: SentControlId): boolean {
+  return ackedId !== undefined && !namesMessage(ackedId, sent);
 }
 
 /**

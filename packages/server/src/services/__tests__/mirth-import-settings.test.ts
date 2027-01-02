@@ -785,9 +785,11 @@ describe('the retry count', () => {
     expect(warningsWith(convert(queue(true, true, 0)), 'before it queues')).toEqual([]);
   });
 
-  it('is joined by a warning where the queue retries what Mirth\'s gives up: a NACK and a script that fails', () => {
+  it('is joined by a warning where the queue retries what Mirth\'s gives up: a character the charset lacks and a script that fails', () => {
     const tcpSender = { ...queue(true, false, 0).destinations![0]!, transport: 'TCP Sender', className: 'tcp.TcpDispatcherProperties', props: '<remoteAddress>p</remoteAddress><remotePort>1</remotePort><charsetEncoding>UTF-8</charsetEncoding>' };
-    expect(warningsWith(convert({ destinations: [tcpSender] }), '"Out"', 'negative acknowledgement', 'sends again', 'behind it')).toHaveLength(1);
+    expect(convert({ destinations: [tcpSender] }).warnings).toEqual([]);
+    const latin = { ...tcpSender, props: tcpSender.props.replace('UTF-8', 'ISO-8859-1') };
+    expect(warningsWith(convert({ destinations: [latin] }), '"Out"', 'character its charset does not have', 'tries such a message again', 'behind it')).toHaveLength(1);
     expect(warningsWith(convert(queue(true, false, 0)), '"Out"', 'script', 'runs it again')).toHaveLength(1);
     expect(convert(queue(false, false, 0)).warnings).toEqual([]);
     const ignoring = { ...tcpSender, props: `${tcpSender.props}<ignoreResponse>true</ignoreResponse>` };

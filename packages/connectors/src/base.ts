@@ -218,7 +218,8 @@ export interface ConnectorResponse {
   readonly headers?: HeaderValues;
   /**
    * On an ERROR: sending it again would do harm or cannot help. The partner has the message although
-   * something failed after that, so it would get a second copy (D-393, D-474), or the message can never be sent as it is (D-401).
+   * something failed after that, so it would get a second copy (D-393, D-474), or the message can never be sent as it is (D-401),
+   * or the partner refused it and would most often refuse it again (D-706).
    * The send ends ERROR and is not queued for a retry.
    */
   readonly final?: true;

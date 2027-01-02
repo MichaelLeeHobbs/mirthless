@@ -87,7 +87,7 @@ const SOURCE_KEYS: Readonly<Record<SourceConnectorType, ConnectorKeys>> = {
 const DESTINATION_KEYS: Readonly<Record<DestinationConnectorType, ConnectorKeys>> = {
   TCP_MLLP: {
     deciding: ['host', 'port', 'tls'],
-    free: ['maxConnections', 'responseTimeout', 'acquireTimeoutMs', 'charset', 'frameStart', 'frameEnd', ...DESTINATION_COMMON],
+    free: ['maxConnections', 'responseTimeout', 'acquireTimeoutMs', 'retryRefusals', 'charset', 'frameStart', 'frameEnd', ...DESTINATION_COMMON],
     credentials: [],
   },
   HTTP: {

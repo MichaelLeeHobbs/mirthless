@@ -339,7 +339,7 @@ class QueueConsumer {
         if (result.ok) {
           await this.queueManager.release(msg, 'SENT');
         } else {
-          // Retry or error based on config
+          // Retry or error based on config. As built, a response marked `final` (an HL7 refusal, D-706) is an ERROR at once
           if (msg.sendAttempts < config.retryCount) {
             await this.dao.incrementSendAttempts(msg);
             await sleep(config.retryIntervalMs, this.abortController.signal);

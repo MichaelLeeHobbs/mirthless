@@ -7,11 +7,14 @@ import Grid from '@mui/material/Grid';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
 import Typography from '@mui/material/Typography';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import FormHelperText from '@mui/material/FormHelperText';
+import Switch from '@mui/material/Switch';
 import type { DestConnectorFormProps } from './types.js';
 import { TCP_MLLP_DEST_DEFAULTS } from './connector-defaults.js';
 import { CHARSET_OPTIONS } from '../common/charset-options.js';
 import { TestConnectionButton } from '../../common/TestConnectionButton.js';
-import { getStr, getNum, propertyUpdaters } from '../common/connector-properties.js';
+import { getStr, getNum, getBool, propertyUpdaters } from '../common/connector-properties.js';
 
 export function TcpMllpDestinationForm({ properties, onChange }: DestConnectorFormProps): ReactNode {
   const initializedRef = useRef(false);
@@ -25,7 +28,7 @@ export function TcpMllpDestinationForm({ properties, onChange }: DestConnectorFo
     }
   }, [properties, onChange]);
 
-  const { handleText, handleNumber } = propertyUpdaters(properties, onChange);
+  const { handleText, handleNumber, handleBool } = propertyUpdaters(properties, onChange);
 
   return (
     <Grid container spacing={3}>
@@ -124,6 +127,21 @@ export function TcpMllpDestinationForm({ properties, onChange }: DestConnectorFo
             <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>
           ))}
         </TextField>
+
+        <FormControlLabel
+          control={(
+            <Switch
+              checked={getBool(properties, 'retryRefusals', false)}
+              onChange={handleBool('retryRefusals')}
+              slotProps={{ input: { 'aria-describedby': 'retry-refusals-help' } }}
+            />
+          )}
+          label="Retry Refusals"
+        />
+        <FormHelperText id="retry-refusals-help" sx={{ mb: 2 }}>
+          With a queue, send a message again that the partner refuses (AE, AR, CE or CR) or answers
+          with another control ID. Off, it ends in error and the next message goes out.
+        </FormHelperText>
       </Grid>
 
       <Grid size={12}>

@@ -1310,7 +1310,7 @@ function convertDestination(dest: Record<string, unknown>, idx: number, context:
   warnings.push(...destinationSettingWarnings({ dest, type: mirthType, propsNode, properties, name, queued }, channelName));
   warnings.push(...pluginWarnings(propsNode, label, channelName), ...dataTypeWarnings(dest, `the transformer of "${name}"`, channelName));
   warnings.push(...referenceWarnings({ type, direction: 'destination', label, properties }, channelName));
-  warnings.push(...[...queueWarnings(type, queue), ...destinationRunWarnings(dest)].map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
+  warnings.push(...[...queueWarnings(type, queue, properties), ...destinationRunWarnings(dest)].map((w) => `Channel "${channelName}": destination "${name}" ${w}`));
   const response = responseTransformer(dest, context.inboundDataType);
   warnings.push(...responseTransformerWarnings(response, {
     channelName, destination: name, dataType: context.inboundDataType,
@@ -1390,7 +1390,7 @@ function convertQueueSettings(dest: Record<string, unknown>, propsNode: Record<s
 }
 
 /** `queue`: as Mirth has it, with its retry count, the attempts after the first that come before the queue. */
-function queueWarnings(type: string, queue: QueueSettings): string[] {
+function queueWarnings(type: string, queue: QueueSettings, properties: Readonly<Record<string, unknown>>): string[] {
   const times = `retries a failed message ${String(queue.retryCount)} times`;
   if (queue.queueMode === 'NEVER') {
     return queue.retryCount > 0 ? [`${times} in Mirth; with no queue GalvaniGraph tries it once, so give it a queue to have it retried`] : [];
@@ -1400,8 +1400,8 @@ function queueWarnings(type: string, queue: QueueSettings): string[] {
     warnings.push(`${times} in Mirth before it queues it; GalvaniGraph queues it at the first failure and retries it from there until it is delivered`);
   }
   const behind = queue.rotateQueue ? '' : ', and the messages behind it wait';
-  if (type === 'TCP_MLLP') {
-    warnings.push(`ends a message in Mirth on a negative acknowledgement (as ERROR, or as SENT when it does not validate responses); here the queue sends again what the partner refuses, what gets no answer and what the charset cannot hold${behind}`);
+  if (type === 'TCP_MLLP' && ['latin1', 'ascii'].includes(String(properties['charset']))) {
+    warnings.push(`sends a ? in Mirth for a character its charset does not have; here the queue tries such a message again until the charset is changed${behind}`);
   }
   if (type === 'JAVASCRIPT') {
     warnings.push(`ends a message as ERROR in Mirth when its script fails; here the queue runs it again until it succeeds${behind}`);

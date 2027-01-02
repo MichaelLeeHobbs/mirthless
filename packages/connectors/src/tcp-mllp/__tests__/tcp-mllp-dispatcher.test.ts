@@ -15,6 +15,7 @@ import { TEST_CERT_PEM, TEST_KEY_PEM } from '../../__fixtures__/tls-certs.js';
 import { makeMockLogger, type MockLogger } from '../../__fixtures__/mock-logger.js';
 import { withTimeout } from '../../timeout.js';
 import { freePort } from '../../__fixtures__/free-port.js';
+import { UNIT_WAIT } from '../../../../test-limits.js';
 
 const DEST_PORT = await freePort();
 
@@ -330,6 +331,218 @@ describe('TcpMllpDispatcher acknowledgement validation', () => {
     if (!result.ok) return;
     expect(result.value.status).toBe('ERROR');
     expect(result.value.errorMessage).toContain('Unparseable');
+  });
+});
+
+describe('CONN-DST-08: what a queue does not send again (#977)', () => {
+  const hl7 = (id: string): string => `MSH|^~\\&|S|F|R|F|20260101||ADT^A01|${id}|P|2.5.1`;
+  const ack = (code: string, id: string): string => `MSH|^~\\&|R|F|S|F|20260101||ACK|X|P|2.5.1\rMSA|${code}|${id}|why`;
+  const idOf = (msg: string): string => msg.split('|')[9]!;
+
+  interface Partner {
+    readonly connections: net.Socket[];
+    readonly received: string[];
+    readonly logger: MockLogger;
+    readonly send: (id: string) => Promise<ConnectorResponse>;
+  }
+
+  async function partner(answer: (id: string, socket: net.Socket) => void, config?: Partial<TcpMllpDispatcherConfig>): Promise<Partner> {
+    const connections: net.Socket[] = [];
+    const received: string[] = [];
+    const server = net.createServer((socket) => {
+      connections.push(socket);
+      const parser = new MllpParser();
+      socket.on('data', (chunk: Buffer) => {
+        for (const msg of parser.parse(chunk)) {
+          received.push(idOf(msg));
+          answer(idOf(msg), socket);
+        }
+      });
+    });
+    mockServer = { server, close: () => new Promise<void>((resolve) => { server.close(() => { resolve(); }); }) };
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    const logger = makeMockLogger();
+    dispatcher = new TcpMllpDispatcher(makeConfig({ port: (server.address() as net.AddressInfo).port, maxConnections: 1, ...config }), logger.logger);
+    await dispatcher.onStart();
+    const send = async (id: string): Promise<ConnectorResponse> => {
+      const sent = await dispatcher!.send(makeMessage({ content: hl7(id) }), AbortSignal.timeout(20_000));
+      if (!sent.ok) throw sent.error;
+      return sent.value;
+    };
+    return { connections, received, logger, send };
+  }
+
+  const answering = (...frames: readonly string[]) => (_id: string, socket: net.Socket): void => { socket.write(Buffer.concat(frames.map((f) => wrapMllp(f)))); };
+
+  it.each(['AE', 'AR', 'CE', 'CR'])('%s is final, and the next message goes out over the same connection', async (code) => {
+    const { send, connections } = await partner((id, socket) => { answering(ack(id === 'A' ? code : 'AA', id))(id, socket); });
+
+    expect(await send('A')).toMatchObject({ status: 'ERROR', final: true, errorMessage: `Negative acknowledgement (MSA-1=${code}): why` });
+    expect(await send('B')).toMatchObject({ status: 'SENT' });
+    expect(connections).toHaveLength(1);
+  });
+
+  it.each(['AA', 'CA', 'AE', 'AR'])('%s for another control ID is final and says that the partner may have the message, which a refusal would not', async (code) => {
+    const { send } = await partner(answering(ack(code, 'OTHER')));
+
+    const response = await send('A');
+
+    expect(response).toMatchObject({ status: 'ERROR', final: true });
+    expect(response.errorMessage).toBe(`Acknowledgement is for a different message (MSA-1=${code}, MSA-2=OTHER, sent A), so it is not known whether the partner has this one: why`);
+  });
+
+  it('a refusal without a control ID is taken for the message sent', async () => {
+    const { send } = await partner(answering(ack('AR', '')));
+    expect(await send('A')).toMatchObject({ final: true, errorMessage: 'Negative acknowledgement (MSA-1=AR): why' });
+  });
+
+  it.each([['AE', 'A'], ['CR', 'A'], ['AA', 'OTHER']])('with Retry Refusals on, %s for %s may be sent again', async (code, id) => {
+    const { send } = await partner(answering(ack(code, id)), { retryRefusals: true });
+    const response = await send('A');
+    expect(response.status).toBe('ERROR');
+    expect(response).not.toHaveProperty('final');
+  });
+
+  it.each([
+    ['no HL7', 'OK'],
+    ['an empty frame', ''],
+    ['no MSA-1', ack('', 'A')],
+    ['a code HL7 does not have', ack('XX', 'A')],
+  ])('an answer that cannot be read (%s) may be sent again', async (_what, answer) => {
+    const { send } = await partner(answering(answer));
+    const response = await send('A');
+    expect(response.status).toBe('ERROR');
+    expect(response).not.toHaveProperty('final');
+  });
+
+  it('a missing answer may be sent again, and when it comes late the next message does not read it', async () => {
+    const { send, connections } = await partner((id, socket) => {
+      if (id === 'B') {
+        connections[0]!.write(wrapMllp(ack('AE', 'A')), () => undefined);
+        answering(ack('AA', 'B'))(id, socket);
+      }
+    }, { responseTimeout: 200 });
+
+    await expect(send('A')).rejects.toThrow('Response timeout');
+    expect(await send('B')).toMatchObject({ status: 'SENT' });
+    expect(connections).toHaveLength(2);
+  });
+
+  it('closes the connection after an answer for another message, so the next message does not read the one that was still to come', async () => {
+    const { send, connections } = await partner((id, socket) => { answering(ack('AA', id === 'A' ? 'OTHER' : id))(id, socket); });
+
+    await send('A');
+    expect(await send('B')).toMatchObject({ status: 'SENT' });
+    expect(connections).toHaveLength(2);
+  });
+
+  it.each([
+    ['in one piece with its own', true],
+    ['before its own', false],
+  ])('a second answer to an earlier message, %s, is left out, and the message gets its own', async (_what, together) => {
+    const { send, connections, logger } = await partner((id, socket) => {
+      if (id === 'A') return answering(ack('CA', 'A'))(id, socket);
+      if (together) return answering(ack('AE', 'A'), ack('CA', 'B'))(id, socket);
+      socket.write(wrapMllp(ack('AE', 'A')), () => { setTimeout(() => { answering(ack('CA', 'B'))(id, socket); }, 50); });
+    });
+
+    expect(await send('A')).toMatchObject({ status: 'SENT' });
+    const second = await send('B');
+
+    expect(second).toMatchObject({ status: 'SENT', content: ack('CA', 'B') });
+    expect(connections).toHaveLength(1);
+    expect(logger.warnings).toEqual([{ obj: { ackCode: 'AE', hl7ControlId: 'A' }, msg: expect.stringContaining('second acknowledgement') }]);
+  });
+
+  it.each([
+    ['the time runs out', false, 'Response timeout after 200ms'],
+    ['the partner closes the connection', true, 'MLLP connection closed before an acknowledgement was received'],
+  ])('when only the second answer to an earlier message comes before %s, the error says so, and the message may be sent again', async (_what, closes, reason) => {
+    const { send } = await partner((id, socket) => {
+      answering(ack(id === 'A' ? 'CA' : 'AE', 'A'))(id, socket);
+      if (closes && id === 'B') socket.end();
+    }, { responseTimeout: 200 });
+
+    await send('A');
+    await expect(send('B')).rejects.toThrow(`${reason}; an acknowledgement for a message sent earlier was left out (MSA-1=AE, MSA-2=A)`);
+  });
+
+  it('a partner that always names the message before gets each message once', async () => {
+    let before = 'A';
+    const { send, received, connections } = await partner((id, socket) => { answering(ack('AA', before))(id, socket); before = id; }, { responseTimeout: 200 });
+
+    expect(await send('A')).toMatchObject({ status: 'SENT' });
+    for (const id of ['B', 'C']) expect(await send(id)).toMatchObject({ status: 'ERROR', final: true, errorMessage: expect.stringContaining('different message') });
+    expect(received).toEqual(['A', 'B', 'C']);
+    expect(connections).toHaveLength(2);
+  });
+
+  it('one answer after CA is left out, and a further one is for another message', async () => {
+    const { send } = await partner((id, socket) => {
+      answering(...(id === 'A' ? [ack('CA', 'A')] : [ack('AA', 'A'), ack('AA', 'A'), ack('AA', id)]))(id, socket);
+    });
+    await send('A');
+    expect(await send('B')).toMatchObject({ final: true, errorMessage: expect.stringContaining('MSA-2=A, sent B') });
+  });
+
+  it('a message without a control ID takes any answer, also after one that was answered CA', async () => {
+    const { send, logger } = await partner((id, socket) => { answering(ack(id === 'A' ? 'CA' : 'AA', 'A'))(id, socket); }, { responseTimeout: 200 });
+
+    expect(await send('A')).toMatchObject({ status: 'SENT' });
+    expect(await send('')).toMatchObject({ status: 'SENT', content: ack('AA', 'A') });
+    expect(logger.warnings).toEqual([]);
+  });
+
+  it('a second message with the same control ID takes the late answer to the first, and its own one harms no later message', async () => {
+    let sent = 0;
+    const { send, connections } = await partner((id, socket) => {
+      sent += 1;
+      answering(...(sent === 1 ? [ack('CA', 'A')] : sent === 2 ? [ack('AE', 'A')] : [ack('CA', 'A'), ack('AA', id)]))(id, socket);
+    });
+
+    expect(await send('A')).toMatchObject({ status: 'SENT' });
+    expect(await send('A')).toMatchObject({ status: 'ERROR', final: true, errorMessage: 'Negative acknowledgement (MSA-1=AE): why' });
+    expect(await send('B')).toMatchObject({ status: 'SENT' });
+    expect(connections).toHaveLength(1);
+  });
+
+  it.each([
+    ['in one piece with the first', (socket: net.Socket): void => { answering(ack('CA', 'A'), ack('AE', 'A'))('A', socket); }],
+    ['after it, in two parts', (socket: net.Socket): void => {
+      const second = wrapMllp(ack('AE', 'A'));
+      socket.write(Buffer.concat([wrapMllp(ack('CA', 'A')), second.subarray(0, 20)]), () => { setTimeout(() => { socket.write(second.subarray(20)); }, 50); });
+    }],
+  ])('a second answer that comes %s while no message waits is logged once, and the next message gets its own', async (_what, answerA) => {
+    const { send, connections, logger } = await partner((id, socket) => { if (id === 'A') answerA(socket); else answering(ack('AA', id))(id, socket); });
+
+    expect(await send('A')).toMatchObject({ status: 'SENT' });
+    await vi.waitFor(() => { expect(logger.warnings).toHaveLength(1); }, UNIT_WAIT);
+    expect(logger.warnings).toEqual([{ obj: { ackCode: 'AE', hl7ControlId: 'A' }, msg: expect.stringContaining('second acknowledgement') }]);
+    expect(await send('B')).toMatchObject({ status: 'SENT' });
+    expect(connections).toHaveLength(1);
+    expect(logger.warnings).toHaveLength(1);
+  });
+
+  it('an answer that nothing waits for is logged, without its text', async () => {
+    const { send, logger } = await partner(answering(ack('AA', 'A'), ack('AR', 'A')));
+    await send('A');
+    expect(logger.warnings).toEqual([{ obj: { ackCode: 'AR', hl7ControlId: 'A' }, msg: expect.stringContaining('no message waited') }]);
+  });
+
+  it('with several connections, messages sent at once and answered with another control ID are each final, and each is sent once', async () => {
+    const { send, received } = await partner(answering(ack('AA', 'OTHER')), { maxConnections: 2 });
+    const ids = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+    const responses = await Promise.all(ids.map(send));
+
+    for (const [i, response] of responses.entries()) expect(response).toMatchObject({ status: 'ERROR', final: true, errorMessage: expect.stringContaining(`sent ${ids[i]!})`) });
+    expect([...received].sort()).toEqual(ids);
+  });
+
+  it('a message that is sent again over the same connection takes the answer to its own control ID', async () => {
+    const { send, received } = await partner((id, socket) => { answering(ack(received.length === 1 ? 'AE' : 'AA', id))(id, socket); }, { retryRefusals: true });
+    expect((await send('A')).status).toBe('ERROR');
+    expect((await send('A')).status).toBe('SENT');
   });
 });
 
