@@ -384,6 +384,9 @@ describe('EmailService', () => {
       vi.restoreAllMocks();
     });
 
+    /** What the transport hears of the recipients from, for any email. */
+    const RECIPIENT_LOG = { logger: expect.any(Object) as unknown, transactionLog: true };
+
     function transportOptions(): Record<string, unknown> {
       const spy = vi.mocked(nodemailer.createTransport);
       expect(spy).toHaveBeenCalledTimes(1);
@@ -397,6 +400,7 @@ describe('EmailService', () => {
 
       expect(result.ok).toBe(true);
       expect(transportOptions()).toEqual({
+        ...RECIPIENT_LOG,
         host: 'smtp.example.com',
         port: 465,
         secure: true,
@@ -418,7 +422,8 @@ describe('EmailService', () => {
       const result = await EmailService.sendMail(['admin@example.com'], 'Subj', 'Body');
 
       expect(result.ok).toBe(true);
-      expect(transportOptions()).toEqual({ host: 'smtp.example.com', port: 587, secure: false, requireTLS: false });
+      expect(transportOptions()).toEqual({
+        ...RECIPIENT_LOG, host: 'smtp.example.com', port: 587, secure: false, requireTLS: false });
     });
   });
 
