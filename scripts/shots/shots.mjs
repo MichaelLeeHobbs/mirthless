@@ -110,6 +110,7 @@ const PAGES = {
   'channel-test-made-up': { url: '/channels/c1', click: ['Tests', 'Update of an inpatient', 'Run', 'Expect the new value of To EHR: Content', 'Save test case'], posts: TRIED_TEST_CASE },
   'channel-access': { url: '/channels/c1', click: 'Access' },
   'destination-queue': { url: '/channels/c1', click: 'Destinations', scrollTo: 'Queue Settings' },
+  'destination-tcp': { url: '/channels/c1', click: 'Destinations', scrollTo: 'Max wait for a pooled socket' },
   'source-kafka': { url: '/channels/c8', click: 'Source' },
   'destination-amqp': { url: '/channels/c8', click: 'Destinations' },
   'source-email': { url: '/channels/c11', click: 'Source' },
