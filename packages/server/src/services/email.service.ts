@@ -1,4 +1,4 @@
-import { tryCatch, type Result } from 'stderr-lib';
+import { stderr, tryCatch, type Result } from 'stderr-lib';
 import { createNodemailerTransport, readRecipients, readSender, RefusedError, refusedMail, type SmtpTransport as ConnectorSmtpTransport } from '@galvanigraph/connectors';
 import { loadCa } from './connector-tls-resolver.js';
 import { SettingsService } from './settings.service.js';
@@ -121,7 +121,10 @@ export class EmailService {
       const transport = transportFactory(config);
       try {
         const { rejected } = await transport.sendMail({ from: config.from, to: readable, subject, text: body, ...(signal && { signal }) })
-          .catch((err: unknown) => { throw refusedMail(err) ?? err; });
+          .catch((err: unknown) => {
+            // With the server's own text: its reader is who set the alert up, and there is no response to put it in.
+            throw refusedMail(err) === null ? err : new RefusedError(stderr(err).message, { cause: err });
+          });
         const reason = leftOut(rejected, unread);
         if (reason !== null) throw new RefusedError(`${reason}. The other recipients got the email, so it is not sent again`);
         logger.info({ to }, 'Alert email sent');

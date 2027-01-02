@@ -11,6 +11,7 @@ import { config } from '../config/index.js';
 import { decryptContent, encryptContent, isContentEncryptionConfigured } from './content-crypto.js';
 import { guardedLookup } from './guarded-lookup.js';
 import logger from './logger.js';
+import { checkBeforeProxy } from './proxy-check.js';
 import { ServiceError } from './service-error.js';
 
 const MAX_ANSWER_BYTES = 64 * 1024;
@@ -167,6 +168,7 @@ export async function sendWebhook(delivery: AlertDelivery, signal: AbortSignal):
     if (status < 200 || status >= 300) refusals.push(refusal(status, url.host));
     return { status: 'SENT', content: '' };
   };
+  await checkBeforeProxy(url, webhookLookup, signal);
   await exchange({ url, method: properties.method, headers, body, lookup: webhookLookup }, { message: {}, logger, signal, maxResponseBytes: MAX_ANSWER_BYTES }, judge);
   if (refusals[0] !== undefined) throw refusals[0];
 }

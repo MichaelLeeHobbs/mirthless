@@ -5,7 +5,7 @@ import type { Server } from 'node:http';
 import type { ApiKeyView, IssuedApiKey } from '@galvanigraph/core-models';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestChannel, issueKey, listen, loadServerModules, userWithRole,
+  apiCall, closeServer, deleteTestChannel, describeIntegration, insertTestChannel, issueKey, listen, loadServerModules, renewalStatus, signInByPassword, userWithRole,
   type ServerModules, type TestUser,
 } from './_setup.js';
 
@@ -166,6 +166,22 @@ describeIntegration('API keys: narrowing, Replace and offboarding (real Postgres
       expect(more).toHaveLength(0);
       expect([...record!.disabledApiKeyIds].sort()).toEqual([one.key.id, two.key.id].sort());
       expect(record!.takenOverApiKeyIds).toEqual([]);
+    });
+
+    it.each([
+      ['disabled', 'PUT', { enabled: false }, 200],
+      ['deleted', 'DELETE', undefined, 204],
+    ] as const)('AUTH-CUT-05: neither a session nor a key of a user who was %s works after they are enabled again', async (_how, method, body, status) => {
+      const { user } = await holderOf(MANAGER);
+      const session = await signInByPassword(mods.pool, base, user.id, 'Correct-horse-1');
+      const key = await issue(user, ['channels:read']);
+      expect([await works(session.token), await works(key.token)]).toEqual([200, 200]);
+
+      expect((await apiCall(base, admin.token, method, `/users/${user.id}`, body)).status).toBe(status);
+      expect((await apiCall(base, admin.token, 'PUT', `/users/${user.id}`, { enabled: true })).status).toBe(200);
+
+      expect([await works(session.token), await works(key.token)]).toEqual([401, 401]);
+      expect(await renewalStatus(base, session)).toBe(401);
     });
 
     it('disables every working key of a user who is deleted', async () => {

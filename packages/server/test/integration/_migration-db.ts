@@ -11,7 +11,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 
 const MIGRATIONS = fileURLToPath(new URL('../../src/db/migrations', import.meta.url));
 
-function urlFor(database: string): string {
+export function urlFor(database: string): string {
   const url = new URL(process.env.DATABASE_URL ?? '');
   url.pathname = `/${database}`;
   return url.toString();

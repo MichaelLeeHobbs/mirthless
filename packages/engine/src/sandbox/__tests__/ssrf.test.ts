@@ -1,20 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import { isBlockedAddress, isBlockedHostname, isAllowedHost, isReservedAddress, isReservedHostname } from '../ssrf.js';
+import { isBlockedAddress, isBlockedHostname, isAllowedHost, isReservedAddress, isReservedHostname, withoutBrackets } from '../ssrf.js';
 
 // Test Connection may reach private networks (integration endpoints live there) but not loopback or cloud metadata.
 describe('isReservedAddress', () => {
   it.each([
     '127.0.0.1', '0.0.0.0', '169.254.169.254', '224.0.0.1', '240.0.0.1', '192.0.0.1', '::1', '::', 'fe80::1', 'ff02::1',
     '::ffff:169.254.169.254', '::ffff:127.0.0.1', '64:ff9b::a9fe:a9fe',
-    // Cloud metadata endpoints that sit inside private ranges (AWS IPv6 IMDS, EKS pod identity, Alibaba).
-    'fd00:ec2::254', 'fd00:ec2::23', '100.100.100.200',
+    // What a cloud itself answers on outside those ranges (AWS IPv6 IMDS, EKS pod identity, Alibaba, Google, Oracle, Azure).
+    'fd00:ec2::254', 'fd00:ec2::23', '100.100.100.200', 'fd20:ce::254', 'fd00:c1::a9fe:a9fe', '168.63.129.16',
   ])('blocks %s', (addr) => {
     expect(isReservedAddress(addr)).toBe(true);
   });
 
   it.each([
     '10.1.2.3', '172.16.0.1', '192.168.1.1', '100.64.0.1', '198.18.0.1', 'fd00::1', 'fc00::1', '::ffff:10.0.0.1',
-    '8.8.8.8', '2606:4700:4700::1111',
+    '8.8.8.8', '2606:4700:4700::1111', 'fd20:ce::253', 'fd00:c1::1', '168.63.129.17',
   ])('allows the private or public address %s', (addr) => {
     expect(isReservedAddress(addr)).toBe(false);
   });
@@ -117,6 +117,12 @@ describe('the special-purpose registries', () => {
   ])('allows the public address %s', (address) => {
     expect(isReservedAddress(address)).toBe(false);
     expect(isBlockedAddress(address)).toBe(false);
+  });
+});
+
+describe('withoutBrackets', () => {
+  it.each([['[::1]', '::1'], ['::1', '::1'], ['Lab.example.test.', 'Lab.example.test.']])('gives for %s the host %s', (hostname, host) => {
+    expect(withoutBrackets(hostname)).toBe(host);
   });
 });
 

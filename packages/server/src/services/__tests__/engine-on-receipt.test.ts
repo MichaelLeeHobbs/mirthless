@@ -9,7 +9,7 @@ import { UNIT_WAIT } from '../../../../test-limits.js';
 const calls = vi.hoisted((): string[] => []);
 const send = vi.hoisted(() => vi.fn());
 type Dispatcher = (raw: { readonly content: string; readonly sourceMap: Record<string, unknown> }) => Promise<unknown>;
-const received = vi.hoisted(() => ({ dispatch: undefined as Dispatcher | undefined }));
+const received = vi.hoisted(() => ({ dispatch: undefined as Dispatcher | undefined, lossHandler: {} as Record<string, unknown> }));
 
 vi.mock('@galvanigraph/connectors', () => {
   const done = { ok: true, value: undefined, error: null };
@@ -18,7 +18,7 @@ vi.mock('@galvanigraph/connectors', () => {
     isHandedOn: () => false,
     withHopsOf: (_sourceMap: unknown, work: () => unknown) => work(),
     withCorrelationId: (_id: unknown, work: () => unknown) => work(),
-    createSourceConnector: () => ({ ...lifecycle(), setDispatcher: (dispatch: Dispatcher) => { received.dispatch = dispatch; } }),
+    createSourceConnector: () => ({ ...lifecycle(), ...received.lossHandler, setDispatcher: (dispatch: Dispatcher) => { received.dispatch = dispatch; } }),
     createDestinationConnector: () => ({ ...lifecycle(), variablesUsed: () => [], send }),
     DISPATCH_STATUS: { PROCESSED: 'PROCESSED', FILTERED: 'FILTERED', ERROR: 'ERROR' },
   };
@@ -27,7 +27,7 @@ vi.mock('@galvanigraph/connectors', () => {
 const ms = vi.hoisted(() => ({
   getLatestMessageId: vi.fn(), getConnectorMessages: vi.fn(), loadContent: vi.fn(), unfinishedIds: vi.fn(), receiveMessages: vi.fn(),
   countRun: vi.fn(), giveBackRuns: vi.fn(), resetToReceived: vi.fn(), storeContent: vi.fn(), updateConnectorMessageStatus: vi.fn(),
-  incrementStats: vi.fn(), markProcessed: vi.fn(), resetPending: vi.fn(), waitingByDestination: vi.fn(), finalizeMessage: vi.fn(),
+  incrementStats: vi.fn(), markProcessed: vi.fn(), resetPending: vi.fn(), waitingByDestination: vi.fn(), finalizeMessage: vi.fn(), hasSourceError: vi.fn(),
   createConnectorMessage: vi.fn(), enqueue: vi.fn(), isFullyDelivered: vi.fn(), storeScriptLog: vi.fn(), isForItsNumber: vi.fn(), removeContent: vi.fn(),
 }));
 vi.mock('../message.service.js', () => ({ MessageService: ms }));
@@ -90,11 +90,30 @@ beforeEach(() => {
   ms.loadContent.mockImplementation(async (_id: string, _message: number, _connector: number, type: number) => ok(type === CONTENT_TYPE.SOURCE_MAP ? '{}' : type === CONTENT_TYPE.CHANNEL_MAP ? null : '/in/1.dcm'));
   ms.finalizeMessage.mockImplementation(async (_id: string, messageId: number) => { waiting = waiting.filter((id) => id !== messageId); return ok(undefined); });
   ms.isFullyDelivered.mockResolvedValue(ok(true));
+  ms.hasSourceError.mockResolvedValue(ok(false));
 });
 
 afterEach(async () => {
+  received.lossHandler = {};
   await engine.undeploy(CHANNEL_ID);
   await engine.dispose();
+});
+
+describe('a message that holds half a character (#978)', () => {
+  it.each([
+    ['one alert, by the engine, when its source does not report what it loses', {}, 1],
+    ['none by the engine when its source reports the loss itself', { setLossHandler: () => undefined }, 0],
+  ])('is not taken, with %s', async (_what, lossHandler, raised) => {
+    received.lossHandler = lossHandler;
+    await started();
+
+    const answer = await received.dispatch!({ content: 'a\uD83D', sourceMap: {} });
+    await new Promise((resolve) => { setImmediate(resolve); });
+
+    expect(answer).toMatchObject({ ok: false });
+    expect(ms.receiveMessages).not.toHaveBeenCalled();
+    expect(alerts().filter((text) => text.includes('A message was not taken'))).toHaveLength(raised);
+  });
 });
 
 describe('a message that a crash left routed', () => {
@@ -104,8 +123,8 @@ describe('a message that a crash left routed', () => {
     ms.isForItsNumber.mockResolvedValue(ok(true));
     ms.updateConnectorMessageStatus.mockImplementation(async (_id: string, _message: number, metaDataId: number, status: string) => { statuses.set(metaDataId, status); return ok(undefined); });
     ms.updateConnectorMessageStatus.mockResolvedValueOnce(failed('db down'));
-    ms.markProcessed.mockImplementation(async () => { waiting = []; return ok(undefined); });
-    ms.markProcessed.mockResolvedValueOnce(failed('db down'));
+    ms.finalizeMessage.mockImplementation(async (_id: string, _message: number, _server: string, status: string) => { statuses.set(0, status); waiting = []; return ok(undefined); });
+    ms.finalizeMessage.mockResolvedValueOnce(failed('db down'));
     await started();
 
     await vi.waitFor(() => { expect(waiting).toEqual([]); }, { timeout: 5_000 });

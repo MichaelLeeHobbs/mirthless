@@ -41,6 +41,7 @@ vi.mock('@galvanigraph/connectors', () => ({
 const mockStoreContent = vi.fn();
 const mockStoreAttachment = vi.fn();
 const mockInitializeMessage = vi.fn();
+const mockFailUnrouted = vi.fn();
 const mockWarn = vi.fn();
 
 vi.mock('../message.service.js', () => ({
@@ -66,6 +67,7 @@ vi.mock('../message.service.js', () => ({
     getConnectorMessages: vi.fn().mockResolvedValue({ ok: true, value: [], error: null }),
     initializeMessage: mockInitializeMessage,
     finalizeMessage: vi.fn(),
+    failUnrouted: mockFailUnrouted,
   },
 }));
 
@@ -98,6 +100,7 @@ beforeEach(() => {
   cfg.CONTENT_ENCRYPTION_KEY = 'a'.repeat(64);
   mockStoreContent.mockResolvedValue(ok(undefined));
   mockStoreAttachment.mockResolvedValue(ok(undefined));
+  mockFailUnrouted.mockResolvedValue(ok(undefined));
   mockInitializeMessage.mockResolvedValue(ok({ messageId: 1, correlationId: 'c1' }));
 });
 
@@ -196,6 +199,28 @@ describe('message store adapter — encryptData enabled', () => {
       await store.initializeMessage!('ch1', 'srv', 'Source', rows);
 
       expect(storedTypes()).toEqual([]);
+    });
+  });
+
+  describe('why a message was given up', () => {
+    const giveUp = (): ReturnType<ReturnType<typeof createMessageStoreAdapter>['failUnrouted']> => createMessageStoreAdapter({
+      messageStorageMode: 'PRODUCTION', removeContentOnCompletion: false, removeAttachmentsOnCompletion: false, encryptData: true,
+    }).failUnrouted('ch1', 7, 'srv', PHI);
+
+    it('is stored encrypted, and flagged so', async () => {
+      expect((await giveUp()).ok).toBe(true);
+
+      const [channelId, messageId, serverId, reason] = mockFailUnrouted.mock.calls[0]! as [string, number, string, { content: string; isEncrypted: boolean }];
+      expect([channelId, messageId, serverId, reason.isEncrypted]).toEqual(['ch1', 7, 'srv', true]);
+      expect(reason.content).not.toContain('Jane Doe');
+      expect(decryptContent(reason.content)).toMatchObject({ ok: true, value: PHI });
+    });
+
+    it('is not stored in plain text when it cannot be encrypted: the message is left', async () => {
+      cfg.CONTENT_ENCRYPTION_KEY = undefined;
+
+      expect((await giveUp()).ok).toBe(false);
+      expect(mockFailUnrouted).not.toHaveBeenCalled();
     });
   });
 

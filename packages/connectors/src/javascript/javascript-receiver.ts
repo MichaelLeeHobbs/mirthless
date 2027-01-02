@@ -1,5 +1,5 @@
-import { settleUnlessAborted, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
-import type { SourceConnectorRuntime, SourceHealthHandler, MessageDispatcher, RawMessage } from '../base.js';
+import { plural, settleUnlessAborted, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
+import type { SourceConnectorRuntime, SourceHealthHandler, SourceLeftOutHandler, SourceLossHandler, MessageDispatcher, RawMessage } from '../base.js';
 import { dispatchFailure } from '../base.js';
 import { isMessageObject, scriptReturnText } from '@galvanigraph/engine';
 import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logger.js';
@@ -16,11 +16,23 @@ export interface JavaScriptReceiverConfig {
  */
 export type ScriptRunner = (script: string, halted: AbortSignal) => Promise<Result<unknown>>;
 
+interface ScriptRun {
+  /** False when there is no script runner, or the script failed, which is reported then. */
+  readonly worked: boolean;
+  readonly messages: readonly string[];
+  /** Items left out that a script does not return to say that it has nothing to send. */
+  readonly noMessage: number;
+}
+
+const NOTHING_RUN: ScriptRun = { worked: false, messages: [], noMessage: 0 };
+
 export class JavaScriptReceiver implements SourceConnectorRuntime {
   private readonly config: JavaScriptReceiverConfig;
   private readonly logger: ConnectorLogger;
   private dispatcher: MessageDispatcher | null = null;
   private health: SourceHealthHandler = () => undefined;
+  private leftOut: SourceLeftOutHandler = () => undefined;
+  private loss: SourceLossHandler = () => undefined;
   private scriptRunner: ScriptRunner | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   /** The poll cycle in flight, of this start or of one that was halted; there is never a second. */
@@ -45,6 +57,14 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
 
   setHealthHandler(handler: SourceHealthHandler): void {
     this.health = handler;
+  }
+
+  setLeftOutHandler(handler: SourceLeftOutHandler): void {
+    this.leftOut = handler;
+  }
+
+  setLossHandler(handler: SourceLossHandler): void {
+    this.loss = handler;
   }
 
   async onDeploy(): Promise<Result<void>> {
@@ -109,8 +129,11 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
 
   private async pollCycle(halted: AbortSignal): Promise<void> {
     try {
-      if (this.waiting.length === 0) this.waiting = [...await this.executeScript(halted)].reverse();
-      await this.sendWaiting(halted);
+      const run = this.waiting.length === 0 ? await this.executeScript(halted) : NOTHING_RUN;
+      if (run.messages.length > 0) this.waiting = [...run.messages].reverse();
+      if (run.worked) this.reportWorked(halted, run.noMessage);
+      const unrecorded = await this.sendWaiting(halted);
+      if (unrecorded > 0) this.loss(unrecordedLoss(unrecorded));
     } catch (err) {
       // Log it: otherwise a broken script leaves the channel STARTED yet silently producing nothing.
       this.logger.error(errorInfo(err), 'JavaScript source poll cycle failed');
@@ -118,16 +141,28 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
     }
   }
 
-  private reportHealth(halted: AbortSignal, failure: Error | null): void {
-    if (this.pollTimer !== null && !halted.aborted) this.health(failure);
+  private isRunning(halted: AbortSignal): boolean {
+    return this.pollTimer !== null && !halted.aborted;
   }
 
-  private async sendWaiting(halted: AbortSignal): Promise<void> {
+  private reportHealth(halted: AbortSignal, failure: Error | null): void {
+    if (this.isRunning(halted)) this.health(failure);
+  }
+
+  private reportWorked(halted: AbortSignal, noMessage: number): void {
+    if (!this.isRunning(halted)) return;
+    this.health(null);
+    this.leftOut(noMessage > 0 ? noMessageLeftOut(noMessage) : null);
+  }
+
+  /** How many of them could not be recorded. */
+  private async sendWaiting(halted: AbortSignal): Promise<number> {
     const { dispatcher } = this;
-    if (!dispatcher) return;
+    let unrecorded = 0;
+    if (!dispatcher) return unrecorded;
     while (!halted.aborted) {
       const content = this.waiting.pop();
-      if (content === undefined) return;
+      if (content === undefined) break;
       const raw: RawMessage = {
         content,
         sourceMap: { connectorType: 'JAVASCRIPT', executedAt: Date.now() },
@@ -135,7 +170,10 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
       const dispatched = await tryCatch(() => dispatcher(raw));
       const failure = dispatched.ok ? dispatchFailure(dispatched.value) : dispatched.error;
       if (failure !== null) this.logger.error(errorInfo(failure), 'JavaScript source message dispatch failed; it is not sent again');
+      // One that ended in an error is stored, and its alert is the pipeline's.
+      if (!dispatched.ok || !dispatched.value.ok) unrecorded += 1;
     }
+    return unrecorded;
   }
 
   private reportWaiting(): void {
@@ -148,22 +186,21 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
       { lost: this.waiting.length },
       'Messages that the JavaScript source script returned are lost: the channel was halted before they were sent, and then undeployed',
     );
+    this.loss(new Error(`${plural(this.waiting.length, 'message')} that the script returned had not been sent when the channel was undeployed`));
     this.waiting = [];
   }
 
-  private async executeScript(halted: AbortSignal): Promise<readonly string[]> {
-    if (!this.scriptRunner) {
-      return this.executeScriptFallback();
-    }
+  private async executeScript(halted: AbortSignal): Promise<ScriptRun> {
+    // Without a sandbox runner, we cannot execute user scripts safely.
+    if (!this.scriptRunner) return NOTHING_RUN;
 
     const result = await this.scriptRunner(this.config.script, halted);
     if (!result.ok) {
       // The caller logs only thrown errors; unlogged, this leaves a silently dead channel.
       this.logger.error(errorInfo(result.error), 'JavaScript source script returned an error');
       this.reportHealth(halted, result.error);
-      return [];
+      return NOTHING_RUN;
     }
-    this.reportHealth(halted, null);
     const messages = normalizeScriptResult(result.value);
     const items = itemCount(result.value);
     if (items > messages.length) {
@@ -172,13 +209,7 @@ export class JavaScriptReceiver implements SourceConnectorRuntime {
         'JavaScript source script returned items that hold no message; skipped (empty text, null, true or false in an array, or an object without data, which is also what a promise becomes that was not awaited)',
       );
     }
-    return messages;
-  }
-
-  /** Fallback: evaluate script directly (used when no sandbox runner is set). */
-  private async executeScriptFallback(): Promise<readonly string[]> {
-    // Without a sandbox runner, we cannot execute user scripts safely.
-    return [];
+    return { worked: true, messages, noMessage: items - messages.length - emptyTexts(result.value) };
   }
 
   private clearPollTimer(): void {
@@ -199,6 +230,20 @@ export function normalizeScriptResult(value: unknown): readonly string[] {
 function itemCount(value: unknown): number {
   if (Array.isArray(value)) return value.length;
   return value === null || value === undefined || value === '' ? 0 : 1;
+}
+
+/** Empty text in a list says, as it does alone, that there is nothing to send. */
+function emptyTexts(value: unknown): number {
+  return Array.isArray(value) ? value.filter((item) => item === '').length : 0;
+}
+
+/** Counts only, here and below: the text goes into alerts, and what a script returned may be PHI. */
+function noMessageLeftOut(count: number): Error {
+  return new Error(`${plural(count, 'item')} that the script returned held no message and ${count === 1 ? 'was' : 'were'} skipped. The server log has more`);
+}
+
+function unrecordedLoss(count: number): Error {
+  return new Error(`${plural(count, 'message')} that the script returned could not be recorded and ${count === 1 ? 'is' : 'are'} not sent again. The server log has more`);
 }
 
 /** '' when the item holds no message. */

@@ -1,6 +1,6 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { fillPlaceholders, placeholderNames, recordLookup, tryCatch, type Result } from '@galvanigraph/core-util';
+import { fillPlaceholders, placeholderNames, recordLookup, stderr, tryCatch, type Result } from '@galvanigraph/core-util';
 import type { DestinationConnectorRuntime, ConnectorMessage, ConnectorResponse } from '../base.js';
 import { decodeBase64, encodeText, normalizeEncoding, isKnownEncoding, unknownEncodingMessage } from '../encoding.js';
 import { retryWhileInUse } from '../file-in-use.js';
@@ -40,6 +40,11 @@ export function unknownPlaceholderMessage(names: readonly string[]): string {
   const bad = names.map((n) => '${' + n + '}').join(', ');
   const good = FILENAME_PLACEHOLDERS.map((n) => '${' + n + '}').join(' and ');
   return `The filename pattern uses ${bad}, which is not available. Use ${good}.`;
+}
+
+/** Of an append that failed once it had begun: another try would put the whole message behind the part that is there (D-707). */
+export function cutOffAppend(reason: string): ConnectorResponse {
+  return { status: 'ERROR', content: '', errorMessage: `${reason}, so it is not appended again`, final: true };
 }
 
 export class FileDispatcher implements DestinationConnectorRuntime {
@@ -115,7 +120,8 @@ export class FileDispatcher implements DestinationConnectorRuntime {
       if (this.config.tempFileEnabled && !this.config.appendMode) {
         await this.writeViaTempFile(outputPath, bytes, signal);
       } else {
-        await this.writeInPlace(outputPath, bytes);
+        const cutOff = await this.writeInPlace(outputPath, bytes);
+        if (cutOff !== null) return cutOff;
       }
 
       return { status: 'SENT' as const, content: outputPath };
@@ -140,13 +146,18 @@ export class FileDispatcher implements DestinationConnectorRuntime {
     });
   }
 
-  private async writeInPlace(outputPath: string, bytes: Buffer): Promise<void> {
-    const file = await openWithinRoots(outputPath, this.config.appendMode ? 'append' : 'replace', this.config.roots);
+  /** Null once all of it is in the file. A replacement that is cut off rejects, as another try empties the file first. */
+  private async writeInPlace(outputPath: string, bytes: Buffer): Promise<ConnectorResponse | null> {
+    const { appendMode, roots } = this.config;
+    const file = await openWithinRoots(outputPath, appendMode ? 'append' : 'replace', roots);
     try {
       await file.writeFile(bytes).finally(() => file.close());
+      return null;
     } catch (err) {
       // Node's error for a write that stops part-way (a full disk) does not name the file.
-      throw err instanceof Error ? new Error(`${err.message}; ${outputPath} may hold part of this message`, { cause: err }) : err;
+      const reason = `${stderr(err).message}; ${outputPath} may hold part or all of this message`;
+      if (appendMode) return cutOffAppend(reason);
+      throw new Error(reason, { cause: err });
     }
   }
 
