@@ -109,7 +109,7 @@ export const configSchema = z.object({
     .regex(/^[0-9a-fA-F]{64}$/, 'CONTENT_ENCRYPTION_KEY must be 64 hex characters (32 bytes)')
     .optional(),
 
-  // Behind a proxy (NODE_USE_ENV_PROXY). true sends a request on whose host only the proxy can look up, with its address unchecked.
+  // Behind a proxy (NODE_USE_ENV_PROXY). true sends a request on when the lookup of its host fails, whatever the cause, with its address unchecked.
   PROXY_ALLOW_UNRESOLVED_NAMES: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 
   // true serves /metrics without auth, for a network-isolated Prometheus scraper.

@@ -68,7 +68,7 @@ The full list lives in [one page](docs/user/capabilities.md): every capability, 
 ## Run it
 
 ```bash
-# Prerequisites: Node.js 24+, PostgreSQL 17, pnpm 12+
+# Prerequisites: Node.js 24.19+ (or 26.5+), PostgreSQL 17, pnpm 12+
 git clone https://github.com/MichaelLeeHobbs/mirthless.git
 cd mirthless
 pnpm install

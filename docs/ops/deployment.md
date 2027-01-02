@@ -105,8 +105,9 @@ The server looks each name up and checks its addresses before the proxy gets the
   word on where a request goes. Have it refuse loopback, link-local (`169.254.0.0/16`, `fe80::/10`), the cloud
   metadata addresses, and private networks as far as your channels do not need them.
 - **A name that the server cannot look up is refused,** with an error that says so. If only the proxy can look names up
-  in your network, set `PROXY_ALLOW_UNRESOLVED_NAMES=true`. Such a name is then sent on
-  unchecked, and the proxy's rules alone decide. A name that the server can look up is checked all the same.
+  in your network, set `PROXY_ALLOW_UNRESOLVED_NAMES=true`. Any lookup that
+  fails then counts as such a name, whatever the cause, also when a name server is down for a moment. The
+  request is sent on unchecked, and the proxy's rules alone decide. A name whose lookup succeeds is checked all the same.
 
 The requests of deployed HTTP and FHIR destinations are not checked, with or without a proxy.
 
