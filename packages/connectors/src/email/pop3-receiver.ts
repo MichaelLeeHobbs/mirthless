@@ -350,7 +350,7 @@ export class Pop3Receiver implements SourceConnectorRuntime {
   private async dispatch(id: string, digest: string, source: Buffer): Promise<boolean> {
     const { dispatcher } = this;
     if (!dispatcher) return false;
-    const { result } = await dispatchEmail(dispatcher, source, envelopeOf(source));
+    const result = await dispatchEmail(dispatcher, source, envelopeOf(source));
     if (!result.ok) {
       this.logger.error({ ...errorInfo(result.error), id }, 'Email dispatch failed; it stays on the mail server and is tried again');
       return false;
