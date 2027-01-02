@@ -10,7 +10,16 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const CI_JOBS = ['changes', 'build-lint-test', 'audit', 'connector-integration', 'e2e', 'docs', 'ci-ok'];
+/** The output that decides whether a job runs, for each job but `changes` and `ci-ok`. */
+export const JOB_OUTPUT = {
+  lint: 'gate',
+  audit: 'gate',
+  unit: 'gate',
+  'pg-integration': 'pg_integration',
+  'connector-integration': 'connector_integration',
+  e2e: 'e2e',
+  docs: 'docs',
+};
 
 export const GATE_COMMAND = 'pnpm build && pnpm lint && pnpm test:coverage && pnpm test:ci';
 
@@ -19,6 +28,14 @@ const LANE_ROOTS = {
   pgIntegration: ['@galvanigraph/server'],
   e2e: ['@galvanigraph/server', '@galvanigraph/web'],
 };
+
+// The unit tests that take longest have a runner of their own, and the other packages share one (D-702).
+// `other` excludes instead of naming, so that a new package is in it.
+const OWN_UNIT_RUNNER = { server: '@galvanigraph/server', web: '@galvanigraph/web' };
+const ALL_UNIT_GROUPS = [
+  ...Object.entries(OWN_UNIT_RUNNER).map(([name, pkg]) => ({ name, filter: `--filter ${pkg}` })),
+  { name: 'other', filter: Object.values(OWN_UNIT_RUNNER).map((pkg) => `--filter !${pkg}`).join(' ') },
+];
 
 const E2E_PATH = /^(e2e\/|playwright\.[^/]+$)/;
 const READ_ONLY_PATH =
@@ -79,19 +96,28 @@ function withDependents(changed, byName) {
   return out;
 }
 
-function everything(reason) {
+export function everything(reason) {
   return {
     full: true,
     reason,
     gate: true,
     testPackages: [],
-    testFilter: '-r',
+    unitGroups: ALL_UNIT_GROUPS,
     pgIntegration: true,
     connectorIntegration: true,
     e2e: true,
     docs: false,
     docTests: [],
   };
+}
+
+function unitGroups(testPackages) {
+  const own = Object.entries(OWN_UNIT_RUNNER).filter(([, pkg]) => testPackages.includes(pkg));
+  const others = testPackages.filter((pkg) => !Object.values(OWN_UNIT_RUNNER).includes(pkg));
+  const groups = [...own.map(([name, pkg]) => ({ name, packages: [pkg] })), { name: 'other', packages: others }];
+  return groups
+    .filter((g) => g.packages.length > 0)
+    .map((g) => ({ name: g.name, filter: g.packages.map((pkg) => `--filter ${pkg}`).join(' ') }));
 }
 
 export function classify({ changed, packages, testSources }) {
@@ -124,7 +150,7 @@ export function classify({ changed, packages, testSources }) {
     reason: 'classified',
     gate: testPackages.length > 0,
     testPackages,
-    testFilter: testPackages.map((p) => `--filter ${p}`).join(' '),
+    unitGroups: unitGroups(testPackages),
     pgIntegration: lane('pgIntegration'),
     connectorIntegration: lane('connectorIntegration'),
     e2e: e2ePath || lane('e2e'),
@@ -170,21 +196,23 @@ function decide(root, env, argv) {
   }
 }
 
-function writeOutputs(result, file) {
-  const lines = [
-    `full=${result.full}`,
-    `gate=${result.gate}`,
-    `test_filter=${result.testFilter}`,
-    `pg_integration=${result.pgIntegration}`,
-    `connector_integration=${result.connectorIntegration}`,
-    `e2e=${result.e2e}`,
-    `docs=${result.docs}`,
+export function outputsOf(result) {
+  return {
+    full: String(result.full),
+    gate: String(result.gate),
+    unit_groups: JSON.stringify(result.unitGroups),
+    pg_integration: String(result.pgIntegration),
+    connector_integration: String(result.connectorIntegration),
+    e2e: String(result.e2e),
+    docs: String(result.docs),
     // One line per package: `<package dir> <file> <file>...`, read by the docs job.
-    'doc_tests<<GALVANIGRAPH_EOF',
-    ...result.docTests.map((t) => `${t.dir} ${t.files.join(' ')}`),
-    'GALVANIGRAPH_EOF',
-  ];
-  appendFileSync(file, `${lines.join('\n')}\n`);
+    doc_tests: result.docTests.map((t) => `${t.dir} ${t.files.join(' ')}`).join('\n'),
+  };
+}
+
+function writeOutputs(result, file) {
+  const entries = Object.entries(outputsOf(result)).map(([name, value]) => `${name}<<GALVANIGRAPH_EOF\n${value}\nGALVANIGRAPH_EOF\n`);
+  appendFileSync(file, entries.join(''));
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

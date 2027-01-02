@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { classify, findBase, findReaders, readWorkspace, readWorkspaceTestSources, CI_JOBS, GATE_COMMAND } from './classify-changes.mjs';
+import {
+  classify, everything, findBase, findReaders, outputsOf, readWorkspace, readWorkspaceTestSources, GATE_COMMAND, JOB_OUTPUT,
+} from './classify-changes.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -78,7 +80,7 @@ for (const row of TABLE) {
     const result = run(row.changed);
     assert.deepEqual(jobs(result), row.jobs);
     assert.equal(result.full, row.full === true);
-    if (row.full) assert.equal(result.testFilter, '-r');
+    if (row.full) assert.deepEqual(result.unitGroups, everything('').unitGroups);
     if (row.test) assert.deepEqual(result.testPackages, row.test);
   });
 }
@@ -89,8 +91,30 @@ test('an empty diff runs everything, since the classifier cannot tell what chang
   assert.deepEqual(jobs(result), EVERYTHING);
 });
 
-test('the test filter names each package to test', () => {
-  assert.equal(run(['packages/server/src/app.ts']).testFilter, '--filter @galvanigraph/server');
+/** The packages a group runs, read from its filter as pnpm reads it. */
+function packagesOf({ filter }) {
+  const names = filter.split(' ').filter((word) => word !== '--filter');
+  const left = new Set(names.filter((n) => n.startsWith('!')).map((n) => n.slice(1)));
+  const all = [...packages.values()].map((p) => p.name);
+  return left.size > 0 ? all.filter((n) => !left.has(n)) : names;
+}
+
+test('the unit groups test each package once, all of them on a full run and the chosen ones otherwise', () => {
+  const tested = (result) => result.unitGroups.flatMap(packagesOf).sort();
+  assert.deepEqual(tested(everything('')), [...packages.values()].map((p) => p.name).sort());
+  for (const dir of packages.keys()) {
+    const result = run([`packages/${dir}/src/index.ts`]);
+    assert.deepEqual(tested(result), result.testPackages, dir);
+  }
+});
+
+test('a group is there only when it has a package to test', () => {
+  assert.deepEqual(run(['packages/web/src/App.tsx']).unitGroups, [{ name: 'web', filter: '--filter @galvanigraph/web' }]);
+  assert.deepEqual(run(['packages/connectors/src/registry.ts']).unitGroups, [
+    { name: 'server', filter: '--filter @galvanigraph/server' },
+    { name: 'other', filter: '--filter @galvanigraph/connectors' },
+  ]);
+  assert.deepEqual(run(['docs/ops/soak-test.md']).unitGroups, []);
 });
 
 test('docs job runs only the doc tests outside the packages the gate tests', () => {
@@ -176,20 +200,22 @@ function ciJobs() {
 }
 
 test('ci.yml has exactly the jobs the classifier knows', () => {
-  assert.deepEqual([...ciJobs().keys()].sort(), [...CI_JOBS].sort());
+  assert.deepEqual([...ciJobs().keys()].sort(), ['changes', ...Object.keys(JOB_OUTPUT), 'ci-ok'].sort());
 });
 
 test('ci-ok needs every other job and runs even when they fail', () => {
   const body = ciJobs().get('ci-ok') ?? '';
   const needs = /needs:\s*\[([^\]]*)\]/.exec(body)?.[1]?.split(',').map((s) => s.trim()) ?? [];
-  assert.deepEqual(needs.sort(), CI_JOBS.filter((j) => j !== 'ci-ok').sort());
+  assert.deepEqual(needs.sort(), ['changes', ...Object.keys(JOB_OUTPUT)].sort());
   assert.match(body, /if: always\(\)/);
 });
 
-test('every job but changes and ci-ok is gated on a changes output', () => {
-  for (const [id, body] of ciJobs()) {
-    if (id === 'changes' || id === 'ci-ok') continue;
-    assert.match(body, /if: needs\.changes\.outputs\.[a-z0-9_]+ == 'true'/, `${id} has no if: on needs.changes.outputs`);
+test('every job but changes and ci-ok is gated on its changes output, and no step is', () => {
+  const known = changesOutputs();
+  for (const [id, output] of Object.entries(JOB_OUTPUT)) {
+    const gates = [...(ciJobs().get(id) ?? '').matchAll(/if: .*needs\..*/g)].map((m) => m[0]);
+    assert.deepEqual(gates, [`if: needs.changes.outputs.${output} == 'true'`], id);
+    assert.ok(known.includes(output), `changes has no output ${output}`);
   }
 });
 
@@ -207,12 +233,33 @@ function stepRun(job, name) {
   return out.filter((l) => l.trim() !== '');
 }
 
-test('the CI gate step runs what pnpm gate runs, with only the test filter added', () => {
+/** The commands of a job's steps that are one line each. */
+const commandsOf = (job) => [...(ciJobs().get(job) ?? '').matchAll(/^ {8}run: (?!\|)(.+)$/gm)].map((m) => m[1]);
+
+test('lint and unit run what pnpm gate runs, with only the test filter added', () => {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts.gate, GATE_COMMAND);
   assert.equal(pkg.scripts['test:coverage'], 'pnpm run -r --workspace-concurrency=1 test:coverage');
-  const expected = GATE_COMMAND.split(' && ').map((c) => (c === 'pnpm test:coverage' ? 'pnpm $TEST_FILTER --workspace-concurrency=1 run test:coverage' : c));
-  assert.deepEqual(stepRun('build-lint-test', 'Gate (build, lint, test with coverage)'), expected);
+  for (const command of GATE_COMMAND.split(' && ').filter((c) => c !== 'pnpm test:coverage')) {
+    assert.ok(commandsOf('lint').includes(command), `lint does not run ${command}`);
+  }
+  assert.ok(commandsOf('unit').includes('pnpm --fail-if-no-match $TEST_FILTER --workspace-concurrency=1 run test:coverage'));
+});
+
+test('only the audit job audits, so that a new advisory fails no other check', () => {
+  const auditing = [...ciJobs()].filter(([, body]) => body.includes('pnpm audit ')).map(([id]) => id);
+  assert.deepEqual(auditing, ['audit']);
+});
+
+test('the shards of the integration suite are all there', () => {
+  const shards = /^ {8}shard: \[(.+)\]$/m.exec(ciJobs().get('pg-integration') ?? '')?.[1]?.split(', ') ?? [];
+  assert.ok(shards.length > 0);
+  assert.deepEqual(shards, shards.map((_, i) => `${i + 1}/${shards.length}`));
+  assert.ok(commandsOf('pg-integration').includes('pnpm test:integration --shard=${{ matrix.shard }}'));
+});
+
+test('every job has a time limit', () => {
+  for (const [id, body] of ciJobs()) assert.match(body, /^ {4}timeout-minutes: \d+$/m, id);
 });
 
 function changesOutputs() {
@@ -224,11 +271,9 @@ function changesOutputs() {
 test('a change to CI itself runs everything without asking the classifier', () => {
   const run = stepRun('changes', 'Classify changed files').join('\n');
   assert.match(run, /-- \.github\/workflows scripts\/ci/);
-  // The fixed full-run outputs must cover every output, or a new job's flag stays empty and the job skips.
-  const written = [...run.matchAll(/echo ([a-z0-9_]+)=/g)].map((m) => m[1]).sort();
-  assert.deepEqual(written, changesOutputs());
-  assert.match(run, /echo full=true/);
-  assert.match(run, /echo docs=false/);
+  const written = Object.fromEntries([...run.matchAll(/^ *echo '?([a-z0-9_]+)=(.*?)'?$/gm)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(written, outputsOf(everything('')));
+  assert.deepEqual(Object.keys(written).sort(), changesOutputs());
 });
 
 test('only a pull request is narrowed: pushes, tags, dispatch and merge queues run everything', () => {

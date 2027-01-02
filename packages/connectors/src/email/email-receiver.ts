@@ -4,7 +4,7 @@ import { createConnectorLogger, errorInfo, type ConnectorLogger } from '../logge
 import { withTimeout } from '../timeout.js';
 import { connectFresh, closeQuietly } from '../client-lifecycle.js';
 import { PollBackoff } from '../retry-wait.js';
-import { dispatchEmail, matchesSubject, REPORTED_EMAILS, unrecorded, type EmailCharset } from './email-dispatch.js';
+import { dispatchEmail, matchesSubject, REPORTED_EMAILS, unrecorded } from './email-dispatch.js';
 import type { MailServerOptions } from './mail-server.js';
 import {
   createImapClient,
@@ -84,11 +84,11 @@ export class EmailReceiver implements SourceConnectorRuntime {
   private polling = false;
   private emailInHand: Promise<void> | null = null;
   /**
-   * Emails this instance dispatched, whether their post-action went through, and what their text was
-   * read as: later polls run only the post-action. Backs up {@link DISPATCHED_KEYWORD} for mailboxes
-   * that reject custom keywords, and is what `DELETE` goes by: the keyword does not say which channel recorded the email.
+   * Emails this instance dispatched, and whether their post-action went through: later polls run only
+   * the post-action. Backs up {@link DISPATCHED_KEYWORD} for mailboxes that reject custom keywords,
+   * and is what `DELETE` goes by: the keyword does not say which channel recorded the email.
    */
-  private readonly recorded = new Map<string, { done: boolean; readonly charset: EmailCharset }>();
+  private readonly recorded = new Map<string, { done: boolean }>();
   /** Emails that `MOVE` has copied, and whether the server said that it removed them. */
   private readonly copied = new Map<string, { removed: boolean }>();
   /** Emails the pipeline recorded with an error. Backs up {@link ERROR_KEYWORD} in the same way. */
@@ -485,7 +485,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
     const { dispatcher } = this;
     if (!dispatcher) return false;
     const { uid } = email;
-    const { charset, result } = await dispatchEmail(dispatcher, email.source, email);
+    const result = await dispatchEmail(dispatcher, email.source, email);
     if (!result.ok) {
       // Left unread on the server, so the next poll retries it.
       this.logger.error({ ...errorInfo(result.error), uid }, 'Email dispatch failed; message left unread for retry');
@@ -502,7 +502,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
       await this.markOnServer(client, uid, ERROR_KEYWORD);
       return false;
     }
-    this.recorded.set(key, { done: false, charset });
+    this.recorded.set(key, { done: false });
     await this.markOnServer(client, uid, DISPATCHED_KEYWORD);
     return true;
   }
@@ -530,12 +530,7 @@ export class EmailReceiver implements SourceConnectorRuntime {
   private async postProcess(client: ImapClient, uid: number, key: string): Promise<void> {
     switch (this.config.postAction) {
       case EMAIL_POST_ACTION.DELETE:
-        if (this.recorded.get(key)?.charset === 'utf-8') {
-          await withTimeout(client.deleteMessage(uid), IMAP_OP_TIMEOUT_MS, 'IMAP deleteMessage');
-        } else {
-          this.logger.error({ uid, folder: this.config.folder }, 'Email marked read, not deleted: it is not valid UTF-8, and not every storage mode keeps the charset its message was read in');
-          await withTimeout(client.markRead(uid), IMAP_OP_TIMEOUT_MS, 'IMAP markRead');
-        }
+        await withTimeout(client.deleteMessage(uid), IMAP_OP_TIMEOUT_MS, 'IMAP deleteMessage');
         break;
       case EMAIL_POST_ACTION.MARK_READ:
         await withTimeout(client.markRead(uid), IMAP_OP_TIMEOUT_MS, 'IMAP markRead');
