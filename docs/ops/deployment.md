@@ -63,7 +63,9 @@ version you run is the commit you have checked out. Tag or pin that commit.
    before anything else works. Do this immediately: until you do, the admin account is
    on a published default password.
 
-The seed creates the admin user, roles, permissions and default settings only. Example
+The seed creates the admin user, the Default channel group and default settings only, and the
+admin user only in a database without accounts. It runs at every start, and a later one
+leaves accounts and their roles as they are. Example
 channels and demo data are added only with `SEED_DEMO_DATA=true`; leave it off for
 anything that will carry real data.
 

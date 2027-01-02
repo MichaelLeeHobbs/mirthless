@@ -14,8 +14,8 @@ What a single change needs from you is in the sections below, and for newer chan
   (`docker/server-entrypoint.sh`) runs `node packages/server/migrate.mjs` on every
   start, *before* the server boots. It migrates as the table owner (`MIGRATION_DATABASE_URL`), then grants the server's own role (`DATABASE_URL`) and checks it; see [Database roles](#database-roles). Migrations are **fail-loud** — if a migration
   or the role step errors, the container exits and the server never serves against a half-migrated
-  schema or as the wrong role. It then runs an idempotent seed unless `SEED_ON_START=false`. The seed creates the admin user,
-  roles, permissions and default settings only; demo channels and data are seeded only when
+  schema or as the wrong role. It then runs an idempotent seed unless `SEED_ON_START=false`. The seed creates the admin user
+  (only in a database without accounts), the Default channel group and default settings only; demo channels and data are seeded only when
   `SEED_DEMO_DATA=true`.
 - **Roles:** a user's permissions come from their role in code at every request, so an upgrade that changes a role applies to existing users at once. Check the matrix in [Access control](../user/access-control.md#role-and-permission-matrix) after upgrading.
 - **Local / non-Docker:** run `pnpm db:migrate` yourself before `pnpm start` /

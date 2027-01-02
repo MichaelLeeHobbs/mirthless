@@ -17,6 +17,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 | AUTH-USR-09 | The system shall store passwords only salted and one-way, by a method and cost accepted by the edition of the OWASP password storage guidance that the documentation names. | P1 | Inspection | Proposed |
 | AUTH-USR-10 | The system shall store session-renewal credentials, recovery codes and API key secrets only as one-way hashes. | P1 | Inspection | Proposed |
 | AUTH-USR-11 | The system shall change a user's own password only when the user gives the current one, and shall refuse a reset aimed at the caller's own account. | P1 | Test | Proposed |
+| AUTH-USR-12 | Once its database holds an account, a start of the system shall create no account and give no account a role. | P1 | Test | Proposed |
 
 - AUTH-USR-01: source: docs/user/capabilities.md "Local user accounts with passwords"; docs/user/access-control.md "What is supported and what is not"; #148 (automatic creation is an opt-in setting). Who holds the permission is ACC's.
 - AUTH-USR-02: source: docs/ops/hipaa-security-checklist.md "Unique user identification"; docs/user/access-control.md "Cutting someone off" (Delete the user: the row stays); docs/testing/11-users.md (duplicate username and email refused). D-379 (the email address). The row does not say whether an email address that differs only in letter case is the same one; the product takes it for another.
@@ -29,6 +30,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-USR-09: source: srs-debate 2026-11-24, finding A2 (Scope 10, reworded by Tester after the Contractor's rebuttal that "current" guidance moves). Replaces AUTH-USR-07: when this row is accepted, that row becomes Superseded by AUTH-USR-09.
 - AUTH-USR-10: source: srs-debate 2026-11-24, finding A2 (Tester). The other half of AUTH-USR-07, with recovery codes added.
 - AUTH-USR-11: source: srs-debate 2026-11-24, finding A3 (Scope 8). The letter-case clause is API-CHG-03's. Replaces AUTH-USR-06: when this row is accepted, that row becomes Superseded by AUTH-USR-11.
+- AUTH-USR-12: source: D-705.
 
 ## Sign-in and lockout (LOG)
 

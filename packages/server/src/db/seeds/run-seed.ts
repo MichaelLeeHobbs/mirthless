@@ -5,7 +5,7 @@
 
 import { config as loadEnv } from 'dotenv';
 import pg from 'pg';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { eq, sql } from 'drizzle-orm';
 
 import { DEFAULT_GROUP_NAME } from '@galvanigraph/core-models';
@@ -17,6 +17,8 @@ import '../../lib/query-error.js';
 
 loadEnv({ path: '../../.env', quiet: true });
 loadEnv({ path: '.env', quiet: true });
+
+type SeedTransaction = Parameters<Parameters<NodePgDatabase<typeof schema>['transaction']>[0]>[0];
 
 const ADMIN_USERNAME = 'admin';
 const ADMIN_EMAIL = 'admin@galvanigraph.local';
@@ -30,6 +32,38 @@ function seedSslConfig(): false | { rejectUnauthorized: boolean; ca?: string } {
     rejectUnauthorized: process.env['DATABASE_SSL_REJECT_UNAUTHORIZED'] !== 'false',
     ...(ca ? { ca } : {}),
   };
+}
+
+/** Only in a database without accounts (D-705): later, who exists and what they hold is the administrators' to say, and this runs at every start. */
+async function seedFirstAdmin(tx: SeedTransaction): Promise<void> {
+  // eslint-disable-next-line no-console
+  console.log('\nSeeding the first administrator...');
+  const [anyUser] = await tx.select({ id: schema.users.id }).from(schema.users).limit(1);
+  if (anyUser) {
+    // eslint-disable-next-line no-console
+    console.log('  = accounts exist, so none is created and none is changed');
+    return;
+  }
+
+  const [adminRole] = await tx.select({ id: schema.roles.id }).from(schema.roles).where(eq(schema.roles.admin, true));
+  if (!adminRole) throw new Error('The admin role is missing; run the migrations first');
+  const [admin] = await tx
+    .insert(schema.users)
+    .values({
+      username: ADMIN_USERNAME,
+      email: ADMIN_EMAIL,
+      passwordHash: await hashPassword(ADMIN_PASSWORD),
+      enabled: true,
+      mustChangePassword: true,
+    })
+    .returning({ id: schema.users.id });
+  if (!admin) throw new Error('Failed to create admin user');
+  await tx.insert(schema.assignments).values({ userId: admin.id, roleId: adminRole.id, reason: 'Seeded admin' });
+  // Written here directly, not through GrantService, so the access replay
+  // starts again from a baseline that includes it (migration 0022).
+  await tx.execute(sql`SELECT public.record_grant_baseline('seed: admin assignment')`);
+  // eslint-disable-next-line no-console
+  console.log(`  + Created admin user (${ADMIN_USERNAME} / ${ADMIN_PASSWORD}) with the admin role`);
 }
 
 async function seed(): Promise<void> {
@@ -65,62 +99,7 @@ async function seed(): Promise<void> {
         }
       }
 
-      // eslint-disable-next-line no-console
-      console.log('\nSeeding admin user...');
-      const [existingAdmin] = await tx
-        .select()
-        .from(schema.users)
-        .where(eq(schema.users.username, ADMIN_USERNAME));
-
-      let adminId: string;
-
-      if (!existingAdmin) {
-        const passwordHash = await hashPassword(ADMIN_PASSWORD);
-        const [admin] = await tx
-          .insert(schema.users)
-          .values({
-            username: ADMIN_USERNAME,
-            email: ADMIN_EMAIL,
-            passwordHash,
-            enabled: true,
-            mustChangePassword: true,
-          })
-          .returning({ id: schema.users.id });
-
-        if (!admin) {
-          throw new Error('Failed to create admin user');
-        }
-
-        adminId = admin.id;
-        // eslint-disable-next-line no-console
-        console.log(`  + Created admin user (${ADMIN_USERNAME} / ${ADMIN_PASSWORD})`);
-      } else {
-        adminId = existingAdmin.id;
-        // eslint-disable-next-line no-console
-        console.log(`  = Admin user exists (${ADMIN_USERNAME})`);
-      }
-
-      // eslint-disable-next-line no-console
-      console.log('\nSeeding the admin assignment...');
-      const [adminRole] = await tx.select({ id: schema.roles.id }).from(schema.roles).where(eq(schema.roles.admin, true));
-      if (!adminRole) {
-        throw new Error('The admin role is missing; run the migrations first');
-      }
-      const [held] = await tx
-        .select({ id: schema.assignments.id })
-        .from(schema.assignments)
-        .where(eq(schema.assignments.userId, adminId));
-      if (!held) {
-        await tx.insert(schema.assignments).values({ userId: adminId, roleId: adminRole.id, reason: 'Seeded admin' });
-        // Written here directly, not through GrantService, so the access replay
-        // starts again from a baseline that includes it (migration 0022).
-        await tx.execute(sql`SELECT public.record_grant_baseline('seed: admin assignment')`);
-        // eslint-disable-next-line no-console
-        console.log('  + admin');
-      } else {
-        // eslint-disable-next-line no-console
-        console.log('  = admin user already holds a role');
-      }
+      await seedFirstAdmin(tx);
 
       // eslint-disable-next-line no-console
       console.log('\nSeeding default channel group...');
