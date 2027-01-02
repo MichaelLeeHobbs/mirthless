@@ -1,3 +1,4 @@
+import * as net from 'node:net';
 import * as tls from 'node:tls';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { DatabaseDispatcher, DATABASE_VENDOR, SqlServerPool, type DatabaseDispatcherConfig, type PoolConfig } from '../../../index.js';
@@ -8,6 +9,40 @@ import { describeSqlServer, requireSqlServer } from './gates.js';
 const DATABASE = 'itest_db_connector';
 const STATEMENT_TIMEOUT_MS = 1_500;
 const vendor = DATABASE_VENDOR.SQLSERVER;
+
+const STOPPED = 'The statement was stopped after 1.5 seconds, perhaps while it waited for a lock. What it had finished by then stays, unless it ran in a transaction';
+const NOT_CONFIRMED = 'Failed to cancel request in 5000ms; the server gave no answer, so the statement may still take effect';
+const WITHOUT_END = 'SELECT a.name, b.name AS other FROM sys.all_columns a CROSS JOIN sys.all_columns b';
+
+/** A way to the server on which each connection gets nothing more from it after about `limit` bytes, and stays open. */
+async function startMutingRelay({ host, port }: PoolConfig, limit: number): Promise<{ readonly port: number; readonly muted: () => number; readonly close: () => Promise<void> }> {
+  const open = new Set<net.Socket>();
+  let muted = 0;
+  const relay = net.createServer((client) => {
+    const upstream = net.connect(port, host);
+    for (const [socket, other] of [[client, upstream], [upstream, client]] as const) {
+      open.add(socket);
+      socket.on('error', () => undefined);
+      socket.on('close', () => { open.delete(socket); other.destroy(); });
+    }
+    client.pipe(upstream);
+    upstream.on('data', (chunk) => {
+      client.write(chunk);
+      if (upstream.bytesRead < limit) return;
+      upstream.pause();
+      muted += 1;
+    });
+  });
+  await new Promise<void>((resolve) => { relay.listen(0, 'localhost', resolve); });
+  return {
+    port: (relay.address() as net.AddressInfo).port,
+    muted: () => muted,
+    close: async () => {
+      for (const socket of open) socket.destroy();
+      await new Promise((resolve) => { relay.close(resolve); });
+    },
+  };
+}
 
 describeSqlServer('DATABASE on a real SQL Server', () => {
   const master = new SqlServerPool();
@@ -213,9 +248,26 @@ describeSqlServer('DATABASE on a real SQL Server', () => {
       expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
     });
 
-    it.each(['query', 'queryReadOnly'] as const)('stops a result of %s that keeps coming', async (method) => {
-      const result = await limited[method]('SELECT a.name, b.name AS other FROM sys.all_columns a CROSS JOIN sys.all_columns b', []);
-      expect(!result.ok && result.error.message).toContain('stopped after');
+    // The confirmation comes after the rows that are on their way (some MB), so on a busy machine it can take over 5 seconds (#935).
+    it.each(['query', 'queryReadOnly'] as const)('stops a result of %s that keeps coming, and says so if the server did not confirm it', async (method) => {
+      const result = await limited[method](WITHOUT_END, []);
+      expect([STOPPED, NOT_CONFIRMED]).toContain(!result.ok && result.error.message);
+      expect((await limited.query('SELECT 1 AS one', [])).ok).toBe(true);
+    });
+
+    it('says that a statement may still take effect when the server does not confirm the stop, and goes on with another connection', async () => {
+      const relay = await startMutingRelay(config(), 100_000);
+      const pool = new SqlServerPool();
+      try {
+        await open(pool, { ...config(), host: 'localhost', port: relay.port, maxConnections: 1, statementTimeoutMs: STATEMENT_TIMEOUT_MS });
+        const result = await pool.query(WITHOUT_END, []);
+        expect(!result.ok && result.error.message).toBe(NOT_CONFIRMED);
+        expect(relay.muted()).toBe(1);
+        expect(await sql('SELECT 1 AS one', [], pool)).toEqual([{ one: 1 }]);
+      } finally {
+        await pool.destroy();
+        await relay.close();
+      }
     });
 
     it('stops a statement that waits for a row, and rolls its transaction back', async () => {
