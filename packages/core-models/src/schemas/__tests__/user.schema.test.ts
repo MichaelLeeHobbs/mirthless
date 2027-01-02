@@ -71,8 +71,9 @@ describe('passwordSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it('rejects a password longer than 128 characters', () => {
-    expect(passwordSchema.safeParse('a1'.repeat(65)).success).toBe(false);
+  it('AUTH-USR-04: accepts a password of 128 characters and rejects one of 129', () => {
+    expect(passwordSchema.safeParse('a1'.repeat(64)).success).toBe(true);
+    expect(passwordSchema.safeParse(`${'a1'.repeat(64)}a`).success).toBe(false);
   });
 });
 
