@@ -173,6 +173,18 @@ describeIntegration('an account that changes during a sign-in (real Postgres)', 
     await expectReasons(id, 'PASSWORD_CHANGE_FAILED', [...Array.from({ length: 4 }, () => 'invalid_password'), 'invalid_password_locked', 'account_locked']);
   });
 
+  it('AUTH-USR-04: takes half of a character pair for a wrong password, and counts it', async () => {
+    const { id, username } = await createUser();
+    // What UTF-8 makes of every such half.
+    await pool.query('UPDATE users SET password_hash = $2 WHERE id = $1', [id, await bcrypt.hash(`${PASSWORD}\uFFFD`, 4)]);
+
+    expect(code(await AuthService.login(username, `${PASSWORD}\uD83D`))).toBe('INVALID_CREDENTIALS');
+    expect(code(await UserService.changeOwnPassword(id, `${PASSWORD}\uDE00`, NEW_PASSWORD))).toBe('INVALID_CREDENTIALS');
+
+    expect(await account(id)).toMatchObject({ attempts: 4, sessions: 0 });
+    await expectReasons(id, 'USER_LOGIN_FAILED', ['invalid_password']);
+  });
+
   it('starts the count again when the user changes their password with the right one', async () => {
     const { id, username } = await createUser();
 

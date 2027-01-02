@@ -22,7 +22,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-USR-01: source: docs/user/capabilities.md "Local user accounts with passwords"; docs/user/access-control.md "What is supported and what is not"; #148 (automatic creation is an opt-in setting). Who holds the permission is ACC's.
 - AUTH-USR-02: source: docs/ops/hipaa-security-checklist.md "Unique user identification"; docs/user/access-control.md "Cutting someone off" (Delete the user: the row stays); docs/testing/11-users.md (duplicate username and email refused). D-379 (the email address). The row does not say whether an email address that differs only in letter case is the same one; the product takes it for another.
 - AUTH-USR-03: source: #210, #209, ROADMAP V4, capabilities.md "Password rules" (Partial). conflict: capabilities.md and access-control.md say 8 characters with a letter and a digit, not configurable; #210 says a configurable minimum, 15 by default, with composition rules optional and off; intent (#210) kept. The floor of 8 is today's rule carried over; #210 names no floor. By #209 and #210 a stricter rule applies the next time a password is set and does not stop an existing password from signing in. conflict: docs/design/06-web-admin.md lists password expiry as a setting; #210 does not carry it over, so there is no row for it. #210's rule against a password equal to the username and its optional change at next sign-in, and #209's strength rule for inbound connector credentials, have no row.
-- AUTH-USR-04: source: access-control.md "Password rules" (8 to 128 characters); D-417.
+- AUTH-USR-04: source: access-control.md "Password rules" (8 to 128 characters); D-417, D-704 (a password hashed before D-417, and half of a surrogate pair).
 - AUTH-USR-05: source: #362; D-147 (the first administrator); access-control.md "Forced password change"; capabilities.md "Password rules" (an admin reset does not force a change today).
 - AUTH-USR-06: source: D-148, D-344, access-control.md "Password rules" and "Cutting someone off".
 - AUTH-USR-07: source: access-control.md "What is supported and what is not", "Session record" and "API keys" (the token is shown once); D-313, D-324. One strength is named because users are told it today.
@@ -44,7 +44,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 | AUTH-LOG-06 | After 5 failed answers for one account, counted since its last sign-in that completed every required step or its last lock, the system shall refuse every sign-in to that account, the correct password included, for 15 minutes or until a user with permission to manage that account unlocks it. | P1 | Test | Proposed |
 | AUTH-LOG-07 | The system shall keep an account's failure count and lock across server restarts. | P1 | Test | Proposed |
 | AUTH-LOG-08 | In a production install, the system shall refuse further sign-in attempts from a client address for the rest of a 15-minute window in which a number of attempts from it that the operator sets (20 to 200, 50 by default) failed, counting neither successful sign-ins nor session renewals. | P1 | Test | Proposed |
-| AUTH-LOG-09 | The system shall give every failed sign-in the same answer, which says the account may be locked, whether its username is unknown or its account is enabled, disabled or locked. | P1 | Test | Proposed |
+| AUTH-LOG-09 | The system shall give every failed sign-in with a password the same answer, which says the account may be locked, whether its username is unknown or its account is enabled, disabled or locked. | P1 | Test | Proposed |
 | AUTH-LOG-10 | Despite AUTH-LOG-06, failed answers sent without a device credential issued at that user's own completed sign-in in the last 30 days, and since their last password change, shall not lock sign-ins that carry it; failures with it count separately. | P2 | Test | Proposed |
 | AUTH-LOG-11 | The system shall do the same password-checking work for a sign-in with an unknown username as for one with a wrong password for an enabled, unlocked account. | P1 | Inspection | Proposed |
 | AUTH-LOG-12 | An account lock shall not end that person's open sessions or stop API keys they issued. | P1 | Test | Proposed |
@@ -57,7 +57,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-LOG-06: source: srs-debate 2026-11-24, finding A4 (Tester 1, Contractor 3, Scope). "Successful sign-in" was undefined once a second factor exists. Replaces AUTH-LOG-01: when this row is accepted, that row becomes Superseded by AUTH-LOG-06.
 - AUTH-LOG-07: source: srs-debate 2026-11-24, finding A4 (Contractor 3, Tester).
 - AUTH-LOG-08: source: srs-debate 2026-11-24, finding A5 (Customer 1, Domain 6, Contractor). Today the number is 5 and fixed. The Customer asked for 30: decision D-A2. Replaces AUTH-LOG-04: when this row is accepted, that row becomes Superseded by AUTH-LOG-08.
-- AUTH-LOG-09: source: srs-debate 2026-11-24, finding A6 (Tester 6; Customer, that the answer mention a possible lock). Replaces AUTH-LOG-05: when this row is accepted, that row becomes Superseded by AUTH-LOG-09. Applied by D-417.
+- AUTH-LOG-09: source: srs-debate 2026-11-24, finding A6 (Tester 6; Customer, that the answer mention a possible lock). Replaces AUTH-LOG-05: when this row is accepted, that row becomes Superseded by AUTH-LOG-09. Applied by D-417. Reworded in place by D-704 to a sign-in with a password: the answers of single sign-on are those of D-633.
 - AUTH-LOG-10: source: srs-debate 2026-11-24, finding A7 (Customer 2, Domain, reworded by Tester; Scope and Contractor against). Decision D-A1.
 - AUTH-LOG-11: source: srs-debate 2026-11-24, finding A6 (Tester 6, Scope). The timing half of AUTH-LOG-05; a measured 10% bound was cut because it would fail at random in CI. Applied by D-417.
 - AUTH-LOG-12: source: srs-debate 2026-11-24, finding A8 (Domain 2; Scope keeps).
@@ -215,7 +215,7 @@ How people and programs prove who they are: accounts and passwords, sign-in and 
 - AUTH-CUT-09: source: srs-debate 2026-11-24, finding A21 (Tester 2, Domain 1, Contractor).
 - AUTH-CUT-10: source: srs-debate 2026-11-24, finding A21 (Domain 1, Tester; Customer would stop it and list what ran). Decision D-A3.
 - AUTH-CUT-11: source: srs-debate 2026-11-24, finding A8 (Domain 2; Scope and Tester keep).
-- AUTH-CUT-12: source: srs-debate 2026-11-24, finding A22 (Contractor 7; Scope agrees). Replaces AUTH-CUT-02: when this row is accepted, that row becomes Superseded by AUTH-CUT-12.
+- AUTH-CUT-12: source: srs-debate 2026-11-24, finding A22 (Contractor 7; Scope agrees). Replaces AUTH-CUT-02: when this row is accepted, that row becomes Superseded by AUTH-CUT-12. Applied to single sign-on by D-704.
 - AUTH-CUT-13: source: srs-debate 2026-11-24, finding A20 (Customer 5; Scope would make it P2). Only a note said so until now (D-322).
 - AUTH-CUT-14: source: srs-debate 2026-11-24, finding A23 (Customer 8; Scope keeps).
 - AUTH-CUT-15: source: srs-debate 2026-11-24, finding A3 (Scope 8). The letter-case clause is API-CHG-03's (#397). Replaces AUTH-CUT-07: when this row is accepted, that row becomes Superseded by AUTH-CUT-15.

@@ -18,7 +18,7 @@ export function signValue(purpose: string, value: unknown, lifetimeMs: number): 
   return `${payload}.${mac(purpose, payload).toString('base64url')}`;
 }
 
-/** Null when it is altered, expired, for another purpose, or missing. `text`: cookie-parser makes an object of a cookie that begins with `j:`. */
+/** Null when it is altered, expired, for another purpose, of another form (as from before an upgrade), or missing. `text`: cookie-parser makes an object of a cookie that begins with `j:`. */
 export function readSignedValue<T>(purpose: string, text: unknown, schema: z.ZodType<T>): T | null {
   const [payload, signature, ...more] = (typeof text === 'string' ? text : '').split('.');
   if (!payload || !signature || more.length > 0) return null;
@@ -26,5 +26,5 @@ export function readSignedValue<T>(purpose: string, text: unknown, schema: z.Zod
   const expected = mac(purpose, payload);
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
   const { value, expiresAt } = envelopeSchema.parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')));
-  return expiresAt > Date.now() ? schema.parse(value) : null;
+  return expiresAt > Date.now() ? schema.safeParse(value).data ?? null : null;
 }

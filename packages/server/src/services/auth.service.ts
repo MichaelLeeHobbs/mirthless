@@ -1,5 +1,6 @@
 import { NO_PASSWORD, verifyPassword } from '../lib/password.js';
 import { checkOwnPassword, type CheckedPassword } from '../lib/own-password.js';
+import { endedSince } from '../lib/revoke-sessions.js';
 import { hashToken } from '../lib/token-hash.js';
 import { tryCatch, type Result } from 'stderr-lib';
 import { ServiceError } from '../lib/service-error.js';
@@ -115,21 +116,30 @@ export interface Identity {
 
 const isIdentity = ({ issuer, subject }: Identity): SQL | undefined => and(eq(userIdentities.issuer, issuer), eq(userIdentities.subject, subject));
 
-export type LinkedSignIn = LoginResult | { readonly refused: 'unknown_identity' | 'account_disabled'; readonly userId: string | null };
+export type LinkedSignIn = LoginResult | { readonly refused: 'unknown_identity' | 'account_disabled' | 'sessions_ended'; readonly userId: string | null };
+
+export interface ProviderSignIn {
+  readonly identity: Identity;
+  /** When the provider asked the person, if it said so. */
+  readonly checkedAt: Date | null;
+  /** What `markSignIn` gave when it began. */
+  readonly mark: number;
+}
 
 /** The clock of a provider may be ahead. */
 const notAfter = (at: Date, now: Date): Date => (at > now ? now : at);
 
 /** The link is read again under the user's row: whoever removes one takes that row first, and then ends the sessions. */
-async function openLinkedSession(tx: DbTransaction, identity: Identity, checkedAt: Date | null, metadata: SessionMetadata | undefined): Promise<LinkedSignIn> {
+async function openLinkedSession(tx: DbTransaction, { identity, checkedAt, mark }: ProviderSignIn, metadata: SessionMetadata | undefined): Promise<LinkedSignIn> {
   const isTheirs = isIdentity(identity);
   const [linked] = await tx.select({ userId: userIdentities.userId }).from(userIdentities).where(isTheirs);
   if (!linked) return { refused: 'unknown_identity', userId: null };
-  const [user] = await tx.select({ id: users.id, enabled: users.enabled }).from(users)
+  const [user] = await tx.select({ id: users.id, enabled: users.enabled, endedMark: users.sessionsEndedMark }).from(users)
     .where(and(eq(users.id, linked.userId), eq(users.kind, USER_KIND.PERSON))).for('no key update');
   const [still] = await tx.select({ id: userIdentities.id }).from(userIdentities).where(and(isTheirs, eq(userIdentities.userId, linked.userId)));
   if (!user || !still) return { refused: 'unknown_identity', userId: null };
   if (!user.enabled) return { refused: 'account_disabled', userId: user.id };
+  if (endedSince(user.endedMark, mark)) return { refused: 'sessions_ended', userId: user.id };
 
   const now = new Date();
   // The count of wrong passwords and the lock stay: they are about the password.
@@ -281,9 +291,9 @@ export class AuthService {
     });
   }
 
-  /** For an identity that the provider verified, never for anything a browser says. `checkedAt`: when the provider asked the person, if it said so. */
-  static async signInLinked(identity: Identity, checkedAt: Date | null, metadata: SessionMetadata): Promise<Result<LinkedSignIn>> {
-    return tryCatch(() => db.transaction((tx) => openLinkedSession(tx, identity, checkedAt, metadata)));
+  /** For an identity that the provider verified, never for anything a browser says. */
+  static async signInLinked(signIn: ProviderSignIn, metadata: SessionMetadata): Promise<Result<LinkedSignIn>> {
+    return tryCatch(() => db.transaction((tx) => openLinkedSession(tx, signIn, metadata)));
   }
 
   /**
